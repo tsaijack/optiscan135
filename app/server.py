@@ -882,7 +882,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(e, ValueError):  # a ValueError is how a handler refuses; the others may be a fault of the server's own
                 traceback.print_exc()          # code as well: the trace goes to the log, so one is not taken for a bad request
             self.reply_error(str(e) or type(e).__name__, 400)
-        except (BrokenPipeError, ConnectionResetError):  # the page went away before the answer (a reload): nothing to say, nobody to say it to
+        except ConnectionError:  # the page went away before the answer (a reload): nothing to say, nobody to say it to
             pass
         except OSError as e:  # a folder that cannot be written or read: said, not a connection dropped
             self.reply_error(f"{e.strerror or type(e).__name__}: {e.filename or e}", 500)
