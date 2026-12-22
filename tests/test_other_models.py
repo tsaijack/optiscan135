@@ -101,7 +101,7 @@ class Meter(unittest.TestCase):
 
     def test_the_windows_are_looked_for_where_the_model_has_its_film(self):
         samples = frames.words(strip_pass(1008, 4400).tobytes())  # an owner's film lay from 984; 24 pixels on
-        self.assertEqual({w[2] for w in frames.find_windows(samples, 300)}, {942})
+        self.assertEqual({w[2] for w in frames.find_windows(samples, 300)}, {1008})  # found from the 135's place too (frames.FAR_PIXELS; local addition)
         windows, about = meter.frame_windows(samples, 300, model=models.OF135I)
         self.assertEqual({w[2:] for w in windows}, {(1008, 4400)})
         self.assertEqual(len(windows), len(about["frames"]))
