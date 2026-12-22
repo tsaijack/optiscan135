@@ -149,11 +149,12 @@ SCAN_APPS = {"quickscan": "QuickScan Plus", "vuescan": "VueScan", "silverfast": 
 
 
 def scan_app_running(names=tuple(SCAN_APPS)) -> str:
-    """The name of a scanning program that runs (SCAN_APPS), "" when none does; when `ps` cannot say, a name too
-    (the check fails closed)."""
+    """The name of a scanning program that runs (SCAN_APPS), "" when none does; when the process
+    list cannot be read, a name too (the check fails closed)."""
+    cmd = ["tasklist", "/FO", "CSV", "/NH"] if sys.platform == "win32" else ["ps", "-axo", "comm="]
     try:
         out = subprocess.run(
-            ["ps", "-axo", "comm="], capture_output=True, text=True, check=True
+            cmd, capture_output=True, text=True, check=True
         ).stdout
     except (OSError, subprocess.CalledProcessError):
         return "a scanning program"  # fail closed: if the process list cannot be read, one may be running

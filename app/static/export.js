@@ -40,7 +40,7 @@ const isTiff = (t) => EXT[t.format] === "tif";
 const options = (t) => ({ format: t.format, ...(t.format === "instagram" ? { border: t.colour, fit: t.fit, margin: t.margin, margin_colour: t.colour } : {}),
   ...(isTiff(t) && t.optisave ? { optisave: true } : {}) });
 const keep = (list) => setPref("export", { targets: list });
-const lastPart = (path) => path.split("/").filter(Boolean).pop() || path;
+const lastPart = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 
 // Two ticked targets that would write the same files: the same format twice into one folder, or two formats of one
 // kind (the two TIFFs, JPEG and Instagram) into one chosen folder; next to the scan every format has a folder of its own.

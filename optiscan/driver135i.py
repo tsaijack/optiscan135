@@ -71,7 +71,7 @@ def narrowed_frame(source: Path, path: Path, p: dict, dpi: int) -> None:
     """frame-N.raw of the pass `p` of a run at `dpi` from its file of widened lines, which is removed."""
     narrowed(source, path, {"dpi": p.get("dpi", dpi), **({"reverse": True} if p.get("reverse") else {}),
                             **({"infrared": True} if p.get("infrared") else {})})
-    source.unlink()
+    atomic.remove(source)
 
 
 class AsWide(framescan.FramePasses):
@@ -304,7 +304,7 @@ class Driver135i(Driver):
                 with developing():
                     raw = narrowed(out / "sensor.raw", out / "pass.raw", {"dpi": preview["dpi"], **({"reverse": True} if back else {}),
                                                                           "table_level": list(run.flat[1])})  # for the exposures of the frames (meter.frame_plan)
-                    (out / "sensor.raw").unlink()
+                    atomic.remove(out / "sensor.raw")
                     if back:
                         whole_pass(raw, preview)
                 self._emit("scan", "done")

@@ -41,7 +41,7 @@ $("sc-new-strip").onclick = newStrip;
 // ---------- where the files of the pass go: the folder of the job running, or of the last one ----------
 function showWhere(s) {
   const box = $("sc-where"), writing = !!s.busy && !!s.pass;
-  const text = s.folder ? `${writing ? "Writing into" : "Last pass in"} ${s.folder.split("/").filter(Boolean).pop()}` : "";
+  const text = s.folder ? `${writing ? "Writing into" : "Last pass in"} ${s.folder.split(/[\\/]/).filter(Boolean).pop()}` : "";
   box.classList.toggle("empty", !text);  // its place stays: the frames below do not move
   if (box.firstElementChild.textContent !== text) {
     box.firstElementChild.textContent = text;
@@ -520,7 +520,7 @@ function apply(s) {
   if (opening) {
     seenLast = s.last_scan;
     seenFrames = s.last_frames;
-    pullRows().then(() => post("/api/open", { name: s.last_scan.split("/").pop() })).then(openInPlace).catch(() => location.reload());
+    pullRows().then(() => post("/api/open", { name: s.last_scan.split(/[\\/]/).pop() })).then(openInPlace).catch(() => location.reload());
   }
 }
 

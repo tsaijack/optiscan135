@@ -2403,7 +2403,8 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list) -> list
                 mine[0]["path"].rename(out / f"part-{frame}.raw")
             said.append({})
             continue
-        merged, entry, _ = merge.join_group(frame, mine, log=lambda text: None)
+        merged, entry, joiner = merge.join_group(frame, mine, log=lambda text: None)
+        del joiner  # it maps the files of the passes, and Windows removes no mapped file
         merged.astype("<u2").tofile(out / f"part-{frame}.raw")
         noise = entry["stats"].get("noise", {})
         said.append({"joined": 1 + sum(1 for p in entry["passes"] if p["used"]),
