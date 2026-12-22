@@ -89,7 +89,6 @@ PREVIEW_EARLY = -120
 TURN_PAUSE = 0.5  # seconds with the motor stopped before a pass in the other direction (the author's wish, 2026-12-12)
 STOP_LIMIT_SECONDS = 3.0  # for the motor to stop after the last data of a pass that stays
 HOME_LINES = 64  # the short pass with AGOHOME that brings the holder home after a cancel in a pass that stays
-PASS_DPIS = (300, 3600, 7200)  # of the passes of a scan frame by frame (7200: both rows of the sensor, widescan.py)
 PREVIEW_DPI = 300
 LEAST_PREVIEW_ROW = -(-(LEAST_FIRST_LINE + 3600 // PREVIEW_DPI * 9) // (3600 // PREVIEW_DPI))  # the move to it is still a move
 PREVIEW_MARGIN = 32  # lines of the preview before and after a frame's window (the one run on the scanner, 2026-12-10, came 13 lines late with 16)
@@ -100,11 +99,8 @@ CROSS_LEAST = 600
 
 
 PREVIEW_LATE = (4.9, 0.115)  # lines of 300 dpi: measured, see preview_start
-# A 135i (never run): the same passes and moves, by the vendor's arithmetic on its tick and motor curve. Its line
-# period is 3.72 ms where the 135's is 5.6: at exposure 1 a preview of 300 dpi would want the holder faster than
-# its curve goes, and 1.5 makes every step period what the 135's is at exposure 1. One row of the sensor only.
-PREVIEW_EXPOSURE = {models.OF135.product_id: 1, models.OF135I.product_id: 1.5}
-PASS_DPIS_135I = (300, 3600)
+# A 135i (never run): the same passes and moves, by the vendor's arithmetic on its tick and motor curve, with the
+# resolutions and the exposure of a preview of its profile (models.PROFILES).
 # A pass of a 135i by the infrared light alone ("infrared" in its dict; written 2026-12-19, never run, on no
 # recording): lines per inch along the holder it may have. Across it is the whole line whatever this is. Its time is
 # its lines times the line period, so 1200 takes a third of the time of 3600; 400 is the fewest lines the motor
@@ -115,7 +111,7 @@ IRMASK = 0x20  # reg 0x32 bit 5: the infrared light
 
 def preview_exposure(model=models.OF135) -> float:
     """The shortest exposure of a preview pass on `model`."""
-    return PREVIEW_EXPOSURE[model.product_id]
+    return model.profile.preview_exposure
 
 
 def preview_start(row: int, exposure: float) -> int:
@@ -623,7 +619,7 @@ class FramePasses(Scan):
         white lines taken under that light in the calibration. `infrared`: take those lines although no pass of
         `passes` asks for them, for a pass of `more` later."""
         model = getattr(io, "model", models.OF135)
-        self.pass_dpis = PASS_DPIS if model is models.OF135 else PASS_DPIS_135I
+        self.pass_dpis = model.profile.pass_dpis
         if dpi not in self.pass_dpis:
             raise ValueError("a scan frame by frame is made at %s dpi" % " or ".join(map(str, self.pass_dpis)))
         self.flat = flat(model)

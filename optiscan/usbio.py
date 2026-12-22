@@ -275,12 +275,14 @@ class UsbIo:
         data: bytes,
         allow_motor_start: bool = False,
         allow_scan_start: bool = False,
+        brequest: int = _BREQUEST_OUT,
     ) -> None:
-        """Send one vendor control-OUT transfer, after the motion guard."""
+        """Send one vendor control-OUT transfer, after the motion guard. `brequest`: a0 is on no recording of an 8300i
+        (04 and 0c are, of8200i.Profile.requests)."""
         self._writable()
         check_no_motion(value, data, allow_motor_start, allow_scan_start)
         sent = self.dev.ctrl_transfer(
-            _OUT, _BREQUEST_OUT, value, index, data, timeout=_TIMEOUT_MS
+            _OUT, brequest, value, index, data, timeout=_TIMEOUT_MS
         )
         if sent != len(data):
             raise ProtocolError(f"short write: {sent} of {len(data)} bytes")

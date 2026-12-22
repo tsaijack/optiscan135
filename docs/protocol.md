@@ -3267,7 +3267,7 @@ author's decision of 2026-12-12 the infrared mode is for the 135i only: on the 1
 Not known: what `CNT0_EN` and reg 0x15 bit 4 do in the chip; what `EXPB` = 11000 is for; why Toggle sets `TGW` to 1;
 the scaling factors. The author's way to the scale (2026-12-12): the first calibration holes of the holder are in
 both pictures, so the infrared picture is laid on the visible one by them, across and along, before the frames
-are compared; not written yet. Not written: an infrared pass in our driver (every command but `status` refuses a 135i). The
+are compared; it is done since by the edges of the holder's window ("An infrared pass of its own"), and so is the pass. The
 picture side is prepared for a file `infrared.raw` beside `pass.raw` (`optiscan/picture/infrared.py`, `tools/irdust.py`:
 the infrared pass laid on the visible one, a mask of the defects and their places), tried on made-up data only.
 
@@ -3298,13 +3298,13 @@ only (`tests/test_replay.py`, the vendor's strip at 3600 from the 135 among the 
   stops and writes nothing more; other bits and all other registers are only counted.
 - What a replay cannot show: whether the vendor's adaptive steps (the gain search of the calibration) would have
   taken another path on this run; the values are those of the recorded run.
-- The model check of `optiscan/usbio.py` is not used by the replay. Every other command still refuses a 135i.
+- The model check of `optiscan/usbio.py` was not used by the replay. Every other command refused a 135i then.
 
 ### The first recordings of a 135i (read 2026-12-17)
 
 From an owner, made with the scanner tester 0.2 (issue 3): QuickScan Plus 2.8.8.1 on an Intel Mac, USB version 0702, one
 strip of six frames. Five recordings, no USB error, the image data complete: the program opened and closed, 3600, "with
-infrared" at 3600, 1200, the buttons. The archive is in `local/owners/135i-schabert68`, not in the repository. Compared with
+infrared" at 3600, 1200, the buttons. The logs are in `recordings/135i-schabert68`, the image data is not in the repository. Compared with
 the vendor's strip at 3600 on the 135 (`usb-20261207-005531-full-strip-3600`). **[trace]**
 
 - **There is no infrared in them.** Reg 0x32 bit 5 is never set in any recording. The pass called infrared has the
@@ -3334,7 +3334,7 @@ Not recorded: infrared, 7200, the panorama holder. They are in the recordings of
 From a second owner (issue 5), made with the scanner tester 0.4.1 and 0.4.3: VueScan 9.8.60 on Windows, recorded with
 USBPcap, USB version 0702. 33 recordings in two sittings, no USB error. The first sitting (21:15-22:46) left infrared on
 by mistake for its later steps; the second (23:03-23:25) is clean and is the one read here unless a recording is named.
-The archive is in `local/owners/135i-alfonscarpio`, not in the repository. Read by agents and each claim checked again
+The logs are in `recordings/135i-alfonscarpio`, the image data is not in the repository. Read by agents and each claim checked again
 by another; the infrared lines also by hand. **[trace]**
 
 **Infrared** (`usb-20261217-230855-infrared` against `-230706-plain`, both 3600, one frame):
@@ -3474,7 +3474,7 @@ pass are 1.13 times brighter than a plain pass, which hints that the lights over
 
 A second run of the owner of issue 3 with the scanner tester 0.4.1: QuickScan Plus 2.8.8.2 (the first run: 2.8.8.1) on
 the same Intel Mac, no USB error in any recording. Read from the logs alone: the image data (4 GB) were not fetched. The
-logs are in `local/owners/135i-schabert68/run2`, not in the repository. **[trace]**
+logs are in `recordings/135i-schabert68/run2`. **[trace]**
 
 - **The vendor's Mac program scans infrared as Toggle**, the way VueScan does: reg 0x0c = 01, 0x19 = 08, 0xd1 = 1a, and
   0x32 written bd (the plain pass: 95). One pass of `LINCNT` 72398 lines of 5256 pixels in 270.2 s, 3.732 ms a line:
@@ -3495,8 +3495,8 @@ the closing writes of the Toggle pass one by one, the bytes of the buttons.
 ### The second recordings of the second 135i owner (read 2026-12-19)
 
 Three archives from the owner of issue 5 (tester 0.5.1, Windows, USBPcap, no USB error in any recording), unpacked with
-their image data into `local/owners/135i-alfonscarpio/run2`, not in the repository: VueScan 9.8.60 (a scan at 3600, a
-preview with infrared, a frame at 1200 with two exposures), the same frame with infrared at two infrared exposures,
+their image data into `local/owners/135i-alfonscarpio/run2` (the logs: `recordings/135i-alfonscarpio/run2`): VueScan
+9.8.60 (a scan at 3600, a preview with infrared, a frame at 1200 with two exposures), the same frame with infrared at two infrared exposures,
 and **Plustek's QuickScan Plus on Windows**, the vendor's program there for the first time (open and close, 7200,
 600-1800-2400, a cut-up holder as a panorama, an empty holder, a cancelled scan). Read with scripts from the logs and,
 for the exposures, from the picture data. **[trace]**
@@ -3640,32 +3640,37 @@ No scanner was asked; the one frame of the section above is all the real data. *
 
 ### The 135i's own sequences (written 2026-12-19)
 
-**On an owner's scanner** (2026-12-20, Scanner Tester 0.6.1; `local/owners/135i-schabert68/run4`): whole scans at 1200
+**On an owner's scanner** (2026-12-20, Scanner Tester 0.6.1; `recordings/135i-schabert68/run4`): whole scans at 1200
 (12073 lines, pass 45.1 s, way home 15.3 s) and 3600 (36219 lines, 135.2 s, 15.3 s), then the quit and the eject (0.88 s
 each). The load took the holder in 3 times of 5; twice reg 0x101 read f8 for f0 after the way in (the holder still on the
 home sensor), as in "Two loads that failed"; cause not known. The scan with infrared came as far as the white lines (infrared
 48300, 34100, 37900; colour 50800, 51300, 51500) and gave up there: reg 0x100 read f1 and 0x101 dd 0.5 ms after the scan bit was
 cleared, where the recording has f0. It now waits for the chip (`Scan._white_lines_end`). A scan given up there leaves the
-holder inside; `start.BringOut135i` (`out`) is written for it from recorded parts, for a scanner switched off and on with
-the holder in it (gpio 01, reg 0x101 = 48, 0x32 = c6): never run.
+holder inside; `start.BringOut135i` (`out`) is written for it, for a scanner switched off and on with the holder in it (gpio
+01, reg 0x101 = 48, 0x32 = c6). It brought the holder out there on 2026-12-21 (below).
 
-**A stop in a pass of a 135i** (written 2026-12-20, never run on a scanner; `of135i.Run.scan`, `cancelled` and `stop_at`).
-Three recordings of QuickScan on Windows have one (`local/owners/135i-alfonscarpio`, `*-cancel.log`). After it ends the
+**A stop in a pass of a 135i** (written 2026-12-20; ran on the first owner's scanner on 2026-12-21, at line 3728 of a whole
+scan and twice in a preview, the holder home each time; `of135i.Run.scan`, `cancelled` and `stop_at`).
+Three recordings of QuickScan on Windows have one (`recordings/135i-alfonscarpio`, `*-cancel.log`). After it ends the
 read (0x8d) the program sends what it sends after a last line; reg 0x02 keeps AGOHOME and the chip brings the holder home:
 reg 0x101 a5, 81, then e8 once it is there (f8 after a whole pass: "scan finished" stays clear), reg 0x32 = 95. Our end of a
 whole pass, sent early (`Scan._cancelled_home`), leaves every register at the recorded value; the order differs as the Windows
 program's does from the Mac's. In two of them the program was then closed: the quit is the one after a whole scan, reg
-0x101 reading e8, c9, e9, e8 (`quit.Quit135i`, `cut`), and writes the same up to the end of its move. The stage is "scan stopped"; only
-the quit and the eject start from it, the eject by analogy. Not on record, and so not done: a stop before a sixth of an inch
-of the pass (a 135 whose holder had not left the home sensor read c8), another scan after a stop. The scan with
-infrared is stopped the same way, which no recording shows. In the editor's passes (`framescan`) a preview or a frame that stays was already ended by a
-short pass home, on the model only; a backward pass that itself runs home (0x02 = 34) still gets the bare motor stop.
+0x101 reading e8, c9, e9, e8 (`quit.Quit135i`, `cut`), and writes the same up to the end of its move. The stage is "scan stopped":
+the quit starts from it, the eject by analogy, and with the step `again` the next scan ("A second scan in a session" below).
+Not on record, and so not done: a stop before a sixth of an inch of the pass (a 135 whose holder had not left the home sensor
+read c8). A wish to stop waits for it, in the vendor's scans (`of135i.CUT_FROM_DPI`: 600 lines at 3600) and in the editor's
+passes (`Driver135i._may_stop`, 50 lines at 300). The scan with infrared is stopped the same way, which no recording shows. In
+the editor's passes (`framescan`) a preview or a frame that stays is ended by a short pass home; on the owner's scanner that
+left reg 0x101 = f8 and 0x32 = 95, the stage "after scan". A backward pass that itself runs home (0x02 = 34) is not ended early
+on a 135i: the stop is taken up when the holder is there.
 
 The vendor's sequences for a 135i, written next to the 135's from the recordings of the first owner (QuickScan Plus
 2.8.8.1 and 2.8.8.2, the same scanner, 2026-12-17 and 2026-12-18) and replayed against them transfer for transfer
-(`tests/test_135i.py`; the logs are in `local/owners/135i-schabert68`, not in the repository, and the replays are
-skipped where they are absent). Nothing of it was sent to a scanner: `optiscan/usbio.py` still refuses every write to
-a 135i, and neither the commands nor the editor reach these sequences. **[trace]**
+(`tests/test_135i.py`; the logs are in `recordings/135i-schabert68`; what needs their image data is skipped where
+`local/owners` is absent). What was added on 2026-12-22 (later scans, the load after an eject, the other resolutions) is in
+`tests/test_135i_second.py`, against all three owners' logs. What has run on a real 135i: "Everything on an owner's 135i"
+below, and the table in `docs/plan.md`, item 3. **[trace]**
 
 What a model is sent differently sits in two places: `models.Profile` (start-up table, reg 0x13, the fast table of
 the start-up clock) and `session.Shape` (everything from the scan request on). The 135's values are the defaults and
@@ -3679,10 +3684,20 @@ its trace tests pass unchanged.
   d0 with the loader's), the interrupt bit of reg 0x32. No second pass of the table and no move. Reg 0x32 reads 03,
   05, 03 where the 135 reads 9b, 99, 9b: bits 7, 4 and 3 are clear on a 135i from power-on.
 - Reg 0x37 is written back as it was read (see "The start of a scanner the program had closed on" below). Regs
-  0x01 and 0x03, which the 135's check reads, are on no recording of a 135i.
-- **With a holder at the slot of a scanner just switched on** nothing is recorded, and our start refuses it: the
-  holder is pushed in after the start, as the owner did in both runs. The start-up move is on record only from a
-  scanner an earlier run had left initialised (below).
+  0x01 and 0x03, which the 135's check reads, are on no recording of a 135i. Our own reads of the first owner's scanner
+  just switched on (every one of 2026-12-19 to 21) give reg 0x01 = 00 and 0x33 = 06; the start writes 22 and 8e there, so
+  the two tell a scanner that was never started whatever reg 0x101 reads (`of135i.NEVER_STARTED`). **[hw]**
+- **With a holder at the slot of a scanner just switched on** (reg 0x101 = 48) QuickScan Plus is on no recording. VueScan is,
+  on the second unit (`usb-20261217-230338-open.log`, read 2026-12-22, 35.29 s; reg 0x100 = f0, 0x37 = 15): the start-up
+  table, then the start-up move as from a holder left at the slot, reg 0x101 = d8, d9, f9, f8, 1.60 s, reg 0x32 = 1f.
+  `start.BringOut135i` (the step `out`) writes the same in the same order; that program writes besides 21 to reg 0x37, 0f to
+  0x13 and 10 before 00 to 0x03, and leaves out regs 0x114 and 0x115. It ran on the first owner's scanner once (2026-12-21:
+  48 and reg 0x32 = c6 before, f8 and 1f after). **[trace, hw]**
+- **A byte 08 can wait with nobody at the slot**: in that recording it came at 36.988 s, 4 ms after the last write of the
+  start, and the load it set off at 37.5 s missed the holder (f8 after the way in). In our logs of the first owner's
+  scanner (2026-12-19 to 21) 19 loads went by a byte that was already waiting, 6 of them missed by the rollers; 6 by a byte
+  that came 1.75 to 15.7 s after the wait began, none missed. Few enough to be chance. `of135i.Run.load` now drops what
+  waits and asks for a holder that already stands there to be taken out and pushed in again.
 - **Load** (`load.Load135i`; two recordings after a start with no holder, one from power-on and one warm). 509 ms after
   the byte 08: the 135's two moves, 6690 half steps in (1.60 and 1.61 s, reg 0x101 d9, d1, f1, f0) and back to the
   home sensor (1.03 and 1.15 s; d1, d9, d8), with reg 0x32 read 07 for the 135's 9f. The registers of the way back
@@ -3751,9 +3766,11 @@ its trace tests pass unchanged.
 - **The load after that start** (`load.Load135i(warm=True)`; three recordings): reg 0x101 = f8 and reg 0x32 = 1f
   before the moves, the registers of the way in are the long line of the way back (reg 0x1c first, `LPERIOD`
   30000, `EXPR`-`EXPB` zero), and after the four writes that follow the load the program only reads regs 0x31,
-  0x100, 0x101. In three other recordings (the program opened by a button of the scanner, or with infrared set)
+  0x100, 0x101. In seven other recordings (the program opened by a button of the scanner, or with infrared set)
   it wrote a whole register table with the way in and the lamp came on with the load (reg 0x101 = dc), the
-  135's "lamp on with the load"; that form is not written.
+  135's "lamp on with the load". All seven are in a session with no scan in it yet, two of them right after an eject
+  (`180701-buttons` 87.5 s, `173132-buttons` 54.0 s). That form is not written: the eject of a holder just loaded leaves
+  reg 0x101 = f8 and 0x32 = 1f, from where the warm load goes.
 - **1200 dpi** (`session.shape(model, 1200)`, `scan.Scan(dpi=1200)`; two recordings of a first scan of a
   session, the same to the byte): a line of 1752 pixels (regs 0x2c-0x2d = 400; the window regs stay) and 12073
   lines in 45 s; `MAXWD` 10807 + pixels / 4 in every shot; reg 0x1d = 00 for the still lines; regs 0xa5, 0xab =
@@ -3761,26 +3778,65 @@ its trace tests pass unchanged.
   (step period 2333, the holder three times as fast), as they give 06 and 1f at 3600; 0b and 0d for the white
   lines. The shading table is 21352 bytes announced. A read request asks for as many lines as fit 0x80000
   bytes: 49 (16 at 3600, on the 135 too). The replay with reads and pauses passes on both.
+- **The other resolutions** (`session._DPIS_135I`, written 2026-12-22; 7200 is behind the step `ultra` besides; none of 600,
+  1800, 2400 and 7200 was sent to a scanner). The third owner's `ladder` (600, then 1800 and 2400 as later scans) and `top`
+  (`recordings/135i-jlwilliamsomaha`) are replayed with their reads and pauses. `MAXWD` = 10807 + pixels / 4 up to 1800,
+  pixels / 2 above. At 600 regs 0x3b-0x3c are 02 00.
+
+  | dpi | pixels | lines | step period | regs 0xa5, 0xab | reg 0x2b | lines a read | pass |
+  |---|---|---|---|---|---|---|---|
+  | 600 | 876 | 6037 | 1166 | 75 | 10 | 99 | 22.6 s |
+  | 1200 | 1752 | 12073 | 2333 | 23 | 14 | 49 | 45 s |
+  | 1800 | 2628 | 18110 | 3500 | 12 | 18 | 33 | 67.6 s |
+  | 2400 | 5256 | 24146 | 4666 | 0b | 27 | 16 | 90.1 s |
+  | 3600 | 5256 | 36219 | 7000 | 06 | 1f | 16 | 135 s |
+  | 7200 | 10512 | 72441 | 28000 | 02 | 2f | 8 | 540.8 s |
+
+- **7200** (`163231-top`; the second unit has it twice, `215647-top` and `091429-top`): both rows of the sensor, a line over two
+  line periods, reg 0x1d = 01 (02 for the still lines), 4 lines more than the lower resolutions' rule gives, 4 568 998 752 bytes.
+  One shading table serves both rows, sent to the place it has at 3600: 128144 bytes announced, sent as 128000 and 512.
 - **The eject by the button** (`quit.Quit135i(standby=False)`; one recording): 0.5 s after the byte 44 the
   sensors and the move of the quit (3090 half steps, 0.88 s), without the two lamp-off writes before them and
   the standby after; the program then waits for the next holder. There the lamp was on (reg 0x101 dc, dd, fd,
   fc) and the register line of the move carried `EXPB` of an earlier scan (regs 0x91-0x92 = 2a f8); ours sends
   the quit's line (zeros) and takes the status with the lamp on or off.
-- **A second scan in a session** differs from a first one: the scan-mode table goes in another order (the
-  window and line registers first), reg 0x32 is 9d at 1200, reg 0x2b of the still shots keeps what the last
-  scan left. The pass at 1800 (18110 lines of 2628 pixels) is on record only as such a second scan. Neither is
-  written: one scan a session.
+- **A second scan in a session** (`session.later`, `after_pass=True` of `calibrate.FrontEnd`, `scan.Scan` and
+  `toggle.ToggleScan`; written 2026-12-22 behind the step `again`; sent to no scanner) calibrates anew and differs from a
+  first one in two things. The scan-mode table goes in rising order, regs 0x90-0x92, 0x03, 0x31, 0x88 and 0x89 last and regs
+  0x8a-0x8f not at all. Reg 0x2b of the shots before the white lines is reckoned for 8 lines where a first scan has 1; an
+  earlier reading here took it for what the last scan had left. Reg 0x101 reads f8 before it and dc after the reset of the front end.
+  - Replayed with reads and pauses (`tests/test_135i_second.py`): 1800 and 2400 of the third owner (`171152-ladder`,
+    requests at 166.3 and 405.7 s), 1800 of the first (`190625-buttons`, 115.5 s), the scan with infrared on 5184 pixels of
+    the third (`164515-bw`, 416.3 s, a pass of 270.3 s).
+  - **After a scan that was stopped** it is the same from reg 0x101 = e8. One recording has it, VueScan on the second unit
+    (`215104-plain`, 28.03 s); it is compared by the order of its writes, since that program groups and polls otherwise.
+  - The vendor's program also makes a pass again with no new calibration (five times on the third unit, more on the
+    second). Not written: it would save the 2 s of the calibration (166.3 to 168.2 s in that ladder).
+- **Reg 0x32 after a scan** follows its resolution: 95 at 1200 to 3600 and after the scan with infrared, 8d at 600, 15 at
+  7200 (the home sensor selected; 97, 8f, 17 with the loader's). The quit takes each (`163231-top`; `082425-irpreview` for a
+  stopped scan at 600, from e8).
+- **The load after a scan and its eject** (`load.Reload135i`, the step `reload`; written 2026-12-22, sent to no scanner). Four
+  recordings of the second unit: QuickScan's `093954-empty` 6.21 s, `094146-cancel` 5.82 s and `093142-panorama` 7.49 s,
+  VueScan's `221505-panorama` 92.2 s, the last two after a stopped scan. The eject leaves reg 0x32 = 9f. The load writes 9d,
+  both moves with the long register line (`LPERIOD` 14000, regs 0x91-0x92 = 2a f8) and the fast table of the scan clock
+  (55285 ... 751), in 1.61 s, back 1.15 s; reg 0x101 = f8, d9, d1, f1, f0, d1, d9, d8, or e8, c9, c1, e1, e0, c1, c9, c8 after
+  a stopped scan; reg 0x32 is then 95 again (8d after 600). The scan that follows has the table of a first scan and reg 0x2b of
+  a later one (`FrontEnd.loaded_again`; `093954-empty` 15.0 s, `094146-cancel` 11.8 s).
+  - After a scan at 7200 the eject leaves reg 0x32 = 1f, as in a session with no scan. No recording loads from there; it is told
+    by regs 0x7d-0x7f (0036b0 where 007530 stands otherwise), and the load is refused: the quit, then a start.
 
-**From the command line** (`optiscan/of135i.py`, written 2026-12-19; nothing of it was sent to a scanner). With
+**From the command line** (`optiscan/of135i.py`, written 2026-12-19, first sent to an owner's scanner the same day). With
 a 135i on USB `python -m optiscan` routes every command but `status` there:
 
 - `stage` reads the gpio and regs 0x37, 0x31, 0x32, 0x100, 0x101 (and writes down regs 0x01, 0x02, 0x03, 0x09,
-  0x33, which no recording reads) and names where the scanner stands: cold, warm, "warm, holder", started,
-  "started, holder in" (the holder pushed in after a start from power-on and not yet loaded: the state the load
-  reads after the scanner's signal; a real 135i stood there on 2026-12-19 and the load was refused for want of
-  this name), "started, holder", loaded, "after scan", or other with the reason.
-- `start`, `load`, `scan` (`--dpi 3600` or `1200`, then `quit` unless `--keep`), `eject`, `quit`, `session`: each
-  is sent only from a stage a recording has it start from, and only if the step is allowed for the model.
+  0x33, 0x7d-0x7f, which no recording reads there) and names where the scanner stands: cold, "cold, holder", "brought out",
+  warm, "warm, holder", started, "started, holder in" (the holder pushed in after a start from power-on and not yet
+  loaded), "started, holder", "started, holder out", "not taken in", loaded, "after scan", "scan stopped", ejected, or
+  other with the reason.
+- `start`, `load`, `scan` (`--dpi` 600, 1200, 1800, 2400, 3600 or 7200, `--infrared` at 3600; then `quit` unless `--keep`),
+  `infrared`, `eject`, `quit`, `out`, `session`: each is sent only from a stage a recording has it start from, and only if
+  the step is allowed for the model. `of135i.steps_needed` says which steps a request takes: `again` besides from "after
+  scan" and "scan stopped", `reload` for a load from ejected, `ultra` above 3600.
 - **The gate** (`models.step_allowed`, `usbio.UsbIo.step`): a model that is not writable as a whole takes a
   step when it is in `models.PROVEN` for the model (after an owner's archive shows it ran) or the build names
   it in the environment (`OPTISCAN_TRIAL=start,load`: a trial build, one new kind of risk a build). `PROVEN` of
@@ -3793,7 +3849,8 @@ a 135i on USB `python -m optiscan` routes every command but `status` there:
   `tests/trace_io.py` reads the log as it reads a recording (`tests/test_of135i.py`).
 
 **The 135's mechanics on a 135i** (written 2026-12-19 at the author's word: the two scanners move the holder the
-same way, so the 135i is to make the same moves; never sent to a 135i). The passes and moves of
+same way, so the 135i is to make the same moves; ran on the first owner's scanner on 2026-12-21, "Everything on an owner's
+135i" below). The passes and moves of
 `framescan.FramePasses` (the preview at 300 dpi from the home sensor that leaves the holder at the far end, the
 frames from where it stands, forward or backward, each with its exposure, the move to a frame, the short pass that
 brings the holder home) run on a 135i's numbers (`scan.Scan.own`, `session.Shape`):
@@ -3817,25 +3874,31 @@ brings the holder home) run on a 135i's numbers (`scan.Scan.own`, `session.Shape
   bit, the lamp off); the bit is set again before the next pass (reg 0x15 = 90, as the scan-mode table sets it).
   While an open run waits for the person the bit is cleared too (`FramePasses._rest`). Reg 0xa0 is written back
   to 09 after a return: the vendor's quit and eject do not write it and reckon their moves in half steps.
-- One row of the sensor only, 300 and 3600 dpi: both rows (`widescan.py`, 7200) are not written for a 135i.
+- One row of the sensor only, 300 and 3600 dpi: the passes over both rows (`widescan.py`) are not written for a 135i; at 7200
+  there is the vendor's whole scan only.
 - **In the editor** (`optiscan/driver135i.py`; `driver.Driver.connect` becomes it when the scanner is a 135i):
   the calls the editor makes on a 135, with the same results and files. Start, load, quit and eject are the
   vendor's steps above with their stage checks; Preview, the frames and the way home are these passes. The data
   goes on as lines of the 135's two rows (the first 5184 pixels, each twice) and is stored as 5184 pixels a line.
   Every call is behind the gate (steps `preview` and `frames` for the passes) and logged into `135i-logs` of the
-  scans folder. One run of passes a session: after the holder is home a new preview is refused (the vendor's
-  second scan of a session is not written); Eject and the holder in again.
-- Not known for a 135i and taken from the 135: where a pass that stays stops and where the pictures of the passes
-  from there lie (`frames.PREVIEW_LATE`, `FAR_END_EARLY`, `PREVIEW_EARLY`; the editor places the frames by the
-  preview), the status after a pass away from the home sensor, a cancel in a pass.
+  scans folder. A second run of passes with the holder home (another preview, frames after a way home) is calibrated as a later
+  scan of the session and needs the step `again`; a load straight after an Eject needs `reload`; `out` brings out a holder the
+  scanner was switched on with. Each has run on made-up scanners only. In a build without `again` and `reload` it goes as
+  before: Eject, Connect, the holder in again.
+- **What it is asked for** (`Driver135i.limits`): the frames at 3600 or 1800, no pass over the whole holder, exposure 8 at the
+  longest; a pass planned longer is made at 8. At 300 dpi a pass at an exposure below 1.30 is made at 1.5: the steps up to
+  speed go into one byte, and at 1.29 they are 256. What was changed is told in "notes" of the result, and each pass
+  keeps the exposure planned under "asked". No exposure of ours above 2 has run on a 135i; VueScan's passes at 3 are on record.
+- Where the pictures of the passes lie was taken from the 135 (`frames.PREVIEW_LATE`, `FAR_END_EARLY`, `PREVIEW_EARLY`) and is
+  measured now for one run ("Where the pictures of a strip lie" below); the editor places the frames by the preview.
 
 #### The scan with infrared (Toggle), written 2026-12-19
 
 `optiscan/toggle.py` (`ToggleScan`, a `scan.Scan` on `session.shape(model, toggle=True)`), `scan --infrared`
 on a 135i, step `infrared` of the gate. Sends every transfer of the one recording of the Mac program that has it
 (`usb-20261218-185333-infrared.log`), from the scan request to the holder at home, with its pauses
-(`tests/test_135i.py`: `test_the_scan_with_infrared`); the quit that follows is the one after a plain scan. Not
-sent to a scanner. What differs from the plain scan at 3600:
+(`tests/test_135i.py`: `test_the_scan_with_infrared`); the quit that follows is the one after a plain scan. Ran on
+the first owner's scanner on 2026-12-21: 72398 lines, 291 s with the way home. What differs from the plain scan at 3600:
 
 - Mode table `0x0c = 01`, `0x19 = 08`, `0x32 = bf`; clock block of 64 buffers, `0xd0 = 0a`, `0xd1 = 1a`, no `0xd2`.
 - Every still shot is two lines, an infrared and a colour one (6144 and 62208 bytes); the first shot is
@@ -3847,18 +3910,22 @@ sent to a scanner. What differs from the plain scan at 3600:
 - The pass: 72398 lines (2 x 36219 - 40), 270 s, `0xa5 = 0xab = 03`, `0x2b = 1b`. After the return: `003=00`,
   reg 0x32 bit 5 clear, `019=00`.
 - Ours where the recording does not tell: the level of a two-line shot is the brighter of its two lines, pixel
-  by pixel (the recording has no image data, so which line the vendor's program takes is not known). The first
-  scan on an owner's scanner shows whether the front-end codes come out as the program's.
+  by pixel (the recording has no image data, so which line the vendor's program takes is not known). On the same scanner
+  ours came to the program's gain codes, 2d, 22, 26 (2026-12-21 against `185333-infrared` 52.78 s), so the reading holds;
+  the offsets of the pass are 07, 15, 09 against 14, 20, 16. **[hw]**
+- As a later scan of a session it is written too, with `again` ("A second scan in a session"). Only at 3600: no recording has it
+  at another resolution.
 - Files (`of135i.Run.scan(infrared=True)`): `toggle.raw` the lines as they came; `pass.raw` and `infrared.raw`
   split from it by `picture/infrared.write_toggle` where numpy is there.
 
-#### An infrared pass of its own (written 2026-12-19, never run, on no recording)
+#### An infrared pass of its own (written 2026-12-19, on no recording)
 
 The author's word of 2026-12-19: infrared as a channel of its own, as fast as the dust allows; Toggle doubles a pass
 at the colour's own speed and exposure, and the marks need no such resolution. No program on record makes the
 vendor's separate pass (`NegativeIR`); what is here follows the reading of the Mac driver ("How the 135i scans
-infrared": lamp off, reg 0x32 bit 5 set) and our own passes. Tested on the model of the scanner only
-(`tests/test_driver135i.py`, `AnInfraredPassOfItsOwn`). **[mac]**
+infrared": lamp off, reg 0x32 bit 5 set) and our own passes. Tested on the model of the scanner
+(`tests/test_driver135i.py`, `AnInfraredPassOfItsOwn`); at 1800 it ran once on the first owner's scanner (2026-12-21, one
+frame, forward; the round with its preview took 80.8 s). The other resolutions have not run. **[mac, hw]**
 
 - **The pass** (`framescan.FramePasses`, a pass with `"infrared": True`, a 135i only): the lamp off (reg 0x03 = 20,
   also in the pass's own register lines: `Scan.lamp_line`), reg 0x32 read and written with bit 5 set, `CNT0_EN` and
@@ -3913,13 +3980,17 @@ infrared": lamp off, reg 0x32 bit 5 set) and our own passes. Tested on the model
   (`infrared.of_pass`: the channel rows put on one line by `frames.shift` of the pass's dpi, a backward pass turned
   round, every line held twice at 1800), `infrared_along` finds by the holder's bars how many lines it lies after
   the frame's colour part (`infrared.along_shift`; 0 when no bar is in the stretch), and `join_infrared` writes
-  `infrared.raw` beside `pass.raw`, each frame at the lines its colour part was laid at, the rest as the scan the
-  frames were added to has it, or zeros. The Dust window then reads it as it reads the file of a Toggle pass. Not
+  `infrared.raw` beside `pass.raw`, each frame at the lines its colour part was laid at. Frames added later without
+  infrared keep the file (2026-12-22): the lines of a frame that has none are 65535, nothing in the light. The Dust window then
+  reads it as it reads the file of a Toggle pass. Not
   for a preview of frames, ultra or half resolution. A strip opened by a preview made before the setting was
   switched on has no infrared white lines: its frames are scanned without infrared.
 - **The crossings of a 135i** (found while this was tried on the model): `framescan.crossing_pass` plans its passes
   at 300 dpi at exposure 1, at which a 135i's holder cannot keep up, so any frame that needed a crossing was
-  refused. `Driver135i._crossings` gives them the exposure of the preview (1.5).
+  refused. `Driver135i._fitted` gives them the exposure of the preview (1.5).
+- **Along** (2026-12-22): `infrared.along_shift` finds the holder's bars in the green of the colour as the scanner sent it,
+  where green stands 12 lines after the picture's lines at 3600 (`frames.shift`). It is told so now (`green=12`); before, the
+  infrared picture was laid 12 lines late.
 - **The exposure of the preview stays 1.5** (reckoned 2026-12-19 at the author's word from what there is): 1.5 is
   the shortest at which the motor keeps up with a line of 300 dpi (22.5 s for the holder, the 135's line of 5.6 ms
   and its step periods). With our gain codes (white at half of full scale at exposure 1) open light then reads
@@ -3938,7 +4009,7 @@ infrared": lamp off, reg 0x32 bit 5 set) and our own passes. Tested on the model
   in the infrared and in the red of the colour (the place half way between holder and film, to a part of a pixel)
   and takes the middle block; `infrared.moved_across` moves every pixel by the straight line through the two
   edges' shifts. The editor does it per frame before `infrared.raw` is written and keeps what it found in
-  `infrared.json` (`scanner.infrared_across`); no edges in the stretch, nothing moved. On the Toggle frame every
+  `infrared.json` (`joins.infrared_across`); no edges in the stretch, nothing moved. On the Toggle frame every
   block agrees: the colour's edge 0.5 pixels before the infrared's at pixel 980 and 1.4 after it at 4394 (red;
   green and blue the same to 0.3), so the infrared picture is 0.06 % the smaller across, which is what the vendor's
   resizing by the flash's factors is for; after the move the edges lie within 0.03. The earlier reading of a step
@@ -3976,9 +4047,10 @@ What it showed, and what was written for it the same day (on made-up scanners on
 - **Taken out of a closed scanner and put back**: reg 0x101 = d8, reg 0x32 = 07. **Closed after a stopped scan**: 101=e8. Both have the
   standby bit of reg 0x31 low (77), which tells them from an open session, and are started as from f8.
 - **After the eject** that follows a scan (031=f7 032=9f 101=f8, "ejected"): the quit without a move closes the session
-  (`Quit135i(ejected=True)`), and the start goes on from there. In the editor Connect makes both.
+  (`Quit135i(ejected=True)`), and the start goes on from there. In the editor Connect makes both. Since 2026-12-22 a build with the
+  step `reload` loads the next holder from there at once, as the vendor's program does ("The load after a scan and its eject").
 - **`out`** brought the holder out and stopped only because reg 0x32 read 1f after the move: bits 3 and 4 are set once the motor has
-  run. The scanner then reads "started, holder", and the load that followed went through.
+  run. The scanner then reads "started, holder", and the load that followed went through. With the check corrected `out` has not run.
 
 **Where the pictures of a strip lie: one rule for both models** (`framescan.ahead_of`). The three passes of the 135i lay 118 lines
 before, 2 and 102 lines after the lines they were sent over, where the 135 has a steady 230; the plan sent all of them 230 early, and
@@ -3999,6 +4071,14 @@ the shading table brings each pass to one level whatever its exposure, so the pr
 (`scan.flat`): its strip got 4.8 for red where 3.9 keeps the thinnest place below `HEADROOM`. The preview's `pass.json`
 now has its `table_level`, which `app/scanner.py` plan hands on. The 135i's own exposure limits are still the 135's
 (the pixel's well, `WELL`); the frame at exposures 1, 2 and 4 of Scanner Tester 0.9.0 shows where red runs full.
+
+**The light and the line of a 135i in the editor** (2026-12-22, read off the same run): a line at exposure 1 takes 3.735 ms
+(5364 lines at exposure 2 in 40.07 s, 5388 at 1 in 20.13 s; `models.Profile.seconds_per_line`), the film lies between pixels
+976 to 984 and 4401 to 4440 of a line on two units (`across`). The passes of `framescan` bring open light to half of full scale at every
+exposure and the shading table to 81920, 83968, 87552 (`scan.flat`), so that film's base in red is at 0.23 of the converter at
+exposure 1, 0.46 at 2, 0.90 at 3.9 and over it at 5 (`picture/fill.py`, `scale_of`; by the 135's numbers it was shown as 0.72 at
+3.9). Open light in its own white line is about 22300, 30700, 27900 on the measure of `meter.OPEN_UNIT`. How full a pixel can get
+nobody has measured on a 135i: the exposures are planned with the 135's number, and the editor names it as not measured.
 
 #### Pins that differ from one 135i to another (2026-12-21)
 
@@ -4060,9 +4140,9 @@ holder was taken out and pushed in again, and the program saw reg 0x32 go 1f, 5b
 out, f8 (`load.HolderPutBack`; the pairs 1b with f0 and 1f with f8 are in our own logs of the first unit).
 **[not run on a scanner]**
 
-Still refused on any 135i before any write: a start with a holder at the slot of a scanner just switched on (reg
-0x101 = 48; VueScan does it on the second unit, QuickScan Plus never), and reg 0x101 values on no recording. The vendor's
-own load fails on the third unit when nobody pushes the holder (f8 after the way in, then a 3090-step move out), as
+A start with a holder at the slot of a scanner just switched on (reg 0x101 = 48) goes by the step `out` first; in the editor
+Connect makes it where `out` is allowed and refuses otherwise. Refused on any 135i before any write: reg 0x101 values on no
+recording. The vendor's own load fails on the third unit when nobody pushes the holder (f8 after the way in, then a 3090-step move out), as
 ours did twice on the first unit.
 
 #### Trials by owners, written 2026-12-19
@@ -4080,20 +4160,24 @@ ours did twice on the first unit.
   the holder at the slot. The editor's own passes as one command each (`optiscan/strip135i.py`): the preview at 300 dpi
   to the far end and home; frame 5 at exposure 2 and frame 2 at 1 and 2 on the way back; a frame in colour and by the
   infrared light alone at 1800; the preview stopped after a quarter. They leave the scanner as a whole pass does, so the
-  quit follows.
-- **After an eject** a real unit read regs 0x31 = f7, 0x32 = 9f, 0x101 = f8 (schabert68, 2026-12-20), from which nothing
-  of ours starts. The vendor's program goes on from there: two recordings of the buttons (schabert68 2026-12-17 at 87.5 s,
-  jlwilliamsomaha at 54.0 s) have a load after its eject, with the lamp on and a whole register table before the way in
-  (reg 0x32 1f to 1d, 0x03 = 30, 0x101 dd, d5, f5, f4, then d5, dd, dc). That form is not written; a second strip goes
-  by the quit and a new start.
+  quit follows. The first owner ran them all on 2026-12-21 ("Everything on an owner's 135i").
+- **After an eject** a real unit read regs 0x31 = f7, 0x32 = 9f, 0x101 = f8 (schabert68, 2026-12-20). The quit without a move
+  and a new start go on from there, or the load `reload` ("The load after a scan and its eject"). Two recordings of the buttons
+  (schabert68 2026-12-17 at 87.5 s, jlwilliamsomaha at 54.0 s) have another load after an eject, with the lamp on and a whole
+  register table before the way in (reg 0x32 1f to 1d, 0x03 = 30, 0x101 dd, d5, f5, f4, then d5, dd, dc): both in a session
+  with no scan. That form is not written.
+- **The next Scanner Tester** (written 2026-12-22, not released, run only on made-up scanners): the holder in the slot at power-on
+  (`out`), two scans and two previews with the holder left inside, a scan after a stopped one (`again`), the next strip
+  straight after an eject (`reload`), a holder left inside on purpose, 7200 (`ultra`). The steps and what each is to answer:
+  `docs/plan.md`, item 3.
 - **Trial build of the app** (`TRIAL=<steps> zsh packaging/macos/build.sh`, into `local/appbuild/dist-trial`
   or `dist-x86_64-trial`): the steps are in `trial.txt` inside the application and
   `packaging/optiscan_app.py` puts them into `OPTISCAN_TRIAL` at the start. In it the editor drives a 135i
   through `optiscan/driver135i.py` (Connect, the holder in, Preview to the far end, frames on the way back).
 
-Not written: the pass at 1800 and any second scan of a session; the load with the lamp on; a stop in a pass (a
-cancel sends the end of the pass early, as on the 135, which no recording of a 135i has); the separate infrared
-pass (`NegativeIR`).
+Not written: the load with the lamp on; a pass again with no new calibration; a load after a scan at 7200 and its eject; the
+scan with infrared below 3600; the vendor's own separate infrared pass (`NegativeIR`, on no recording); 7200 and passes over
+the whole holder in the editor.
 
 No open project drives a 135i (searched 2026-12-19: SANE lists neither it nor its chip; VueScan is closed), so the
 owners' recordings and the vendor's driver stay the only sources.
@@ -4217,6 +4301,10 @@ do. Bytes that come during a scan are dropped. **[mac]**
 | 08 | 0x20 | holder pushed in: the load ("Holder load") |
 | 20, 40, 04 | 0x10 | nothing in the scanner; the application is told button 2, 3 or 4 (Positive, Negative, Custom; which is which is the application's business) |
 | 44 | 0x100 | eject |
+
+One 135i (the third owner's) gives 48 for Eject and 28 for Custom, and no byte for a holder pushed in ("Pins that differ from
+one 135i to another"); `driver.BUTTONS` and `driver.EJECT_BYTES` have both. An 8200i has two buttons of its own, 40 and 08 (its
+section below).
 
 The eject, as the driver has it (not recorded, not sent by this project):
 wait 500 ms; only if a load was made in this session: home sensor selected
@@ -5317,11 +5405,17 @@ calibration.
 calibration out on the way and starts only from a scanner at rest at home. Its limits: the reference has to report
 between 0.6 and 1.6 s (recorded: 0.93 to 1.00), a feed may take half as long again as recorded, the way home 8 s. A pass
 that goes wrong ends as the cancelled one and the chip brings the carriage home; any other move is stopped with the
-program's own motor stop, and the carriage then stands away from home: no recording shows the way back from there, so
-nothing starts until the scanner was switched off and on. On the made-up scanner of `tests/test_driver8200i.py`, given
+program's own motor stop, and the carriage then stands away from home. From there either the scanner is switched off and on, or
+the step `8200i-home` brings it back ("The way home" below). Since 2026-12-22 (made-up scanner only): a clear home bit (reg 0x101
+bit 08) reads as "away" whatever the other registers say; Ctrl-C or one read that fails while the chip brings the carriage home is
+waited out, and only a carriage that does not come within the limit has its motor stopped; a scan that stops puts the infrared
+light out (reg 0x37 bit 2); a scanner whose lamp another program left on is started again before a scan. On the made-up scanner of `tests/test_driver8200i.py`, given
 the lines of a recorded colour and a recorded infrared scan, it sends what the program sent, but for the smoothed dark
-levels. The scanner tester offers it to an owner on a Mac, a command at a time. Its windows are the recorded ones at 600, 1200, 3600 and 7200 (6881 lines of the owner's frame); `exposure=2` doubles
-the line period on the calibration of a single exposure, as VueScan's multi-exposure pass (colour only).
+levels. The scanner tester offers it to an owner on a Mac, a command at a time. Its windows are the recorded ones at 600, 1200, 1800,
+2400, 3600 and 7200 (6881 lines of the owner's frame); `exposure=2` doubles
+the line period on the calibration of a single exposure, as VueScan's multi-exposure pass (colour only). 1800 (a feed of 13528,
+1720 lines) and 2400 (13524, 2293 lines) are from `171525-ladder`, added 2026-12-22 and not run by us; the editor takes 1800 and
+not 2400, whose lines it cannot bring to the 3600 across of a stored pass by a whole number of pixels.
 
 **The owner's second answer** (2026-12-20, Scanner Tester 0.7.0 on a Mac; `local/owners/8200i-banenaa/own-driver`, `mac2`;
 the logs may be kept in the repository, without pictures):
@@ -5331,8 +5425,8 @@ the logs may be kept in the repository, without pictures):
   sensor (0x101 = f4). So it does in 2 of the 22 recorded starts of VueScan under Windows, which then scan as usual.
 - VueScan ended by force 15 s into a pass at 3600 (2612 rows read): the motor ran on for 2 to 3 s, the carriage stayed
   away, the light stayed on. Switching off and on brought the carriage home (0x101 = 4c, then d8 from VueScan's own
-  start; only reg 0x37 read 70 for 30), and VueScan then started as ever. The way back without switching off is on no
-  recording read here.
+  start; only reg 0x37 read 70 for 30), and VueScan then started as ever. The way back without switching off is on a recording of the
+  next day ("VueScan started again" below).
 - With no holder, at Crop size Maximum (pixels 242 to 10610 at 7200, 2418 rows at 1200): every value is 65535. The light
   reaches the whole window and no edge shows, but its evenness cannot be read: white is set to 1.02 of full scale.
 
@@ -5340,8 +5434,8 @@ the logs may be kept in the repository, without pictures):
 driver at 04dd1ff run a step at a time. The dark step left it away as on the Ai; after a power cycle 600, 1200, a cancel
 at 3600, 3600, infrared, 7200 (his own window, 6878 lines) and two exposures all ran to the end, the reference at
 0.86-0.875 s. The colour rows lie 24 x dpi / 7200 lines apart (red ahead, blue behind green); the infrared pass 1 line and
-2 px off the colour pass. Left by another program it reads "ready" (0x101 = ec, the lamp on), which our driver does not yet
-tell from its own start. The logs: `recordings/8200i-allaguna`.
+2 px off the colour pass. Left by another program it reads "ready" (0x101 = ec, the lamp on), as after our own start
+("A scanner already started" below). The logs: `recordings/8200i-allaguna`.
 
 **The first unit, every step** (2026-12-21, Scanner Tester 0.7.2 on a Mac; `recordings/8200i-banenaa/driver-20261221`): start,
 600, 1200, 3600, infrared at 3600, two stops at 859 lines and one at 456 lines by the person's Stop: all ended with the
@@ -5354,6 +5448,8 @@ carriage at home (0x101 = f8, e8 after a stop), none "away". **[hw]** Both units
 - The reference reports after 0.86-0.875 s on the SE and 0.94-1.00 s on the Ai; the feed to the window takes 1.17-1.24 s,
   the way home 2.6-2.7 s after a whole pass and 1.8 s after a stop: inside the driver's limits. A `04` of the pass before
   waits at the start of the next scan and is read away before the reference is waited for.
+- The one step before the dark lines took the carriage off the home sensor in 15 of 16 scans. So nothing ends on purpose in
+  the calibration: a Stop asked for there is taken up in the pass, from where the chip brings the carriage home.
 - `exposure=2` on main sends what the SE was sent. The 7200 window on main has 6881 lines (VueScan's); the SE ran 6878, so
   ours of 6881 has not run on a scanner.
 - Infrared: 0.2 to 0.9 % of the values are at full scale, inside the picture; VueScan's own infrared pass on the same strip has as many
@@ -5362,9 +5458,24 @@ carriage at home (0x101 = f8, e8 after a stop), none "away". **[hw]** Both units
 **VueScan started again after it was ended in a pass**, the scanner not switched off (`recordings/8200i-banenaa/vuescan-cut-20261221`,
 one recording). It reads reg 0x03 (20; 00 after switching on), writes its start-up registers twice as after switching on
 (reg 0x01 = 22, 0x02 = 78), then only reads reg 0x101: f1 for 6.0 s, f9 for 0.1 s, f8. No motor start (0x0f = 01) is sent, so the
-chip brings the carriage home by itself; whether the motor already ran before the writes was not read. The log ends right after. This may be a way
-back from "away" without switching off, but it is one recording, from one place of the carriage, with the table of the Mac
-program, which differs from ours. Our driver still asks for the switch.
+chip brings the carriage home by itself; whether the motor already ran before the writes was not read. The log ends right after. It is
+one recording, from one place of the carriage, with the table of the Mac program, which differs from ours.
+
+**The way home** (`of8200i.way_home`, the step `8200i-home`; written 2026-12-22 from that recording, run on no scanner).
+`usb-20261220-161058-plain.log`, 3.476 to 3.643 s, 25 transfers: reg 0x0e = 00, the start-up table with reg 0x36 = 04, request 0x8c
+with 0e twice, 0x0b = 84, 0x13 = 0f, 0x0b = 8c, 0.1 s, 0x0a = 40, the eight writes of the front end, 0.05 s, the table and 0x8c
+once more. Reg 0x101 read f1 at 3.644 s, f9 at 9.659 s, f8 at 9.765 s. Ours leaves out the two blocks of 34 bytes that VueScan writes
+to the scanner's memory before it (0x000fff00, 0x000fff01), which our start does without. It is sent from "away" and "moving", not
+while the chip still scans (reg 0x100 bit 0: VueScan did not read it there), and waits 10 s for home. No scan is
+recorded after it: a trial has to make one at once.
+
+**A scanner already started** (the step `8200i-restart`, written 2026-12-22, run on no scanner). VueScan sends its start-up block at
+every opening: all 11 Windows logs of 2026-12-20 begin with it, sent to a scanner at home with its motor off. So a scanner that
+another program, or an earlier run of ours, left started gets the block again before the first scan. A build without that
+step asks for the switch, as before.
+
+**The buttons** (`171752-buttons`): IntelliScan gives 40 (15.470 s), QuickScan 08 (22.330 s). In the editor they scan the frame and
+make the preview.
 
 **Exposure by the frame** (2026-12-21, worked out on banenaa's recorded passes of one frame; not run on a scanner). The
 shading table brings open light to 1.02 of full scale at exposure 1 and stays so for a longer one, so a sample grows with
@@ -5373,9 +5484,11 @@ the exposure and the scale of the file ends first: before the converter's (1.07 
 
 - The preview at 600 gives the thinnest place of the same frame at 1200 (exposure 1) as 32479, 15208, 8692 against
   32626, 15257, 8732: within 1 %. At 0.9 of full scale the film took exposure 1.8 in red, 3.9 in green, 7 in blue.
-- Exposure 2 against 1 at 1200: 2.0 to 2.05 times in the thin and middle places, less in the dense ones, where about 400
-  counts do not grow with the exposure (`editor8200i.BLACK`). Red ran full in 0.9 % of the picture at 2. Brought back to
-  exposure 1 the pass agrees with the one at 1 within 3.3 % at the 1st, 50th and 90th percentile.
+- Exposure 2 against 1 at 1200 (`171403-exposure`): about 400 counts do not grow with the exposure (`editor8200i.BLACK`); above
+  them 2.00 times in the dense places and 2.06 at 25000 counts. Red ran full in 0.9 % of the picture at 2. `editor8200i.scaled`
+  brings a pass back to exposure 1 with light x (1 + 0.07 x light / 65535) above the black (`GROWS`, 2026-12-22): within 1.5 % of the
+  pass at 1 from 2000 counts up, where a straight line was up to 4.8 % off. The calibration's own black (what it adds for the
+  white lines times the mean gain of the shading table) is 340, 310, 305 and fits the two passes worse, blue most.
 - The two joined by `tools/merge.py` lie 0 to 0.2 lines and no pixel apart; noise with the grain in it in the dense places
   0.97, 0.88, 0.91 of the pass at 1 alone.
 
@@ -5417,5 +5530,71 @@ the chip takes the carriage home by itself (reg 0x02 = 30). The 135 passes backw
 family, but the white lines of both lights are taken at the reference before the carriage leaves it, so the front end, the shading
 table, the lamp and the resolution would have to change with the carriage away from home. That needs a trial on an owner's scanner.
 
-**Missing.** The editor on a real 8200i (`Station.frame`; run on the simulated scanner only). Unknown: the travel outside the
-recorded windows and exposures other than 1, 2 and 4, and how full the pixel's well is.
+**The columns at 7200 dpi** (2026-12-22, read in the first owner's recorded pass, `171035-top`, 6881 x 9960). The even
+sensor columns (counted at 7200 from pixel 0; the window begins at 410) see a place of the film 4 lines later than the odd
+ones: at twelve places in all three colours even against odd columns fit best at 4 lines, correlation 0.58 to 0.88,
+against -0.08 to 0.13 with no shift. At 3600 and 1200 they lie on the same lines (0.74 to 0.93 with no shift). It is the distance
+the 135 has between its two rows (`wide.row_distance`). Until that day a frame at 7200 was stored with the shift in it. An
+8300i is taken to have the same (3.95 lines by pyopticfilm's notes; no log has its pass at 7200).
+
+**Missing.** On a real 8200i have not run: the editor (`Station.frame`; on the simulated scanner only), `8200i-restart`,
+`8200i-home`, 1800 and 2400, infrared at any resolution but 3600, exposure 2 on the Ai, any other exposure. Unknown: the travel
+outside the recorded windows and exposures other than 1, 2 and 4, and how full the pixel's well is.
+
+## The OpticFilm 8300i
+
+`07b3:181f`, bcdDevice 0702, firmware string 20241113. Read from the logs of one owner's 8300i SE (issue 2, 2026-12-20; attached there, not in the repository, here in
+`local/owners/8300i-frivility`), worked through on 2026-12-21 and 2026-12-22. They are of pyopticfilm driving the scanner, not
+of the vendor's program: what the chip answers is certain, which of the writes it needs is not. pyopticfilm is under the GPL:
+its logs and notes were read for facts, nothing of its code is in ours. The driver is the 8200i's (`optiscan/driver8200i.py`) on
+another profile (`of8200i.OF8300I`, steps `8300i-start`, `8300i-scan`, `8300i-infrared`; written 2026-12-22). No sequence of ours
+has been sent to an 8300i.
+
+**The same as the 8200i**: the requests and register names, the start registers, the buffer layout, the front end,
+`MAXWD` (10851 + pixels / 4, from 3600 dpi pixels / 2), the window 242 to 10610, the shading table (0x10014000, unity 0x2000,
+21064 bytes announced at 1200, 63192 at 3600), the order of the calibration, the end of a pass, infrared as a second whole
+scan with the lamp off (0x03 = 20) and reg 0x37 bit 2 set. With the values below our lists give the registers of every recorded
+motor start.
+
+**Different**:
+
+- **The requests**: 04 for the registers, 0c for 0x8c and for the byte of the interrupt; reads of index 0x18, of the gpio and request
+  0x8d are in none of the logs. Our driver makes the first two, writes the answers into its log and refuses nothing by them.
+- **The clock and the line**: a tick is 250 ns (3625 lines of 15000 ticks in 13.6 s, of 60000 in 54.4 s), the line period
+  15000 ticks in steps of 8. Request 0x8c is 0e at the start and before a scan, then 0d; reg 0x0b is 84 and 8c in the
+  start and 6c in a scan (the 8200i: 44 and 4c).
+- **The sensor's timing**: 0x06 = 10; 0x52-0x57 = 08 0a 00 02 04 06; 0x5a, 0x5b = 22 4a; 0x70-0x73 = 06 07 07 08.
+- **The motor curves**, in the terms of `motor_tables.curve_table`: the scan (10, 10000, 240) and the way to the reference
+  (60, 2400, 360) at 250 ns, the feed (10, 6000, 240) at 500 ns. All seven tables of the logs come out entry for entry.
+- **The feed to the window** is 13128 - 2 ((steps - 1) // 2), steps being the ramp of the scan table: 13112 at 1200, 13126 at
+  3600, 13128 at exposure 4 at both (`08-1200-long` 13.47 s, `10-3600-infrared-long` 48.19 s), so 13040 at 600.
+  Reg 0x33 is 1f on both feeds and the pass (0xaf = 7f or ff there), 04 on still and white lines (0xaf = 46).
+- **The whole start-up block goes before every scan**, not only after switching on: `02-warm-up` 0.023 to 0.044 s,
+  `07-1200-infrared` 9.674 s, `10-3600-infrared-long` 18.8 and 42.4 s. Two logs (`04`, `07`) begin on a scanner started before.
+- **The white lines** have reg 0x02 = 30: the carriage goes home after them (0.17 to 0.23 s) before the table is sent.
+- **The byte 04 of the reference** is read by a control read (request 0c, value 0x8e, index 0x21) that keeps one 04 and gives it
+  once: 04 at 12.906 s of `07-1200-infrared`, 00 at 12.908 s. The one a way home left there is read away before the next way to the
+  reference.
+- **A line at 3600** over the full window is 31104 bytes and takes one line period (reg 0x1d = 80).
+- **Times**: `04` 1.045 to 1.081 s after the start of the way to the reference, the feed 1.19 to 1.24 s, home 2.6 to 2.8 s
+  after the last line; about 0.5 s between the lamp switched on or off and the lines read.
+- **Reading**: a pass was read by requests of whole lines, 51840 bytes at 1200 and 31104 at 3600. Ours asks for as many whole lines
+  as go into 61440 bytes; a line at 7200 is 62208 and is asked for alone, which is on no log.
+
+**The picture**: 16 bit RGB, mirrored across; the red row 12 lines ahead of green and blue 12 behind at 3600, 4 at 1200; no
+shift between even and odd columns at 3600. By our arithmetic the recorded calibration lines give the gains that were used within two
+codes, and `editor8200i.advise` gives exposures of 1.5, 3.2, 5.4 on the recorded film. A pass of 60000 ticks reads 4.09 to 4.18
+times one of 15000, which the 8200i's curve gives too. The window shows the holder around the frame: that owner's opens at
+pixels 258 to 10360 and lines 192 to 7066 of a pass at 7200 (`editor8200i.OPENING`). A pass has 604, 1209, 3625 and 7253 lines
+at 600, 1200, 3600 and 7200 and takes 4.5, 13.6 and 54.4 s from 1200 up at exposure 1. The longest exposure is 8, at 7200 4.3 (a
+step of the carriage has to fit 16 bits).
+
+**The buttons** give 40 and 08, as an 8200i's (`03-buttons`, 11.2 and 13.1 s).
+
+**A hang**: a short still line after still lines of 60000 ticks, with nothing set up in between, left reg 0x101 at c9 until the
+scanner was switched off (`12-standing`, 14.36 s). The same line right after the whole register table and the motor tables were sent worked
+every time. So the set-up goes at the head of every scan.
+
+**Not on record**: a stop in a pass; 600 and 7200 dpi (their values follow from the formulas, checked against pyopticfilm's
+lists); exposures other than 1 and 4; the way home of a carriage left away, for which the driver asks for the switch. The
+editor's Preview is at 600, so the first scan of a trial is made at 1200, where every value is recorded.

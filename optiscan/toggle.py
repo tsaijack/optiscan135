@@ -2,9 +2,11 @@
 infrared line and a colour line in turn, at twice the lines and twice the time of the plain pass (72398 lines of
 5256 pixels in 270 s).
 
-Written from the one recording of the vendor's Mac program that has it (owner's second run, 2026-12-18) and what
+Written from a recording of the vendor's Mac program (owner's second run, 2026-12-18) and what
 the recordings of both owners showed (docs/protocol.md, "The 135i recordings worked through"); the replay with reads
-and pauses is tests/test_135i.py. Never sent to a scanner. What differs from scan.Scan on a 135i:
+and pauses is tests/test_135i.py, and tests/test_135i_second.py has the scan after others of a session (`after_pass`;
+a third owner's, 2026-12-20). It has run on an owner's scanner as the first scan of a session (2026-12-21).
+What differs from scan.Scan on a 135i:
 
 - the scan-mode table sets reg 0x0c = 01 (a cycle of two lines) and reg 0x19 bit 3 (the line counter that switches
   the infrared light, reg 0x32 bit 5, by itself: the bit then reads either way);
@@ -27,7 +29,7 @@ from __future__ import annotations
 
 import time
 
-from . import afe, models, session, shading
+from . import afe, session, shading
 from .calibrate import PAUSE_SETTLE, pixels
 from .scan import LINEDARK, Scan, samples
 from .sequence import REG_STATUS, STATUS_IDLE, Aborted
@@ -40,9 +42,9 @@ class ToggleScan(Scan):
     first_shot = ("00d=01", "00d=05", "00d=07")
     first_shot_pause = 0.0  # the recording has no pause before them
 
-    def __init__(self, io, sink, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False):
-        super().__init__(io, sink, sleep, clock, lamp_on)
-        if self.model is not models.OF135I:
+    def __init__(self, io, sink, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False, after_pass: bool = False):
+        super().__init__(io, sink, sleep, clock, lamp_on, after_pass=after_pass)
+        if self.model.product_id not in session.SHAPES_TOGGLE:
             raise ValueError(f"the {self.model.name} has no infrared light")
         self.shape = session.shape(self.model, toggle=True)
         self.pass_lines, self.pass_line_bytes = self.shape.lines, self.shape.line_bytes

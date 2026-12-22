@@ -4,13 +4,14 @@
    Every grey is without a tint, and the picture lies on a middle grey: colour is judged against it. */
 :root {
   --line: #161616; --line-soft: #3c3c3c; --well: #1c1c1c; --panel2: #242424; --bg: #282828; --panel: #2b2b2b;
-  --ctl-off: #353535; --ctl: #4a4a4a; --ctl-hover: #5a5a5a; --ctl2: #454545; --track: #5a5a5a; --surround: #5e5e5e;
+  --ctl-off: #353535; --ctl: #4a4a4a; --ctl-hover: #5a5a5a; --ctl2: #454545; --track: #5a5a5a; --surround: #404040;
   --dim: #989898; --dim2: #adadad; --text: #e3e3e3; --text-hi: #f2f2f2;
   --accent: #ffd60a; --accent2: #f5c800; --accent-line: #c9a400; --accent-wash: #3a3518; --accent-wash2: #5c5220; --accent-text: #ffe066;
   --accent-rgb: 255, 214, 10; --on-accent: #1c1c1c; --radius: 6px;
+  color-scheme: dark;  /* what the system draws itself: empty check boxes, the lists of the selects, scroll bars */
 }
 button, select { border-radius: var(--radius); border-color: transparent; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .6), inset 0 .5px 0 rgba(255, 255, 255, .08); }
-button.primary:not(:disabled), #ex-go:not(:disabled), #repair:not(:disabled) { color: var(--on-accent); font-weight: 600; border-color: transparent; }
+button.primary:not(:disabled), #ex-go:not(:disabled) { color: var(--on-accent); font-weight: 600; border-color: transparent; }
 input[type=range]::-webkit-slider-runnable-track { height: 4px; }
 input[type=range]::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -5px; background: #fff; border: 0; box-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
 input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
@@ -21,11 +22,11 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 #tabs button + button::before { content: none; }
 #tabs button.on { background: #646464; box-shadow: 0 1px 2px rgba(0, 0, 0, .5); }
 .seg button.on, #viewbar .tog.on { background: #646464; box-shadow: none; }
-.card, .ex-card { border-radius: 5px; overflow: hidden; }
+.card, .ex-card, .fcard { border-radius: 5px; overflow: hidden; }
 
 html[data-look="contrast"] {
   --line: #3a3a3a; --line-soft: #3a3a3a; --well: #000; --panel2: #000; --bg: #0b0b0b; --panel: #0b0b0b;
-  --ctl-off: #161616; --ctl: #222; --ctl-hover: #3a3a3a; --ctl2: #2a2a2a; --track: #555; --surround: #6a6a6a;
+  --ctl-off: #161616; --ctl: #222; --ctl-hover: #3a3a3a; --ctl2: #2a2a2a; --track: #555; --surround: #404040;
   --dim: #b8b8b8; --dim2: #d0d0d0; --text: #f4f4f4; --text-hi: #fff;
   --accent: #ffd400; --accent2: #ffd400; --accent-line: #ffd400; --accent-wash: #33300a; --accent-wash2: #5e5510; --accent-text: #ffe24d;
   --accent-rgb: 255, 212, 0; --on-accent: #000; --radius: 0px;
@@ -38,5 +39,20 @@ html[data-look="contrast"] #tabs button { margin: 0; border: 0; border-radius: 0
 html[data-look="contrast"] #tabs button:hover:not(.on) { color: #000; background: rgba(0, 0, 0, .12); }
 html[data-look="contrast"] #tabs button.on { background: #0b0b0b; color: var(--accent); box-shadow: none; }
 html[data-look="contrast"] .seg button.on, html[data-look="contrast"] #viewbar .tog.on { background: var(--accent); color: #000; }
-html[data-look="contrast"] #settings, html[data-look="contrast"] .card, html[data-look="contrast"] .ex-card { border-radius: 0; }
+html[data-look="contrast"] #update-note { color: #000; border-color: #000; border-radius: 0; font-weight: 700; }
+html[data-look="contrast"] #settings, html[data-look="contrast"] .card, html[data-look="contrast"] .ex-card, html[data-look="contrast"] .fcard { border-radius: 0; }
+html[data-look="contrast"] #curves-box summary { color: var(--accent); font-weight: 800; }
 html[data-look="contrast"] input[type=range]::-webkit-slider-thumb { border-radius: 0; width: 7px; background: var(--accent); box-shadow: none; }
+
+/* What changes under the hand changes softly, and a button gives under the press. Colours only: nothing here moves or is laid out anew. */
+button, select, .card, .ex-card, .fcard { transition: background-color .12s, color .12s, border-color .12s, box-shadow .12s; }
+button:active:not(:disabled) { filter: brightness(.86); transition: none; }  /* the press itself at once, the release softly */
+.card:not(.on):hover, .ex-card:not(.shown):hover, .fcard:not(.on):hover { border-color: var(--track); }
+#settings[open], #project-ask[open], #closing-ask[open], #report-ask[open], #tip { animation: look-come .12s ease-out; }
+@keyframes look-come { from { opacity: 0; } }
+:focus-visible { outline: 2px solid var(--dim2); outline-offset: 1px; }
+.frame-row .exp:focus-visible { outline-offset: -1px; }  /* the table cuts a ring outside it */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none !important; }
+  #settings[open], #project-ask[open], #closing-ask[open], #report-ask[open], #tip { animation: none; }
+}

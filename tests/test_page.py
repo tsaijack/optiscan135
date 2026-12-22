@@ -4,8 +4,12 @@ The tests are a description of the layout the author asked for: a later change t
 one of them.  index.html is parsed into a small tree.
 """
 import ast
+import json
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
@@ -413,9 +417,9 @@ class EditAndExportControlsTests(unittest.TestCase):
             self.assertNotIn(word, page)
 
     def test_infrared_is_offered_only_where_there_is_infrared(self):
-        """The 135i only (2026-12-18): the two settings start hidden and settings.js shows them when the server says
-        infrared is offered; the Dust window's Infrared section starts hidden and is shown for a scan with an infrared
-        picture. With an OpticFilm 135 none of it is ever seen."""
+        """The settings start hidden and settings.js shows them when the server says infrared is offered; the Dust
+        window's Infrared section starts hidden and is shown for a scan with an infrared picture. With an OpticFilm 135
+        none of it is ever seen."""
         js, page = SCRIPTS["settings.js"], read("dust.html")
         for name in ("set-infrared-row", "set-infrared-mode-row", "set-infrared-dpi-row"):
             self.assertIn("hidden", need(self, name).attrs)
@@ -425,11 +429,35 @@ class EditAndExportControlsTests(unittest.TestCase):
         self.assertEqual(re.findall(r'<option value="(\w+)">', re.search(r'id="set-infrared-dpi">(.*?)</select>', read("index.html")).group(1)),
                          ["3600", "1800"])  # scanner.INFRARED_DPIS
         self.assertIn('setPref("infrared_dpi", Number(', js)
-        for word in ("/api/infrared", 'setPref("infrared"', 'setPref("infrared_mode"', 'pref("infrared", true) !== false', 'pref("infrared_mode", "toggle")'):
+        for word in ("/api/infrared", 'setPref("infrared"', 'setPref("infrared_mode"', 'pref("infrared", true) !== false'):
             self.assertIn(word, js)
         self.assertIn('<section id="ir" hidden>', page)
         for word in ('id="redo-ir"', "$('ir').hidden = !info.infrared", "infrared/"):
             self.assertIn(word, page)
+
+    def test_the_ways_of_infrared_are_the_servers(self):
+        """The page has no default of its own for the way and the resolution, and shows only the ways the scanner can be
+        asked for (scanner.infrared_choice): of one way that is the one already there is nothing to choose."""
+        js = SCRIPTS["settings.js"]
+        for word in ("infrared.modes.includes(o.value)", "infrared.mode", "String(infrared.dpi)", 'infrared.modes.includes("separate")'):
+            self.assertIn(word, js)
+        for word in ('pref("infrared_mode"', 'pref("infrared_dpi"'):
+            self.assertNotIn(word, js)
+        self.assertNotIn("135i", need(self, "set-infrared-row").attrs["title"])  # an 8200i and an 8300i have the light too
+
+    def test_a_report_is_agreed_to_before_it_is_written(self):
+        """The person sees what the zip will hold (GET /api/report) and only the button of that window writes it."""
+        js, ask = SCRIPTS["settings.js"], need(self, "report-ask")
+        self.assertEqual(ask.tag, "dialog")
+        for i in ("report-ask-text", "report-go", "report-keep"):
+            self.assertTrue(need(self, i).inside(ask), i)
+        self.assertIn("autofocus", need(self, "report-keep").attrs)
+        first, then = js.split("async function reportProblem()")[1].split("async function makeReport()")
+        self.assertIn('fetch("/api/report")', first)
+        self.assertNotIn("POST", first)
+        self.assertIn('fetch("/api/report", { method: "POST"', then)
+        self.assertIn("textContent: line", first)  # what the server says is never read as HTML
+        self.assertIn("logs of the steps", need(self, "set-report").attrs["title"])
 
     def test_the_scanner_is_named_whenever_one_answered(self):
         """The name under the status rows is the snapshot's "model" and nothing else: the server tells it from the
@@ -514,11 +542,126 @@ class EditAndExportControlsTests(unittest.TestCase):
         self.assertTrue("put(k, look(sectorSettings(cur(), sec, state.step, state.range)))" in js, "the tiles of draw()")
         self.assertFalse("look(sectorSettings(s," in js, "a tile from settings that went through look() already")
 
+    def test_the_cells_of_edit_have_three_layouts_and_large_comes_first(self):
+        """Large (the picture in the middle, the corrections small beside it), Tiles, Ring: buttons of the view bar in the
+        order key T goes through them; without a stored choice the first."""
+        found = re.search(r'id="layout">(.*?)</span>', read("index.html"), re.S).group(1)
+        self.assertEqual(re.findall(r'data-v="(\w+)"', found), ["large", "tiles", "ring"])
+        self.assertIn('const LAYOUTS = ["large", "tiles", "ring"];', SCRIPTS["main.js"])
+        self.assertIn('pref("layout") : "large"', SCRIPTS["main.js"])
+        for name in re.findall(r'data-icon="(\w+)"', found):
+            self.assertRegex(SCRIPTS["icons.js"], rf"\b{name}: `<")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_closing_promises_no_way_out_of_a_holder_moved_by_hand(self):
+        """The question at closing (issue 25): only a scanner that moves the holder brings it out."""
+        js = SCRIPTS["export.js"]
+        body = js[js.index("const STOPS = "):js.index("const scannerNow")]
+        code = """
+const nodes = {}, $ = (id) => nodes[id] ??= {};
+""" + body + """
+const said = (s) => { tellClosing(s); return nodes["closing-ask-text"].textContent; };
+console.log(JSON.stringify([true, false].map((by_hand) => ["scan", "prepare", "frames"].map((busy) => said({ by_hand, busy })))));
+"""
+        done = subprocess.run(["node", "--input-type=module", "-"], input=code, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stderr, "")
+        hand, driven = json.loads(done.stdout)
+        self.assertEqual(hand, ["The scanner is working. Closing stops it: the frames read to the end are kept.",
+                                "The scanner is working. Closing stops it.",
+                                "The scanner is working. OptiScan closes when this is done."])
+        self.assertTrue(all("holder" in text for text in driven), driven)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_no_cell_lies_over_another_or_outside(self):
+        """ring.js geometry(), the two layouts of tiles: wide, tall, square and long frames, six and eight sectors, a small
+        and a large window. The cells do not overlap, stay in the free area, a point in the middle of each is found in it,
+        and in "large" the middle one is the largest."""
+        code = SCRIPTS["ring.js"] + """
+const out = [];
+for (const [W, H] of [[680, 520], [1040, 790], [1900, 1300]]) for (const [dw, dh] of [[3, 2], [2, 3], [1, 1], [3, 1], [1, 3]])
+  for (const n of [6, 8]) for (const layout of ["large", "tiles"]) for (const view of ["whole", "zoom"]) {
+    const g = geometry(W, H, dw * 900, dh * 900, true, n, [0.5, 0.5, 0.4], view, layout), name = [W, H, dw, dh, n, layout, view].join(" ");
+    const box = [[0, 0, g.tw, g.th], ...g.off.map((o) => [o[0], o[1], g.sw, g.sh])];
+    box.forEach((a, i) => {
+      if (Math.abs(a[0]) + a[2] / 2 > g.ahw + 1 || Math.abs(a[1]) + a[3] / 2 > g.ahh + 1) out.push(`${name}: cell ${i} is outside`);
+      if (cellAt(g, g.sc[0] + a[0], g.sc[1] + a[1]) !== i - 1) out.push(`${name}: cell ${i} is not found at its middle`);
+      for (const b of box.slice(i + 1)) if (Math.abs(a[0] - b[0]) < (a[2] + b[2]) / 2 && Math.abs(a[1] - b[1]) < (a[3] + b[3]) / 2) out.push(`${name}: cell ${i} lies over another`);
+    });
+    if (layout === "large" && g.tw < 2 * g.sw) out.push(`${name}: the middle is not large`);
+  }
+console.log(JSON.stringify(out));
+"""
+        done = subprocess.run(["node", "--input-type=module", "-"], input=code, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stderr, "")
+        self.assertEqual(json.loads(done.stdout), [])
+
+    def test_edit_does_no_work_while_another_window_is_shown(self):
+        """No drawing and no density of a frame (24 MB each) while the canvas has no size; the window shown again asks
+        for the frame chosen meanwhile."""
+        js = SCRIPTS["main.js"]
+        self.assertIn("const hidden = () => !canvas.clientWidth;", js)
+        self.assertIn("if (!entry || !entry.tex || hidden()) return;", js)
+        self.assertIn("if (state.scan?.ready && !textures.get(state.frame)?.tex) bring(state.frame)", js)
+
+    def test_a_view_moved_is_not_a_correction(self):
+        """Moving and zooming keep the step back (Undo reset) and do not have the small pictures made again."""
+        js = SCRIPTS["main.js"]
+        self.assertIn("if (kept) { undo = kept; updateUi(); }", js)
+        self.assertIn("looks = todo.filter((n) => !onlyPlace.delete(n))", js)
+        body = js[js.index("function buildCanvasInput()"):]
+        self.assertEqual(body[:body.index("\n}\n")].count("moved();"), 2)  # a drag and the wheel
+        self.assertIn("h.moved();", SCRIPTS["detail.js"])
+
+    def test_the_keys_of_edit_do_nothing_in_another_window(self):
+        js = SCRIPTS["main.js"]
+        keys = js[js.index("function buildKeys()"):]
+        keys = keys[:keys.index("\n}\n")]
+        self.assertIn("const here = (f) => () => { if (!hidden()) f(); };", keys)
+        for name in ("plain", "fit", "cells", "layout", "mode"):
+            line = next(v for v in keys.splitlines() if f'action("{name}"' in v)
+            self.assertIn("here(", line, name)
+        for name in ("frame-next", "rotate-left"):  # these are for Cut too
+            line = next(v for v in keys.splitlines() if f'action("{name}"' in v)
+            self.assertNotIn("here(", line, name)
+
+    def test_the_cut_view_keeps_the_old_picture_until_the_new_one_is_there(self):
+        js = SCRIPTS["cutview.js"]
+        self.assertIn("await first.decode()", js)
+        self.assertIn('window.addEventListener("optiscan:frame"', js)
+        self.assertNotIn("turnTimer", js)
+
+    def test_no_correction_is_taken_while_another_scan_is_opened(self):
+        """The page shows the old frames until the new scan's first are here: a correction made then was written to the
+        new scan's frame of the same number (2026-12-22)."""
+        js, scan = SCRIPTS["main.js"], SCRIPTS["scanner.js"]
+        self.assertIn("function changed(flush = false) {\n  if (between) return;", js)
+        self.assertIn("if (state.scan) apart(true);", js)
+        self.assertIn('addEventListener("optiscan:opening"', js)
+        self.assertIn("settings?scan=${encodeURIComponent(open.name)}", js)  # and the server refuses it (test_cut.py)
+        body = scan[scan.index("async function openOnServer("):]
+        self.assertLess(body.index("optiscanSave"), body.index("optiscan:opening"))
+        self.assertLess(body.index("optiscan:opening"), body.index('post("/api/open"'))
+
+    def test_the_dust_window_stays_loaded(self):
+        tabs = SCRIPTS["tabs.js"]
+        self.assertIn("dustShown?.(", tabs)
+        self.assertNotIn('removeAttribute("src")', tabs)
+        page = (STATIC / "dust.html").read_text()
+        self.assertIn("window.dustShown = async n =>", page)
+        self.assertIn("if (!b.width) return;", page)  # nothing is measured while the window is hidden
+        self.assertIn("if (b.children[1].textContent != says)", page)  # frames cut anew: the cards say their new numbers
+
+    def test_the_pass_strip_is_put_away_in_edit_only(self):
+        css = (STATIC / "style.css").read_text()
+        self.assertIn("#app.tab-edit:has(#strip.off)", css)
+        self.assertNotIn("#app:has(#strip.off)", css)
+
     def test_the_page_says_when_it_is_loading(self):
         """A line over the top bar from the first paint, and a cut change is read in place instead of a page reload."""
         self.assertEqual(need(self, "busy").text.strip(), "Loading…")
         self.assertIn('busy("Loading the scan…")', SCRIPTS["main.js"])
-        self.assertIn('window.optiscanStale === "scan" && tab !== now', SCRIPTS["tabs.js"])
+        self.assertIn('window.optiscanStale === true && tab !== now', SCRIPTS["tabs.js"])
+        self.assertNotIn("location.reload", SCRIPTS["tabs.js"] + SCRIPTS["cut.js"])
 
 
     def test_the_look_is_chosen_in_the_settings(self):
@@ -659,6 +802,149 @@ class NextStepTests(unittest.TestCase):
     def test_primary_button_has_a_rule(self):
         """The class nextStep() toggles must be styled, or the orange hint never shows."""
         self.assertRegex(SHEETS["style.css"], r"button\.primary")
+
+
+class OtherModelsTests(unittest.TestCase):
+    """What a 135i, an 8200i and an 8300i change on the page, and that a 135 is left as it is."""
+    js = SCRIPTS["scanner.js"]
+
+    def body(self, name, src=None):
+        m = re.search(rf"function {name}\(.*?\)\s*\{{(.*?)\n\}}", src or self.js, flags=re.S)
+        self.assertIsNotNone(m, f"{name}() is gone")
+        return m.group(1)
+
+    def test_the_resolutions_are_those_the_scanner_can_be_asked_for(self):
+        """A 135i has no 7200. The choices are taken out of the list: WebKit shows a hidden option all the same."""
+        body = self.body("applyLimits")
+        self.assertIn("s.limits?.dpis || ALL_DPIS", body)
+        self.assertIn("if (dpis.join() === shownDpis) return;", body)  # nothing is touched for a 135
+        self.assertIn("select.replaceChildren(", body)
+        self.assertEqual([n.attrs["value"] for n in under(need(self, "sc-dpi"), "option")], ["7200", "3600", "1800"])
+        self.assertIn("3600 dpi: both", need(self, "sc-dpi-label").attrs["title"])  # where the sentence of 7200 is cut off
+
+    def test_the_longest_exposure_is_the_plans(self):
+        self.assertIn("const most = () => plan?.longest_exposure ?? 8;", self.js)
+        for word in ("<= 8", 'max="8"', '"Exposure: 1 to 8"', ", 1 to 8,"):
+            self.assertNotIn(word, self.js)
+
+    def test_a_frame_by_hand_goes_by_the_scanners_own_numbers(self):
+        """Resolutions, exposures and seconds come with the snapshot ("offers"), for the model that is connected."""
+        for word in ("offers.dpis", "offers.longest", "offers.seconds[dpi]", "offers.infrared_seconds", "offers.not_recorded", "not tried on this scanner yet"):
+            self.assertIn(word, self.js)
+        for word in ("HAND_SECONDS", "HAND_INFRARED", "4.6"):
+            self.assertNotIn(word, self.js)
+        words = " ".join(n.attrs.get("title", "") for n in under(need(self, "sc-hand")))
+        for word in ("8200i", "4.6", "11 seconds", "14 seconds"):
+            self.assertNotIn(word, words)
+
+    def test_the_scanners_own_buttons_press_preview_and_scan(self):
+        self.assertIn("s.by_hand ? s.button.action", self.js)
+        self.assertIn('{ preview: "sc-hand-preview", scan: "sc-hand-scan" }', self.js)
+
+    def test_the_frame_under_the_light_is_shown_while_it_is_scanned(self):
+        """Its rows are asked for by the number of the picture, and an answer about another one is dropped."""
+        body = self.body("pullRows")
+        self.assertIn("/api/scanner/hand?id=${live.pass}&since=${live.rows.length}", body)
+        self.assertIn('+res.headers.get("X-Id") !== live.pass', body)
+        self.assertIn("hand.id !== handOld", self.js)
+        self.assertIn("handPass(s)", SCRIPTS["scanview.js"])
+
+    def test_the_frame_lies_as_in_the_stored_pass(self):
+        """A line of the scanner is a column: from the left, and from the right on a film turned over
+        (editor8200i.as_pass), never upside down."""
+        body = self.body("paintHand")
+        self.assertIn("x = flip ? n - 1 - r : r", body)
+        self.assertIn("flip ? live.height - to : from, 0)", body)
+
+    def test_a_holder_left_inside_leads_to_eject(self):
+        """A 135i brings it out by an inch a press: Eject is then the next step. Of a 135 the button never is."""
+        self.assertIn("const comesOut = () => !!snap?.inside && !of135();", self.js)
+        self.assertIn('comesOut() ? "sc-eject"', self.body("nextStep"))
+
+    def test_stop_says_that_it_waits(self):
+        self.assertIn("const stopWaits = () => !!snap?.stopping && !of135();", self.js)
+        for name in ("paintButtons", "applyHand"):
+            self.assertIn("Stopping…", self.body(name))
+
+    def test_what_is_to_be_known_of_a_scan_stays_after_its_message(self):
+        self.assertIn('(s.notes || []).join(" ")', self.js)
+        self.assertIn("(old && !notes)", self.js)
+
+    def test_calibration_only_where_it_is_made(self):
+        js = SCRIPTS["calibration.js"]
+        self.assertIn('$("cal-run").hidden = hand || snap?.limits?.whole_pass === false;', js)
+        self.assertIn("calibrated before every pass", js)
+
+    def test_quality_names_what_is_not_measured_on_the_model(self):
+        js = SCRIPTS["quality.js"]
+        self.assertIn('f.not_measured?.includes("well")', js)
+        self.assertIn("not measured on this model", js)
+        self.assertIn("Sensor fill as scanned", js)
+
+    def test_the_note_of_the_films_base_is_quiet_and_in_edit_only(self):
+        note, js = need(self, "base-note"), SCRIPTS["main.js"]
+        self.assertIn("hidden", note.attrs)
+        self.assertIn("note", note.classes)
+        self.assertRegex(SHEETS["style.css"], r"#app:is\(\.tab-scan, \.tab-cut, \.tab-export\) #base-note \{ display: none; \}")
+        self.assertIn("sessionStorage.getItem(BASE_TOLD) !== baseKey()", js)  # once
+        self.assertIn("rotation: s.rotation", self.body("baseNote", js))  # a frame only turned upright is no correction
+
+    def test_a_frame_without_infrared_shows_it(self):
+        """The server tells the numbers on the film of the frames whose infrared pass was not made (scan.json), of a
+        scan of frames fed by hand only; the card in Edit and the hint in Scan quality say it."""
+        self.assertIn("no_infrared?.includes(f.label ?? f.number)", SCRIPTS["main.js"])
+        self.assertIn("No infrared picture of this frame", SCRIPTS["quality.js"])
+        for path in (str(ROOT / "app"), str(ROOT)):
+            if path not in sys.path:
+                sys.path.insert(0, path)
+        import server
+        with tempfile.TemporaryDirectory() as folder:
+            scan = SimpleNamespace(dir=Path(folder), by_hand=True)
+            self.assertEqual(server.without_infrared(scan), {"no_infrared": []})  # no scan.json
+            (scan.dir / "scan.json").write_text(json.dumps({"frames": [{"number": 3, "infrared": "missing"}, {"number": 4, "infrared": "infrared.raw"}, {"number": 5}, None]}))
+            self.assertEqual(server.without_infrared(scan), {"no_infrared": [3]})
+            scan.by_hand = False
+            self.assertEqual(server.without_infrared(scan), {})
+
+
+class PageErrorTests(unittest.TestCase):
+    """The plain script that sends the page's errors to the program's log."""
+
+    def script(self):
+        found = re.findall(r"<script>(.*?)</script>", HTML, flags=re.S)
+        mine = [s for s in found if "/api/page-error" in s]
+        self.assertEqual(len(mine), 1)
+        return mine[0]
+
+    def test_it_stands_before_the_modules(self):
+        """So that a module that does not load or does not parse is told too."""
+        self.assertLess(HTML.index("/api/page-error"), HTML.index('<script type="module"'))
+
+    @unittest.skipUnless(shutil.which("node"), "node is not here")
+    def test_a_few_a_minute_and_no_error_of_its_own(self):
+        run = """
+const on = {}, sent = []; let now = 1000, fail = false;
+globalThis.window = { addEventListener: (name, f) => { on[name] = f; } };
+Date.now = () => now;
+globalThis.fetch = (url, o) => { if (fail) throw new Error("no fetch"); sent.push([url, o.method, JSON.parse(o.body)]); return Promise.reject(new Error("no server")); };
+""" + self.script() + """
+const error = (message) => on.error({ target: window, message, filename: "a.js", lineno: 1, colno: 2, error: { stack: "s".repeat(9000) } });
+for (let i = 0; i < 20; i++) error("x".repeat(2000));
+const first = sent.length;
+now += 61000;
+on.unhandledrejection({ reason: undefined }); on.unhandledrejection({ reason: new Error("late") });
+on.error({ target: { tagName: "SCRIPT", src: "main.js" } }); on.error({ target: { tagName: "IMG", src: "a.jpg" } });
+const then = sent.length - first;
+fail = true; error("again");
+console.log(JSON.stringify({ first, then, one: sent[0], size: JSON.stringify(sent[0][2]).length, last: sent.slice(first).map((s) => s[2].message) }));
+"""
+        out = subprocess.run(["node", "--input-type=module", "-e", run], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        got = json.loads(out.stdout)
+        self.assertEqual((got["first"], got["then"]), (6, 3))
+        self.assertEqual(got["one"][:2], ["/api/page-error", "POST"])
+        self.assertLess(got["size"], 16384)  # the server refuses more
+        self.assertEqual(got["last"], ["undefined", "late", "a script did not load"])
 
 
 class FitTests(unittest.TestCase):

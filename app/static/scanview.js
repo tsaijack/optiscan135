@@ -10,7 +10,7 @@
 // the pointer over the large picture shows the place under it at 100 % (closer where the picture is that large
 // already), from the
 // same tiles. Where the server has no such crops everything works on the base picture, soft. A pass under way has
-// them too (a scan at both rows of the sensor from its sensor files, app/scanner.py raw_window): a tile that still
+// them too (a scan at both rows of the sensor from its sensor files, app/livepicture.py raw_window): a tile that still
 // has lines to come (the header X-More) holds the part read so far and is asked for again.
 // Its contacts with the rest of the page: the boxes of the frames in #strip-box (where the frames are, which is
 // chosen; a frame is chosen by clicking its box, as everywhere), the class of #app (which window is shown, black
@@ -66,10 +66,14 @@ let kept = null;
 // jobAt: a scan of frames, where along the pass its first frame starts (a share of the pass, from the first row the
 // scanner reads); goAt: that place, to bring into view once the scan opens.
 let jobAt = null, goAt = null;
+let settle = false;  // another scan is shown: a view left where it has no frame goes to the nearest one
 let sensor = null, pointer = null, drag = null, navDrag = null, raf = 0, clickZoomed = 0, follow = true;
 
-// Lines of the pass between two rows of the scanner's fine picture (app/scanner.py, fine_step), and of the raw
-// picture of an open scan (app/server.py, table_jpg): the same.
+// Lines of the pass between two rows of the scanner's fine picture (app/livepicture.py, fine_step), and of the raw
+// picture of an open scan (app/openscan.py, table_jpg): the same.
+// The frame of a scanner fed by hand is another live picture (scanner.js, showHand): 300 dpi both ways, all there is to see
+// while the pass runs, shown whole.
+const handPass = (s) => (s.hand_picture ? { dpi: 300, fine_step: 1, line_pixels: s.hand_picture.of_rows, raw: false, hand: s.hand_picture.dpi } : null);
 const fineStep = (dpi) => Math.max(1, Math.floor(Math.max(1, Math.floor((43 * dpi) / 3600)) / 4));
 function findSource() {
   const c = $("live");
@@ -77,7 +81,7 @@ function findSource() {
   if (box.classList.contains("living") && c?.isConnected && c.width > 1 && c.height > 1) {
     const p = snapPass || {}, dpi = p.dpi || 3600, kl = p.fine_step || fineStep(dpi), pixels = p.line_pixels || 5184;
     next = { key: `live|${passes}`, live: true, el: c, W: c.width, H: c.height, kl, kp: Math.ceil(pixels / c.width), dpi,
-      lines: p.frames_total || !p.total ? c.height * kl : Math.min(p.total, c.height * kl), total: p.frames_total ? 0 : p.total || 0, pixels, raw: p.raw !== false };
+      lines: p.frames_total || !p.total ? c.height * kl : Math.min(p.total, c.height * kl), total: p.frames_total ? 0 : p.total || 0, pixels, raw: p.raw !== false, hand: p.hand || 0 };
   } else if (info?.ready && stripImg.complete && stripImg.naturalWidth && (stripImg.getAttribute("src") || "").includes("look=raw")) {
     const W = stripImg.naturalWidth, H = stripImg.naturalHeight, dpi = info.dpi || 3600;
     const lines = info.lines || cutInfo?.lines || H * fineStep(dpi), pixels = info.pixels || cutInfo?.pixels || 5184;
@@ -94,9 +98,13 @@ function findSource() {
     src = next;
     if (src && src.key === kept?.key) ({ mode, cx, cy } = kept);
     else if (src && was?.view && sameStrip(was, src)) ({ mode, cx, cy } = was.view);
-    else if (!(src && was && !was.view && sameStrip(was, src))) { mode = "width"; cx = 0.5; cy = 0; }
+    else if (!(src && was && !was.view && sameStrip(was, src))) {
+      mode = src?.hand ? "whole" : "width"; cx = 0.5; cy = 0;
+      if (src && !src.live) goAt = was?.hand ? 1 : 0;  // a scan just opened starts at its first frame, not at the empty end of the holder; a film fed by hand at the frame just added
+    }
     // else another picture of the same lines (the pass just read opened as a scan, a preview frame by frame over the
     // preview before): the view stays at the size and place it had
+    settle = !!src && !src.live && src.key !== kept?.key;
     follow = true;
     if (src) { src.fails = 0; src.ok = false; src.until = 0; }
   } else if (src) Object.assign(src, next);
@@ -107,6 +115,11 @@ function findSource() {
   if (src) { document.documentElement.style.setProperty("--sv-pass", `${src.W} / ${src.H}`); describe(); }
   else { $("sv-name").textContent = ""; patch.hidden = true; loupe.hidden = true; }
   measure();
+  if (chosenAway && frames.length) {
+    const n = chosenAway;
+    chosenAway = 0;
+    if (n !== frameNow) { frameNow = n; goFrame(n); }
+  }
   note();
   draw();
   rest(60);
@@ -137,6 +150,12 @@ async function readScan() {
 
 // A pass of few lines has no grain to show: said where the size of the pass is.
 function describe() {
+  if (src.hand) {
+    $("sv-name").textContent = `${src.hand} dpi · shown at 300 while it is scanned`;
+    $("sv-name").title = `The frame in the window as the scanner reads it, raw: a negative stays a negative. It is shown at 300 dpi till the pass is over, then the scan at ${src.hand} dpi takes its place. ${HANDS}`;
+    $("sv-loupe-on").title = "Loupe: a window by the pointer over the large picture shows the place under it closer. While a frame is scanned there is no more than 300 dpi to see";
+    return;
+  }
   const few = src.dpi < 1000, twelve = Math.round(3600 / src.dpi);
   const size = `${src.pixels} × ${src.total || src.lines}`;
   $("sv-name").textContent = `${src.dpi} dpi · ${size}${few ? " · preview" : ""}`;
@@ -154,6 +173,10 @@ function measure() {
   rect = { left: r.left, top: r.top, width: Math.max(1, r.width), height: Math.max(1, r.height) };
   const bw = box.clientWidth, bh = box.clientHeight;
   frames = src && !src.live && bw && bh ? wins().filter((w) => w.offsetWidth).map((w) => ({ n: +w.dataset.n, on: w.classList.contains("on"), x: w.offsetLeft / bw, y: w.offsetTop / bh, w: w.offsetWidth / bw, h: w.offsetHeight / bh })) : [];
+  if (settle && frames.length) {
+    settle = false;
+    if (goAt === null && !frames.some((q) => cy >= q.y && cy <= q.y + q.h)) goAt = cy;
+  }
   if (goAt !== null && frames.length) {
     const f = frames.find((q) => goAt >= q.y - 0.01 && goAt <= q.y + q.h) || frames.find((q) => q.y >= goAt) || frames[frames.length - 1];
     goAt = null;
@@ -438,7 +461,7 @@ window.addEventListener("optiscan:live", (e) => {
 });
 window.addEventListener("optiscan:snapshot", (e) => {
   const s = e.detail || {};
-  busy = !!s.busy; snapPass = s.pass || null;
+  busy = !!s.busy; snapPass = (s.by_hand ? handPass(s) : s.pass) || null;
   const c = $("live"), living = box.classList.contains("living") && !!c?.isConnected;
   if (living !== !!src?.live || (living && (c.width !== src.W || c.height !== src.H))) findSource();
   else if (src?.live) { Object.assign(src, { raw: snapPass?.raw !== false }); note(); }
@@ -601,13 +624,19 @@ new MutationObserver((list) => {  // the boxes of the frames come when the scan 
 // A frame chosen by the hand (a click or a key, just now) takes the view to it; one the page chooses by itself (frame 1
 // when a scan opens, a frame saved) does not: the view stays where it was put.
 let handAt = -Infinity;
+let chosenAway = 0;  // a frame chosen in another window: the view goes to it when this one is shown again
 for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, () => { handAt = performance.now(); }, true);
 window.addEventListener("optiscan:frame", (e) => {
+  if (e.detail?.saved) return;
   const byHand = performance.now() - handAt < 1000;
   setTimeout(() => {
-    if (!shown()) return;
-    measure();
     const n = e.detail?.frame;
+    if (!shown()) {
+      if (n && (byHand || chosenAway)) chosenAway = n;  // also one the page chose after it: another scan was opened, or this one cut anew
+      else if (n) frameNow = n;
+      return;
+    }
+    measure();
     if (n && n !== frameNow) { frameNow = n; if (byHand) goFrame(n); }
     draw();
   }, 30);

@@ -24,10 +24,10 @@ from __future__ import annotations
 import time
 
 from . import motor_tables, moves, session
-from .load import REG32_135I_WARM
+from .load import REG32_135I_SCANS, REG32_135I_WARM
 from .scan import STATUS_BACK, STATUS_BACK_ANY_CUT, STATUS_BACK_AT_ONCE, STATUS_BACK_CUT
 from .sequence import (
-    FEEDFSH, HOME_SENSOR, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP, REG31, REG_STATUS, STANDBY, REG32_135I_KEPT, REG32_135I_NO_HOLDER, STATUS_IDLE,
+    FEEDFSH, HOME_SENSOR, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP, REG31, REG_STATUS, STANDBY, REG32_135I_KEPT, REG32_135I_NO_HOLDER, SCANFSH, STATUS_IDLE,
     TABLE_ADDRESSES, Aborted, Sequence, differences, unit_variants,
 )
 
@@ -139,7 +139,6 @@ class Quit(Sequence):
 
 # ---- the OpticFilm 135i ----
 PAUSE_135I_BEFORE_STANDBY = 0.85  # after the quit move, in all three recordings of one
-REG32_135I_SCAN = 0x95  # reg 0x32 of a 135i after a scan, the home sensor selected
 
 
 class Quit135i(Quit):
@@ -150,9 +149,12 @@ class Quit135i(Quit):
     `holder` True: after `load.Load135i`, the holder moved 3090 half steps out (0.89 s in the recording), then
     standby. False: after the cold start with no holder ever pushed in: the same writes without the move. The quit
     `after_scan`: after a whole scan (scan.Scan), the holder back at home (two recordings): reg 0x101 reads f8
-    all the way, reg 0x32 reads 95 with the scan's bits, the move has the short register line of the 135's quit
-    and the fast table of the scan clock. `cut`: that scan was stopped in its pass (two recordings more): reg 0x101
-    reads e8 where it reads f8 after a whole one, the rest is the same.
+    all the way, reg 0x32 reads 95 with the scan's bits (8d after 600 dpi, 15 after 7200: a recording of each), the
+    move has the short register line of the 135's quit and the fast table of the scan clock. `cut`: that scan was
+    stopped in its pass (three recordings more, one at 600 dpi): reg 0x101 reads e8 where it reads f8 after a whole
+    one, the rest is the same. `loaded_again` with it: the holder was ejected after that scan and loaded again
+    (load.Reload135i), so the move is made on the scan's clock too, but reg 0x101 reads d8 (c8 after a stopped scan),
+    as after any load. On no recording: the programs scan what they load.
 
     `standby` False: the eject, as the vendor's program made it when the Eject button of the scanner was pressed
     (one recording, 0.5 s after the byte 44): the sensors and the move of the quit, without the lamp-off writes
@@ -165,19 +167,23 @@ class Quit135i(Quit):
 
     `ejected`: after the eject of an open session (`standby` False), the holder at the slot or taken out: the sensors
     and the standby without a move, since the holder is out already. The state is then the one a start is on record
-    from. Put together from the recorded quits (the one with no holder has no move); never run.
+    from. Put together from the recorded quits (the one with no holder has no move); never run. `cut` with it: a scan
+    of the session was stopped, and reg 0x101 reads e8, or e0 with the holder taken out.
 
     Reg 0x32 is written back as it is read, with the bits a session leaves set (sequence.REG32_135I_KEPT: 1b with no
     holder, 1d after a warm load) and the third unit's bit for no holder (its quit reads 43, then 45). No recording has
     a quit from 1b or from a warm load's 1d with reg 0x101 = d8: the program does the same whatever these bits are."""
 
     def __init__(self, io, sleep=time.sleep, clock=time.monotonic, holder: bool = True, after_scan: bool = False,
-                 standby: bool = True, cut: bool = False, at_slot: bool = False, ejected: bool = False):
+                 standby: bool = True, cut: bool = False, at_slot: bool = False, ejected: bool = False,
+                 loaded_again: bool = False):
         super().__init__(io, sleep, clock)
         if ejected and (after_scan or at_slot or not standby):
             raise ValueError("after an eject only the quit without a move is written")
-        if cut and not after_scan:
+        if cut and not (after_scan or ejected):
             raise ValueError("only a scan is cut")
+        if loaded_again and not after_scan:
+            raise ValueError("without a scan before it a load is the ordinary one")
         if after_scan and not holder:
             raise ValueError("a scan leaves a holder in the scanner")
         if not standby and not holder:
@@ -185,7 +191,7 @@ class Quit135i(Quit):
         if at_slot and (after_scan or not holder or not standby):
             raise ValueError("a holder at the slot, nothing loaded: only the quit is on record")
         self.holder, self.after_scan, self.to_standby, self.cut, self.at_slot = holder, after_scan, standby, cut, at_slot
-        self.ejected = ejected
+        self.ejected, self.loaded_again = ejected, loaded_again
 
     def steps(self) -> dict:
         from .start import PINS_135I, STATUS_NO_HOLDER
@@ -199,12 +205,17 @@ class Quit135i(Quit):
             low, high = (tuple(v | k | b for k in kept for b in (0, REG32_135I_NO_HOLDER)) for v in (reg32, 0x05))
         if self.at_slot:
             idle, low, high = STATUS_IDLE | FEEDFSH, REG32_135I_WARM, REG32_135I_WARM & ~HOME_SENSOR[1]
+        at_home = STATUS_IDLE | FEEDFSH if self.ejected else STATUS_IDLE
         if self.ejected:
             idle = (STATUS_IDLE if self.holder else STATUS_NO_HOLDER) | FEEDFSH
+            if self.cut:
+                idle, at_home = idle & ~SCANFSH, at_home & ~SCANFSH
             low = high = tuple(sorted({(v | k) & ~b & ~u for v in (REG32_135I_WARM, REG32_135I_WARM & ~HOME_SENSOR[1])
                                        for k in (0, 0x80) for b in (0, REG32_135I_KEPT) for u in (0, 0x04)}))
         if self.after_scan:
-            idle, low, high = STATUS_BACK_CUT if self.cut else STATUS_BACK, REG32_135I_SCAN, REG32_135I_SCAN
+            idle, low, high = STATUS_BACK_CUT if self.cut else STATUS_BACK, REG32_135I_SCANS, REG32_135I_SCANS
+            if self.loaded_again:
+                idle &= ~FEEDFSH
         if self.to_standby:
             self.where = "lamp off"
             self.write((0x03, 0x00))
@@ -217,7 +228,7 @@ class Quit135i(Quit):
         if self.to_standby:
             self.expect(REG_STATUS, idle)
         self.set_bit(HOME_SENSOR, False, low)
-        home = idle if self.after_scan or self.at_slot else STATUS_IDLE | FEEDFSH if self.ejected else STATUS_IDLE
+        home = idle if self.after_scan or self.at_slot else at_home
         self.expect(REG_STATUS, home, *lit)  # the home sensor: set with a holder at home and with none
         self.write((0x36, 0xFC))
         self.write((0x33, 0x8E))

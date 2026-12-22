@@ -9,22 +9,19 @@ what was seen is what is written, only larger."""
 from __future__ import annotations
 
 import hashlib
-import os
+import io
 import sys
-import threading
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 import numpy as np
 
-from optiscan import frames, tiff
+from optiscan import atomic, frames, tiff
 
 from . import chain, colour, detail, negative
+from .threads import in_order
 
 BLOCK = 256   # rows of the picture written at a time
 MARGIN = 48   # rows more on each side of a block: a streak of the sensor drawn from its neighbours looks across them
-WORKERS = min(4, os.cpu_count() or 2)  # threads the blocks of a frame are developed on: beyond 4 nothing was gained (memory traffic), and the page needs a core
 DEVELOPED = 1  # of what `developed` gives: raised by hand where code() cannot read the sources and the picture changed
 _code = None
 
@@ -332,36 +329,6 @@ def pre_box(shape, mirror: bool, rotation: int, box):
     return int(rr.min()), int(rr.max()) + 1, int(cc.min()), int(cc.max()) + 1
 
 
-_pool = None
-_pool_lock = threading.Lock()
-
-
-def in_order(work, items):
-    """work(item) of every item, in the order of the items, made on WORKERS threads that all callers share (numpy
-    lets go of the interpreter in its loops). No more than WORKERS results are under way or waiting to be taken, so
-    the memory is that of a few blocks, and two callers at once take turns. One item, one worker, or a call from
-    one of the threads themselves: made here, one after another."""
-    global _pool
-    items = list(items)
-    if len(items) < 2 or WORKERS < 2 or threading.current_thread().name.startswith("develop-"):
-        for item in items:
-            yield work(item)
-        return
-    with _pool_lock:
-        if _pool is None:
-            _pool = ThreadPoolExecutor(WORKERS, thread_name_prefix="develop-")
-    waiting = deque()
-    try:
-        for item in items:
-            waiting.append(_pool.submit(work, item))
-            if len(waiting) >= WORKERS:
-                yield waiting.popleft().result()
-        while waiting:
-            yield waiting.popleft().result()
-    finally:  # the caller stopped taking, or a block failed: what has not begun is not made, and what has is waited for (it reads the caller's pass)
-        wait([f for f in waiting if not f.cancel()])
-
-
 def render_region(data: np.ndarray, window, dpi: int, gains, numbers: dict, frame_number: int, settings: dict,
                   region=None, block: int = BLOCK, finish=None):
     """Blocks (first row, last row, float32 picture) of the developed frame, the
@@ -524,10 +491,20 @@ def to_8bit(words: np.ndarray) -> np.ndarray:
     return np.round(words.astype(np.float32) * (255.0 / 65535.0)).astype(np.uint8)
 
 
-def save_jpeg(rgb8: np.ndarray, path, quality: int) -> int:
-    """A JPEG with 4:4:4 chroma and the sRGB profile; returns the size in bytes."""
+def page_picture(rgb8, kind: str = "JPEG", **how) -> bytes:
+    """An 8-bit picture (an array, or a picture of Pillow) as the bytes the editor's page shows; `how`: what Pillow
+    takes ("quality", "subsampling", "compress_level"). Without a profile: the page takes it as sRGB."""
     from PIL import Image
-    Image.fromarray(rgb8).save(path, "JPEG", quality=quality, subsampling=0, optimize=True, icc_profile=srgb_profile())
+    out = io.BytesIO()
+    (Image.fromarray(rgb8) if isinstance(rgb8, np.ndarray) else rgb8).save(out, kind, **how)
+    return out.getvalue()
+
+
+def save_jpeg(rgb8: np.ndarray, path, quality: int) -> int:
+    """A JPEG with 4:4:4 chroma and the sRGB profile, there whole or not at all; returns the size in bytes."""
+    from PIL import Image
+    with atomic.writing(path) as f:
+        Image.fromarray(rgb8).save(f, "JPEG", quality=quality, subsampling=0, optimize=True, icc_profile=srgb_profile())
     return Path(path).stat().st_size
 
 

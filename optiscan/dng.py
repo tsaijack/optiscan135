@@ -21,6 +21,8 @@ from __future__ import annotations
 import struct
 from xml.sax.saxutils import quoteattr
 
+from . import atomic
+
 _BYTE, _ASCII, _SHORT, _LONG, _RATIONAL, _UNDEFINED, _SRATIONAL = 1, 2, 3, 4, 5, 7, 10
 _SIZE = {_BYTE: 1, _ASCII: 1, _SHORT: 2, _LONG: 4, _RATIONAL: 8, _UNDEFINED: 1, _SRATIONAL: 8}
 LINEAR_RAW = 34892
@@ -100,7 +102,7 @@ def write(path, width: int, height: int, rows, dpi: int, preview: tuple, notes: 
     struct.pack_into("<L", head, slots[SUB_IFDS], raw_at)
     two = bytearray(two)
     struct.pack_into("<L", two, raw_slots[273] - raw_at, data_at)
-    with open(path, "wb") as f:
+    with atomic.writing(path) as f:  # whole or not at all
         f.write(head + pixels + b"\x00" * (len(pixels) % 2) + two)
         n = 0
         for row in rows:

@@ -9,9 +9,9 @@ front-end codes and shading tables the driver computed from what it measured.
 tests/test_session.py rebuilds both traces from the start, the load and this
 module, transfer for transfer.
 
-The 135i is sent the same session with a handful of values of its own (`SHAPES`, from an owner's recordings of
-QuickScan Plus 2.8.8.1 and 2.8.8.2; tests/test_135i.py rebuilds their passes at 3600): every function takes the
-model, and the 135's transfers are the default.
+The 135i is sent the same session with a handful of values of its own (`SHAPES`, `SHAPES_BY_DPI`, from its owners'
+recordings of QuickScan Plus 2.8.8.1 and 2.8.8.2; tests/test_135i.py rebuilds their passes at 3600): every function
+takes the model, and the 135's transfers are the default. A scan after the first of a session: `later`.
 
 Nothing here talks to the scanner; optiscan/calibrate.py, scan.py and quit.py
 send these transfers. The vendor's SPI flash requests (wValue 0x8b: an
@@ -243,6 +243,7 @@ class Shape(NamedTuple):
     after_return: tuple   # after the registers that follow a move
     lines: int = SCAN_LINES  # of the pass
     read_lines: int = 16     # lines asked for in one read request of the pass
+    cal_line_pixels: int = LINE_PIXELS  # a line of the gain shot
     # for the passes and moves that are not the vendor's (optiscan/scan.py, optiscan/framescan.py): its arithmetic
     tick_ns: int = 400       # the motor counter's tick in the scan table
     fast_tick_ns: int = 400  # and the one the vendor's driver reckons the fast table with
@@ -287,29 +288,83 @@ SHAPES = {
 }
 
 
-# The 135i at 1200 dpi (two recordings of a first scan of a session, 2026-12-17 and 2026-12-18, the same to the
-# byte): a line of 1752 pixels (regs 0x2c-0x2d = 400) and 12073 lines; `MAXWD` is 10807 + pixels / 4 in every shot
-# (above 2400 across: pixels / 2); reg 0x1d stays 00; regs 0xa5, 0xab and 0x2b by the vendor's arithmetic
-# (scan.step_count, scan.buffer_select); the holder three times as fast (step period 2333). A read request asks
-# for as many lines as fit 0x80000 bytes: 49 (16 at 3600, on the 135 too).
-_LINE_135I_1200 = {"02c=04 02d=b0": "02c=01 02d=90", "029=34 02a=7b": "029=2b 02a=ed"}
+def _with(lines, values: dict) -> tuple:
+    """Register lines with other values in the registers named, each in its place."""
+    left, out = dict(values), []
+    for line in lines:
+        pairs = [pair.split("=") for pair in line.split()]
+        out.append(" ".join(f"{reg}={left.pop(reg):02x}" if reg in left else f"{reg}={value}" for reg, value in pairs))
+    if left:
+        raise RuntimeError("registers not in these lines: " + ", ".join(left))
+    return tuple(out)
 
 
-def _shape_135i_1200() -> Shape:
-    m = SHAPES[models.OF135I.product_id]
+def _two(high: str, low: str, value: int) -> dict:
+    return {high: value >> 8, low: value & 0xFF}
+
+
+class _Dpi(NamedTuple):
+    """What the 135i's recordings have at one resolution, where it differs from the others."""
+    across: int       # regs 0x2c-0x2d: pixels to the inch of the line, for a window of 5256 at 1200
+    pixels: int
+    lines: int
+    period: int       # step period of the pass, in ticks of the scan table
+    dark: int         # reg 0x2b of the dark lines, in a first scan
+    white: tuple      # regs 0xa5 (and 0xab) and 0x2b of the white lines
+    pass_: tuple      # and of the pass
+    read_lines: int   # as many as fit 0x80000 bytes
+
+
+# The 135i at every resolution of its vendor's program (three owners' recordings, 2026-12-17 to 2026-12-20; a first scan of
+# a session at 600, 1200, 3600 and 7200, a later one at 1800 and 2400, the rest by the same arithmetic). `MAXWD` is
+# 10807 + pixels / 4 in every shot below 2400 across (from there on: pixels / 2); regs 0xa5, 0xab and 0x2b are the
+# vendor's arithmetic (scan.step_count, scan.buffer_select), but for the white lines, whose reg 0x2b holds at least 8
+# lines. At 7200 both rows of the sensor are read (config "Speed1", as optiscan/widescan.py reads the 135's): twice the
+# pixels, a line lasts two line periods (reg 0x1d = 01 more than at 3600), and the pass is 4 lines longer than
+# pass_lines gives. One shading table serves both rows, sent to the same place as at 3600 (128144 bytes).
+_DPIS_135I = {
+    600: _Dpi(200, 876, 6037, 1166, 0x01, (0x0B, 0x07), (0x75, 0x10), 99),
+    1200: _Dpi(400, 1752, 12073, 2333, 0x02, (0x0B, 0x0D), (0x23, 0x14), 49),
+    1800: _Dpi(600, 2628, 18110, 3500, 0x02, (0x0B, 0x14), (0x12, 0x18), 33),
+    2400: _Dpi(1200, 5256, 24146, 4666, 0x04, (0x04, 0x1F), (0x0B, 0x27), 16),
+    3600: _Dpi(1200, 5256, 36219, 7000, 0x04, (0x04, 0x1F), (0x06, 0x1F), 16),
+    7200: _Dpi(1200, 10512, 72441, 28000, 0x08, (0x03, 0x3E), (0x02, 0x2F), 8),
+}
+LINES_7200_135I = _DPIS_135I[7200].lines
+
+
+def _shape_135i(dpi: int) -> Shape:
+    m, d = SHAPES[models.OF135I.product_id], _DPIS_135I[dpi]
+    both_rows, fine = dpi > 3600, dpi >= 2400
+    line = SPEED1_LINE_PIXELS if both_rows else LINE_PIXELS
+
+    def window(pixels: int) -> dict:  # 5256 of the sensor's pixels from the 35th on, whatever is made of them
+        return _two("086", "087", 35 + pixels * (2 if both_rows else 1))
+
+    def maxwd(pixels: int) -> dict:
+        return _two("029", "02a", 10807 + pixels // (2 if fine else 4))
+
+    lines = {**_two("02c", "02d", d.across), **window(m.line_pixels), **maxwd(d.pixels)}
+    still = {**lines, "01d": 2 if both_rows else 1 if fine else 0}
+    mode, reg32 = m.mode_table, m.reg32
+    if dpi == 600:
+        mode, reg32 = _with(mode, {"03b": 0x02, "03c": 0x00}), ("032=8d", "032=8f")
+    if both_rows:
+        mode, reg32 = swapped(mode, SPEED1), ("032=15", "032=17")
     return m._replace(
-        line_pixels=1752,
-        cal_short=swapped(m.cal_short, {"029=2b 02a=37": "029=2a 02a=b7"}),
-        cal_line=swapped(m.cal_line, {"029=34 02a=57": "029=2f 02a=47"}),
-        cal_dark=swapped(m.cal_dark, {**_LINE_135I_1200, "01d=01": "01d=00", "02b=04": "02b=02"}),
-        cal_white=swapped(m.cal_white, {**_LINE_135I_1200, "01d=01": "01d=00", "0a5=04": "0a5=0b", "0ab=04": "0ab=0b", "02b=1f": "02b=0d"}),
-        pass_=swapped(m.pass_, {**_LINE_135I_1200, "0a5=06": "0a5=23", "0ab=06": "0ab=23", "02b=1f": "02b=14", "026=8d 027=7b": "026=2f 027=29"}),
-        scan_table=motor_tables.curve_table(266, fast=False, curve=models.OF135I_CURVE, slowest_period=motor_tables.SCAN_PERIOD // 3),
-        lines=pass_lines(1200), read_lines=49,
+        line_pixels=d.pixels, cal_line_pixels=line, mode_table=mode, reg32=reg32,
+        cal_short=_with(m.cal_short, maxwd(CAL_PIXELS)),
+        cal_line=_with(m.cal_line, {**window(LINE_PIXELS), **maxwd(line), "02b": 0x08 if both_rows else 0x04}),
+        cal_dark=_with(m.cal_dark, {**still, "02b": d.dark}),
+        cal_white=_with(m.cal_white, {**still, "0a5": d.white[0], "0ab": d.white[0], "02b": d.white[1]}),
+        pass_=_with(m.pass_, {**lines, "01d": 1 if both_rows else 0, "0a5": d.pass_[0], "0ab": d.pass_[0], "02b": d.pass_[1],
+                              **dict(zip(("025", "026", "027"), d.lines.to_bytes(3, "big")))}),
+        scan_table=motor_tables.curve_table(266, fast=False, curve=models.OF135I_CURVE, slowest_period=d.period),
+        lines=d.lines, read_lines=d.read_lines,
     )
 
 
-SHAPES_BY_DPI = {(models.OF135I.product_id, 1200): _shape_135i_1200()}
+SHAPES_BY_DPI = {(models.OF135I.product_id, dpi): _shape_135i(dpi) for dpi in _DPIS_135I if dpi != 3600}
 
 
 # The 135i's scan with infrared, "Toggle" (one recording of the vendor's Mac program, 2026-12-18; docs/protocol.md,
@@ -341,8 +396,8 @@ SHAPES_TOGGLE = {models.OF135I.product_id: _shape_135i_toggle()}
 
 
 def shape(model=models.OF135, dpi: int = 3600, toggle: bool = False) -> Shape:
-    """What `model` is sent in a scan at `dpi`. Other than 3600 only where a recording has it. `toggle`: the scan
-    with infrared lines in turn (a 135i at 3600)."""
+    """What `model` is sent in a scan at `dpi`, the first of its session (`later`). Other than 3600 only where a
+    recording has it. `toggle`: the scan with infrared lines in turn (a 135i at 3600)."""
     if toggle:
         if dpi != 3600 or model.product_id not in SHAPES_TOGGLE:
             raise ValueError(f"no recording of an {model.name} has a scan with infrared at {dpi} dpi")
@@ -353,6 +408,38 @@ def shape(model=models.OF135, dpi: int = 3600, toggle: bool = False) -> Shape:
         return SHAPES_BY_DPI[model.product_id, dpi]
     except KeyError:
         raise ValueError(f"no recording of an {model.name} has a scan at {dpi} dpi") from None
+
+
+STILL_LINES_LATER = 8
+# The last registers of the table in a later scan, and the ones it leaves out (EXPR and EXPG, zero from the first on).
+_LAST, _LEFT_OUT = ("090", "091", "092", "003", "031", "088", "089"), ("08a", "08b", "08c", "08d", "08e", "08f")
+
+
+def _rising(table) -> tuple:
+    """The register table as the vendor's program sends it when the last thing it wrote was a pass."""
+    pairs = {pair[:3]: pair for line in table[:-1] for pair in line.split() if not pair.startswith(_LEFT_OUT)}
+    order = [reg for reg in sorted(pairs) if reg not in _LAST] + list(_LAST)
+    return (*(" ".join(pairs[reg] for reg in order[i:i + init.BATCH_PAIRS]) for i in range(0, len(order), init.BATCH_PAIRS)), table[-1])
+
+
+def later(m: Shape, after_pass: bool = True) -> Shape:
+    """What a 135i is sent in a scan that is not the first of its session, calibrated anew: the values of `m` but for
+    reg 0x2b of the shots before the white lines, reckoned for 8 lines (1 in a first scan). So in every such scan
+    on record: three units, both of the vendor's programs and VueScan, plain and with infrared, also where the
+    holder went out and was loaded again in between (2026-12-19, "empty" and "cancel" of the second unit).
+    `after_pass`: straight from the state a pass leaves, and then the register table comes in another order, whether
+    the pass was whole (reg 0x101 = f8) or stopped (e8; the second unit, 2026-12-17, "plain" at 28.1 s). The order is
+    the driver's list of registers to write and means nothing to the chip; it is kept so that nothing is sent that a
+    recording does not have."""
+    def lines_8(pixels: int) -> dict:
+        return {"02b": (STILL_LINES_LATER * pixels * 6 + 0x1FFF) // 0x2000}
+
+    return m._replace(
+        mode_table=_rising(m.mode_table) if after_pass else m.mode_table,
+        cal_short=_with(m.cal_short, lines_8(CAL_PIXELS)),
+        cal_line=_with(m.cal_line, lines_8(m.cal_line_pixels)),
+        cal_dark=_with(m.cal_dark, lines_8(m.line_pixels)),
+    )
 
 
 def scan_setup(model=models.OF135, dpi: int = 3600) -> list:
@@ -380,7 +467,7 @@ def calibrate_front_end(cal: Calibration, model=models.OF135, dpi: int = 3600) -
     ops += [_w("00d=05"), _w("00d=05"), _w("00d=07")] + _shot(short)
     ops += _afe(5, (0xFF,) * 3) + [_w("00d=07")] * 3 + _shot(short)
     ops += _afe(5, cal.pre_offsets)
-    ops += _clock(model) + [_w(t) for t in m.cal_line] + _afe(2, (0, 0, 0)) + [_w("00d=07")] * 2 + _shot(LINE_BYTES)
+    ops += _clock(model) + [_w(t) for t in m.cal_line] + _afe(2, (0, 0, 0)) + [_w("00d=07")] * 2 + _shot(m.cal_line_pixels * 6)
     ops += _afe(2, cal.gains) + [_w(CAL_SHORT_WINDOW)] + _afe(5, (0x80,) * 3) + [_w("00d=07")] * 3 + _shot(short)
     ops += _afe(5, (0xFF,) * 3) + [_w("00d=07")] * 3 + _shot(short)
     ops += _afe(5, cal.offsets)

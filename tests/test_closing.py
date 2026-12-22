@@ -114,7 +114,7 @@ class OneSetUp(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         for patcher in (mock.patch.object(server.Handler, "station", None, create=True), mock.patch.multiple(moves, select=moves.select, percent=moves.percent),
-                        mock.patch.multiple(server, SCANS=server.SCANS, SETTINGS_FILE=server.SETTINGS_FILE, DEFAULT_SCANS=server.DEFAULT_SCANS),
+                        mock.patch.multiple(server, SETTINGS_FILE=server.SETTINGS_FILE, DEFAULT_SCANS=server.DEFAULT_SCANS), mock.patch.object(scanner, "SCANS", scanner.SCANS),
                         mock.patch.object(scanner, "SCANS", scanner.SCANS)):
             patcher.start()
             self.addCleanup(patcher.stop)

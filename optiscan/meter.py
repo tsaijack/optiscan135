@@ -47,7 +47,7 @@ from __future__ import annotations
 import bisect
 from pathlib import Path
 
-from . import frames, scan, session
+from . import frames, models, scan, session
 
 PRESCAN_DPI = 300
 HEADROOM = 0.9     # share of the converter's full scale the thinnest place may reach
@@ -72,7 +72,25 @@ WHITE_LINE = "white-line.bin"  # the calibration's white line, kept with the pas
 # scaled by this to stay on the measure the exposures were tried with (frametest).
 WHITE_LINE_SCALE = (28900 / 29839, 38700 / 39726, 32600 / 33723)
 WELL = 50000       # counts at unit gain at which a pixel runs full
-SECONDS_PER_LINE = session.SECONDS_PER_LINE  # per unit of exposure
+SECONDS_PER_LINE = session.SECONDS_PER_LINE  # per unit of exposure, on a 135
+
+
+def model_named(key) -> models.Model | None:
+    """The model a scan's files name (models.Model.key); None for a name nobody knows."""
+    return next((m for m in (models.OF135, models.OF135I, models.OF8200I, models.OF8300I) if m.key == key), None)
+
+
+def seconds_per_line(model=models.OF135) -> float:
+    """Seconds of a line of a pass at exposure 1 on `model`. A 135i's line is shorter: 5364 lines at exposure 2 came in
+    40.07 s and 5388 at 1 in 20.13 s (an owner's frames, 2026-12-21), where the 135's number says 60.1 and 30.2."""
+    return model.profile.seconds_per_line
+
+
+def well_of(model=models.OF135) -> float | None:
+    """Counts at unit gain at which a pixel of `model` runs full; None where nobody measured it, which is where the
+    profile still holds the 135's number."""
+    well = model.profile.well
+    return well if model.product_id == models.OF135.product_id or well != WELL else None
 
 
 def line_gain(exposure: int) -> int:
@@ -133,17 +151,17 @@ def open_light(path, pixels=None):
     return tuple(out)
 
 
-def channel_exposures(peak, open_unit=OPEN_UNIT, level=None) -> tuple[int, int, int]:
+def channel_exposures(peak, open_unit=OPEN_UNIT, level=None, well=WELL) -> tuple[int, int, int]:
     """Longest of CHANNEL_EXPOSURES each colour can take on its own: the
     thinnest place of the picture (`peak`, red, green, blue samples of a pass
     made with the default levels) lets through `peak / scan.FLAT[1]` of the
     open light, which is `open_unit` (OPEN_UNIT unless the pass's own
     calibration gave it, open_light) at unit exposure; it has to stay below
-    HEADROOM of WELL. 1 for a colour where none fits."""
+    HEADROOM of `well`. 1 for a colour where none fits."""
     out = []
     for c, v in enumerate(peak):
         share = v / (level or scan.FLAT[1])[c]
-        out.append(max((n for n in CHANNEL_EXPOSURES if share * n * open_unit[c] <= HEADROOM * WELL), default=1))
+        out.append(max((n for n in CHANNEL_EXPOSURES if share * n * open_unit[c] <= HEADROOM * well), default=1))
     return tuple(out)
 
 
@@ -151,29 +169,30 @@ STEP_BETWEEN = 0.1  # exposures between the whole ones are given in these steps 
 APART = 1.3         # a longer pass for a colour is worth its time only if it is this much longer than the one before
 
 
-def channel_limits(peak, most: float = max(CHANNEL_EXPOSURES), open_unit=OPEN_UNIT, level=None) -> tuple:
+def channel_limits(peak, most: float = max(CHANNEL_EXPOSURES), open_unit=OPEN_UNIT, level=None, well=WELL) -> tuple:
     """Longest exposure each colour can take in a pass frame by frame, as a number between the whole ones (down to
     STEP_BETWEEN, 1 to `most`): the thinnest place of the picture (`peak`, as for channel_exposures) has to stay
     below HEADROOM of the pixel's well and of the converter's scale, whichever ends first. `level`: the shading
     table's level of the pass `peak` was measured in, what open light reads there (scan.FLAT[1] on the 135,
-    scan.flat(model) on others: on a 135i 22 to 25 % lower, so the same sample is that much more light)."""
+    scan.flat(model) on others: on a 135i 22 to 25 % lower, so the same sample is that much more light). `well`: the
+    model's (models.Profile.well)."""
     level = level or scan.FLAT[1]
     out = []
     for c, v in enumerate(peak):
         share = max(v, 1) / level[c]
-        well = HEADROOM * WELL / (share * open_unit[c])
+        pixel = HEADROOM * well / (share * open_unit[c])
         converter = HEADROOM * FULL_SCALE / (share * PASS_LINE_GAIN)
-        steps = int(min(well, converter) / STEP_BETWEEN + 1e-9)
+        steps = int(min(pixel, converter) / STEP_BETWEEN + 1e-9)
         out.append(min(most, max(1, round(steps * STEP_BETWEEN, 1))))
     return tuple(int(e) if e == int(e) else e for e in out)
 
 
-def frame_plan(peak, most: float = max(scan.EXPOSURES), open_unit=OPEN_UNIT, level=None) -> dict:
+def frame_plan(peak, most: float = max(scan.EXPOSURES), open_unit=OPEN_UNIT, level=None, well=WELL) -> dict:
     """For a frame scanned on its own: "exposure", the longest all three colours can take (channel_limits, at
     most `most`), and "sweep", the passes that give each colour its own light: that one, then one at the limit of
     each colour that can take at least APART times the pass before (red runs full first on colour negative film,
     so these are the passes for green and for blue)."""
-    limits = channel_limits(peak, open_unit=open_unit, level=level)
+    limits = channel_limits(peak, open_unit=open_unit, level=level, well=well)
     base = min(most, min(limits))
     sweep = [base]
     for e in sorted(set(limits)):
@@ -272,7 +291,19 @@ def to_3600(line: float, dpi: int) -> int:
     return round((line - frames.late(dpi)) * frames.DPI / dpi)
 
 
-def measure(samples, dpi: int | None = None, white_line=None, holder: str = "auto", windows=None, level=None) -> dict:
+def frame_windows(samples, dpi: int, width: int = frames.WIDTH, holder: str = "auto", negative: bool = True, model=models.OF135) -> tuple:
+    """framefind.frame_windows for a pass of `model`: where the six windows of the strip holder were taken (its
+    "grid"), they are looked for where that model has the film across the line (models.Profile.across). On an owner's
+    135i the film lay between 976..984 and 4401..4440 (2026-12-21), and from the 135's places the search only just
+    reaches there: with the film 24 pixels further on it kept the 135's edge, 66 pixels inside the holder's bar."""
+    from . import framefind  # numpy: only where frames are looked for
+    windows, about = framefind.frame_windows(samples, dpi, width, holder, negative)
+    if about and about.get("grid") and model.profile.across != frames.ACROSS:
+        windows = frames.find_windows(samples, dpi, width, model.profile.across)
+    return windows, about
+
+
+def measure(samples, dpi: int | None = None, white_line=None, holder: str = "auto", windows=None, level=None, model=models.OF135) -> dict:
     """Every frame of the pass: its levels, the exposure a pass over
     the whole holder can have, and for a pass frame by frame the exposure and
     the lines of each frame. `white_line`: path of the pass's calibration
@@ -283,12 +314,15 @@ def measure(samples, dpi: int | None = None, white_line=None, holder: str = "aut
     it, framefind.CHOICES), or `windows` when given; "found" says what was
     found (framefind.frame_windows' second value, None with `windows`).
     `level`: the shading table's level of the pass (its pass.json "table_level":
-    a 135i's is lower than the 135's scan.FLAT[1], which is the default)."""
+    a 135i's is lower than the 135's scan.FLAT[1], which is the default).
+    `model`: the scanner that made the pass; its level is taken where `level`
+    is not given, and its well and the film's place across the line."""
     dpi = dpi or frames.dpi_of(samples)
+    if model.product_id != models.OF135.product_id:
+        level = level or scan.flat(model)[1]
     about = None
     if windows is None:
-        from . import framefind  # numpy: only where frames are looked for
-        windows, about = framefind.frame_windows(samples, dpi, frames.WIDTH, holder)
+        windows, about = frame_windows(samples, dpi, frames.WIDTH, holder, model=model)
     measured = [_lines(samples, *w, dpi) for w in windows]
     whole = [[_levels([v for line in lines for v in line]) for lines in m] for m in measured]
     base = [max(w[c][2] for w in whole) for c in range(3)] if whole else None
@@ -318,16 +352,20 @@ def measure(samples, dpi: int | None = None, white_line=None, holder: str = "aut
             "pixels": (max(0, y0 - 20), min(frames.WIDTH, y1 + 20)),
             "exposure": f["frame_exposure"],
         }
-        f["channel_exposures"] = channel_exposures(f["picture_peak"], open_unit, level)
+        f["channel_exposures"] = channel_exposures(f["picture_peak"], open_unit, level, model.profile.well)
         f["pass"]["channel_exposures"] = list(f["channel_exposures"])
         f["pass"]["sweep"] = sweep_exposures(f["channel_exposures"])
         found.append(f)
-    return {
+    result = {
         "dpi": dpi, "base": base, "frames": found, "found": about,
         "open_light": list(open_unit), "open_light_measured": bool(measured_light),
         "balance": channel_balance(base, level) if base else None,
         "exposure": min((f["exposure"] for f in found), default=None),
     }
+    if model.product_id != models.OF135.product_id:  # what stands on the 135's numbers for want of the model's own
+        missing = [name for name, is_there in (("open light", measured_light), ("well", well_of(model))) if not is_there]
+        result.update(model=model.key, not_measured=missing)
+    return result
 
 
 def report(result: dict, say=print) -> None:
@@ -348,15 +386,17 @@ def report(result: dict, say=print) -> None:
         say("open light for the exposures per colour (r, g, b): %d, %d, %d, %s" % (
             *result["open_light"], "the lamp's brightest place in this pass's calibration, x %.1f" % HEADROOM if result.get("open_light_measured") else "the factory lamp's (no white line with this pass)"))
     say("per colour, there and back (scan --plan <dir> --per-channel): exposure r, g, b -> passes, time of the frame")
-    total = 0.0
+    total, per_line = 0.0, seconds_per_line(model_named(result.get("model")) or models.OF135)
     for number, f in enumerate(result["frames"], 1):
         p = f["pass"]
-        seconds = sum(p["sweep"]) * p["lines"] * SECONDS_PER_LINE
+        seconds = sum(p["sweep"]) * p["lines"] * per_line
         total += seconds
         say("%5d  %2d, %2d, %2d  ->  %-14s  %5.0f s" % (
             number, *f["channel_exposures"], ", ".join(map(str, p["sweep"])), seconds))
     say("  total %.0f s (%.1f min); worked out from the open-light levels, not measured on film beyond the frame test"
         % (total, total / 60))
+    if result.get("not_measured"):
+        say("  not measured on this model, the 135's taken: " + ", ".join(result["not_measured"]))
     say("share of each picture past the converter's range at a longer exposure, per cent:")
     say("frame  " + "  ".join("%5d" % n for n in scan.EXPOSURES))
     for number, f in enumerate(result["frames"], 1):

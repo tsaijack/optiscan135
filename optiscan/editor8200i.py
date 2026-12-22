@@ -1,44 +1,56 @@
-"""The driver the editor calls for an OpticFilm 8200i (07b3:1825): the editor's calls over optiscan/driver8200i.py, and
-a frame put together from what a scan of it gives.
+"""The driver the editor calls for an OpticFilm 8200i (07b3:1825) and its sister the 8300i (07b3:181f): the editor's calls
+over optiscan/driver8200i.py, and a frame put together from what a scan of it gives.
 
-The 8200i is not a 135: the holder is pushed by hand to the frame and a carriage moves inside, so there is no load, no
-eject, no strip and no run of frames. The editor's Station asks it for two things (`by_hand`): `start` once, then
-`frame(out, dpi, ...)` for each frame the holder is pushed to. The preview is a frame at 600 dpi. Every step goes
-through driver8200i.Run: its gate (models.step_allowed, the trial steps "8200i-start", "8200i-scan"), its state checks,
-its log in the usbtrace format, its stops.
+They are not a 135: the holder is pushed by hand to the frame and a carriage moves inside, so there is no load, no
+eject, no strip and no run of frames. The editor's Station asks for two things (`by_hand`): `prepare` at Connect, then
+`frame(dpi, ...)` for each frame the holder is pushed to. The preview is a frame at 600 dpi. Every step goes
+through driver8200i.Run: its gate (models.step_allowed, the trial steps "8200i-start", "8300i-scan" and so on), its state
+checks, its log in the usbtrace format, its stops. What the two models have of their own is their profile
+(of8200i.Profile, `ByHand.of`): the functions here take it last, an 8200i's when it is not given.
 
 A pass of the 8200i is RGB, 16 bit, (last - first) x dpi / 7200 pixels a line. Its three colour rows of the sensor
 read the same place of the film `rows_apart(dpi)` lines apart: red row i is green row i + k, blue row i is green row
 i - k (k = 24 x dpi / 7200; on one owner's VueScan passes at 600, 1200 and 3600, issue 15, and another owner's own at
-600 to 7200, issue 16). `aligned` lays them over each other; the frame then has 2 k lines fewer than the pass.
+600 to 7200, issue 16; an 8300i's at 1200 and 3600, issue 2). At 7200 the even pixels of the sensor read it `comb` lines
+after the odd ones besides. `aligned` lays them over each other; the frame then has `lines_lost` lines fewer than the pass.
 `as_pass` turns the frame into what the editor reads as a 135's pass (lines along the frame's long side, 3600 dpi
 across in 5184 pixels).
 
-Written 2026-12-20 at the author's word; never run with a scanner. docs/plan.md, 5.3.
+Written 2026-12-20 at the author's word, the 8300i 2026-12-22; never run with a scanner. docs/plan.md, 5.3.
 """
 
 from __future__ import annotations
 
+import json
 import tempfile
 import time
 from pathlib import Path
 
 import numpy as np
+import usb.core
 
 from . import driver8200i as d8, frames, meter, models, of8200i as m
-from .driver import Driver, Refused, Stopped
+from .driver import DiskFull, Driver, Refused, Stopped
 from .of135i import Refused as RunRefused, Stopped as RunStopped
 
 PREVIEW_DPI = 600
-FRAME_DPIS = (1200, 3600, 7200)
+FRAME_DPIS = (1200, 3600, 7200)  # what the Station offers of itself; a driver's own are ByHand.frame_dpis
+# Recorded on an 8200i (usb-20261220-171525-ladder.log) and not offered: a stored pass has 3600 dpi across, and the editor
+# makes a pixel of a picture from a whole number of its pixels (frames.picture_steps), which 2400 does not give.
+NOT_KEPT = {2400: "2400 dpi: the editor cannot keep a frame at 2400. Scan at 1800 or 3600."}
 # the driver's stages as the editor names them: "ready" is a scanner the next frame can be scanned from
 STAGES = {"not started": "cold", "ready": "ready", "away": "away", "moving": "moving"}
-AWAY = "The carriage is not at home. Switch the scanner off for 30 s, on, then Connect."
-# A scanner that reads as started before this driver started it was started by another program, or by an earlier run of
+SWITCH = "Switch the scanner off for 30 s, on, then Connect."
+AWAY = f"The carriage is not at home. {SWITCH}"
+MOVING = f"The carriage does not come to rest. {SWITCH}"
+# An 8200i that reads as started before this driver started it was started by another program, or by an earlier run of
 # this one: what that left in it is not known (SilverFast leaves the lamp on, 0x101 = ec; issue 16), so nothing is
-# scanned until it was switched off and on. Our own start leaves 0x101 = d8.
+# scanned until it was started again (`prepare`) or switched off and on. Our own start leaves 0x101 = d8. An 8300i is sent
+# the whole start-up block at the head of every scan (Profile.anew), as in its logs, and needs neither.
 STARTED_ELSEWHERE = ("The scanner was started by another program (or before this one was opened). "
                      "Switch it off for 30 s, on, then Connect.")
+HOMING = "Bringing the carriage home"
+CONNECT = "Press Connect: it brings the carriage home."
 
 
 def rows_apart(dpi: int) -> int:
@@ -46,16 +58,33 @@ def rows_apart(dpi: int) -> int:
     return 24 * dpi // m.SENSOR_DPI
 
 
-def aligned(data: np.ndarray, dpi: int) -> np.ndarray:
-    """The pass (lines, pixels, 3) with its colour rows laid over each other: (lines - 2 k, pixels, 3)."""
-    k = rows_apart(dpi)
-    n = data.shape[0] - 2 * k
+def comb(dpi: int) -> int:
+    """Lines of a pass by which the even pixels of the sensor read a place of the film after the odd ones: 4 at 7200, as
+    the two rows of a 135's sensor (picture/wide.py, row_distance), none below, where a line has one row only. Measured on
+    an owner's pass of an 8200i (usb-20261220-171035-top.log, 6881 lines) at 12 places in all three colours: the two match at
+    4 lines (correlation 0.58 to 0.88) and not at 0 (-0.08 to 0.13); at 3600 and 1200 they match at 0. The 8300i's is taken to be
+    the same (3.95 lines by pyopticfilm's notes; no log has a pass of it at 7200)."""
+    return 4 if dpi == m.SENSOR_DPI else 0
+
+
+def lines_lost(dpi: int) -> int:
+    """Lines by which a frame (`aligned`) is shorter than its pass."""
+    return 2 * rows_apart(dpi) + comb(dpi)
+
+
+def aligned(data: np.ndarray, dpi: int, first: int = 0) -> np.ndarray:
+    """The pass (lines, pixels, 3) with its rows laid over each other: (lines - lines_lost(dpi), pixels, 3). `first`: the
+    sensor pixel its lines begin with (Window.first), which tells the even ones."""
+    k, late = rows_apart(dpi), comb(dpi)
+    n = data.shape[0] - lines_lost(dpi)
     if n <= 0:
         return np.zeros((0, *data.shape[1:]), dtype=data.dtype)
     out = np.empty((n, *data.shape[1:]), dtype=data.dtype)
-    out[..., 0] = data[:n, :, 0]
-    out[..., 1] = data[k: k + n, :, 1]
-    out[..., 2] = data[2 * k: 2 * k + n, :, 2]
+    even = slice(first % 2, None, 2)
+    for c in range(3):
+        out[..., c] = data[c * k: c * k + n, :, c]
+        if late:
+            out[:, even, c] = data[c * k + late: c * k + late + n, even, c]
     return out
 
 
@@ -86,7 +115,26 @@ def _lay(turned: np.ndarray, dpi: int, lag) -> tuple[np.ndarray, list]:
     return (out[..., 0] if flat else out), [BAR, BAR + lines, first, first + pixels]
 
 
-def as_pass(frame: np.ndarray, dpi: int) -> tuple[np.ndarray, list]:
+# The part of an 8300i's frame its holder leaves open, in 7200ths of an inch: (pixel, line, pixel after, line after). Its
+# windows are the whole width of the sensor, and around the film they show the holder. From one owner's holder (04, 06 and
+# 08 at 1200 dpi, 09 at 3600: the light is at nine tenths at pixels 254-258 and 10360-10368, lines 184-192 and 7066-7074).
+OPENING = {m.OF8300I.product_id: (258, 192, 10360, 7066)}
+
+
+def _open(window: list, shape, dpi: int, of: m.Profile) -> list:
+    """`window`, where _lay laid a frame of `shape` (lines, pixels), without the holder it shows around the film: Cut can
+    widen it again, the whole frame is stored."""
+    if of.product_id not in OPENING:
+        return window
+    per, across = m.SENSOR_DPI // dpi, max(1, frames.DPI // dpi)
+    x0, y0, x1, y1 = OPENING[of.product_id]
+    x0, y0, x1, y1 = -(-x0 // per), -(-y0 // per), min(x1 // per, shape[1]), min(y1 // per, shape[0])
+    if x0 >= x1 or y0 >= y1:  # a piece of a frame
+        return window
+    return [window[0] + x0, window[0] + x1, window[2] + y0 * across, window[2] + y1 * across]
+
+
+def as_pass(frame: np.ndarray, dpi: int, of: m.Profile = m.OF8200I) -> tuple[np.ndarray, list]:
     """An aligned frame (lines, pixels, 3) as the editor reads a 135's pass: (the block of lines, the frame's window in
     it as [first line, line after the last, first pixel, pixel after the last]).
 
@@ -97,7 +145,10 @@ def as_pass(frame: np.ndarray, dpi: int) -> tuple[np.ndarray, list]:
     the level of the 135's holder. The editor then reads colour c of line x at line x + frames.shift(dpi)[c] (the
     135's rows lag behind each other): each colour is laid that much later here. BAR lines of holder come before and
     after the frame, as the bars between a 135's frames."""
-    return _lay(frame.transpose(1, 0, 2), dpi, frames.shift(dpi))
+    if dpi in NOT_KEPT:
+        raise ValueError(NOT_KEPT[dpi])
+    block, window = _lay(frame.transpose(1, 0, 2), dpi, frames.shift(dpi))
+    return block, _open(window, frame.shape, dpi, of)
 
 
 # The infrared pass of a frame has this resolution whatever the frame's: 14 s against 28 at 3600 and 88 at 7200, and dust is
@@ -106,7 +157,7 @@ def as_pass(frame: np.ndarray, dpi: int) -> tuple[np.ndarray, list]:
 INFRARED_DPI = 1200
 
 
-def _finer(plane: np.ndarray, per: int, shape, moved=(0, 0)) -> np.ndarray:
+def _finer(plane: np.ndarray, per: float, shape, moved=(0, 0)) -> np.ndarray:
     """`plane` made `per` times finer, linear between the centres of its pixels: [y, x] of the result (`shape`) is the
     place [y + moved[0], x + moved[1]] of the finer grid. The edge repeats."""
     def at(n, size, shift):
@@ -123,18 +174,20 @@ def _finer(plane: np.ndarray, per: int, shape, moved=(0, 0)) -> np.ndarray:
     return out
 
 
-def infrared_layer(infra: np.ndarray, colour: np.ndarray, per: int = 1) -> tuple[np.ndarray, tuple]:
+def infrared_layer(infra: np.ndarray, colour: np.ndarray, per: float | None = None) -> tuple[np.ndarray, tuple]:
     """The infrared pass of a frame (aligned, lines x pixels x 3) as one value a pixel on the colour pass of the same
-    frame (aligned), which is `per` times finer: the mean of its three rows, moved by the shift picture.infrared.aligned
+    frame (aligned), which is `per` times finer (1.5 at 1800 dpi; by the widths of the two, which are of the same pixels of
+    the sensor, when it is not given): the mean of its three rows, moved by the shift picture.infrared.aligned
     finds between the dark places of both (the median of its blocks; on banenaa's VueScan pass at 3600 the infrared lay
     1 to 2 lines early and 0 to 1 pixel across, issue 15; AlLaguna's own pass 1 line and 2 pixels, issue 16). The shift
     is looked for on every second pixel of a frame at 7200. Returns (layer uint16, (lines, pixels) moved)."""
     from .picture import infrared
 
     ir = infra.astype(np.float32).mean(axis=2)
+    per = colour.shape[1] / infra.shape[1] if per is None else per
     k = 2 if per > frames.DPI // INFRARED_DPI else 1
     seen = colour[::k, ::k]
-    _, found = infrared.aligned(_finer(ir, per // k, seen.shape[:2]), seen.astype(np.float32), reach=(12, 6))
+    _, found = infrared.aligned(_finer(ir, per / k, seen.shape[:2]), seen.astype(np.float32), reach=(12, 6))
     dy, dx = (int(v) * k for v in np.median(found, axis=0)) if len(found) else (0, 0)
     layer = _finer(ir, per, colour.shape[:2], (dy, dx))
     return np.clip(np.rint(layer), 0, 65535).astype("<u2"), (dy, dx)
@@ -154,24 +207,44 @@ def as_infrared(layer: np.ndarray, dpi: int) -> np.ndarray:
 # Checked on banenaa's recorded passes of one frame (issue 15): the preview at 600 gives the thinnest place of the pass at
 # 1200 within 1 %, and the pass at exposure 2 is 2.0 to 2.05 times the one at 1 (docs/protocol.md, "Exposure by the frame").
 FULL = 65535
-BLACK = 400        # the level that does not grow with the exposure: 2 x (exposure 1) - (exposure 2) in the densest places
+# The level that does not grow with the exposure: 2 x (exposure 1) - (exposure 2) in the densest places. The calibration gives
+# a number for it too, the black added for the white lines times the gain of the shading table: 340, 310 and 305 in the same
+# scans. With those the two passes agree worse (blue 1.9 to 4.2 % off at 1000 to 5000 counts, with 400 0.6 to 1.5 %), so the constant
+# stays; an 8300i has it too, until a pass on our own calibration tells its level.
+BLACK = 400
+# A sample grows a little faster than the light: light x (1 + GROWS x light / full scale). Seen in both models and in every
+# colour: an 8200i's pass at exposure 2 is 2.00 times the one at 1 in dense film and 2.06 times at 25000 counts
+# (usb-20261220-171403-exposure.log), an 8300i's at 4 is 4.0 and 4.18 times (08-1200-long.log, 10-3600-infrared-long.log).
+# With 0.07 a pass brought to exposure 1 lies within 1.5 % of the pass made at 1, from 2000 counts on; without, up to 4.8 % off.
+GROWS = 0.07
 RAN_FULL = 0.98    # of full scale: a colour whose thinnest place is there has run full
 MOST_FULL = 0.0005  # or with more than this share of its samples at the top
 
 
-def at_one(frame: np.ndarray, exposure) -> np.ndarray:
+def _light(counts):
+    """The light behind samples `counts` above BLACK (GROWS)."""
+    return (np.sqrt(1 + 4 * GROWS / FULL * counts) - 1) * (FULL / (2 * GROWS))
+
+
+def scaled(frame: np.ndarray, k: float) -> np.ndarray:
+    """What a frame (uint16) would read with `k` times the light."""
+    light = _light(np.arange(FULL + 1.0) - BLACK) * k
+    return np.clip(np.rint(light * (1 + GROWS / FULL * light) + BLACK), 0, FULL).astype("<u2")[frame]
+
+
+def at_one(frame: np.ndarray, exposure, of: m.Profile = m.OF8200I) -> np.ndarray:
     """A frame scanned at `exposure` on the scale of exposure 1, so that the frames of a film stay on one scale (the
     editor takes the film's base from all of them together)."""
-    if exposure == 1:
-        return frame
-    k = m.line_period(exposure) / m.LINE_PERIOD
-    out = np.empty(frame.shape, dtype="<u2")
-    for a in range(0, len(frame), 512):
-        out[a: a + 512] = np.clip(np.rint((frame[a: a + 512].astype(np.float32) - BLACK) / k + BLACK), 0, FULL)
-    return out
+    return frame if exposure == 1 else scaled(frame, of.line_period / m.line_period(exposure, of))
 
 
-def advise(frame: np.ndarray, dpi: int, exposure=1) -> dict:
+def _first_step(window: m.Window, of: m.Profile) -> int:
+    """The carriage step at which the first line of a pass of `window` lies: an 8300i's feed makes up for the ramp
+    (of8200i.placed)."""
+    return of.place or window.feed
+
+
+def advise(frame: np.ndarray, dpi: int, exposure=1, of: m.Profile = m.OF8200I) -> dict:
     """The exposures the film of a frame can take, from a pass of it at `exposure` (the preview, or the first pass of a
     scan): {"limits": the longest of each colour, "advised": the longest all three can take, "sweep": the passes of
     OptiScan, as meter.frame_plan: the advised one, then one at the limit of each colour that can take at least
@@ -179,16 +252,16 @@ def advise(frame: np.ndarray, dpi: int, exposure=1) -> dict:
     frames in the window is left out."""
     step = max(1, dpi // PREVIEW_DPI)
     small = np.ascontiguousarray(frame[::step, ::step])
-    if dpi == PREVIEW_DPI:  # the preview's window is wider than a frame's
-        w, p = d8.WINDOWS[FRAME_DPIS[0]], d8.WINDOWS[dpi]
-        first, left = (w.feed - p.feed) * dpi // m.STEPS_PER_INCH, (w.first - p.first) * dpi // m.SENSOR_DPI
+    if dpi == PREVIEW_DPI:  # an 8200i's preview has a wider window than a frame
+        w, p = d8.windows(of)[FRAME_DPIS[0]], d8.windows(of)[dpi]
+        first, left = (_first_step(w, of) - _first_step(p, of)) * dpi // m.STEPS_PER_INCH, (w.first - p.first) * dpi // m.SENSOR_DPI
         small = small[first: first + w.lines * dpi // w.dpi, left: left + w.pixels * dpi // w.dpi]
-    block, window = as_pass(small, PREVIEW_DPI)
+    block, window = as_pass(small, PREVIEW_DPI, of)
     found = meter.measure(memoryview(np.ascontiguousarray(block).tobytes()).cast("H"), PREVIEW_DPI, windows=[tuple(window)])
     limits = []
     for peak in found["frames"][0]["picture_peak"]:
-        light = max(1.0, (peak - BLACK) / (m.line_period(exposure) / m.LINE_PERIOD))  # of exposure 1
-        longest = (meter.HEADROOM * FULL - BLACK) / light
+        light = max(1.0, float(_light(peak - BLACK)) * of.line_period / m.line_period(exposure, of))  # of exposure 1
+        longest = float(_light(meter.HEADROOM * FULL - BLACK)) / light
         limits.append(min(m.LONGEST, max(1, int(longest * 10 + 1e-9) / 10)))
     sweep = [min(limits)]
     for e in sorted(set(limits)):
@@ -198,14 +271,14 @@ def advise(frame: np.ndarray, dpi: int, exposure=1) -> dict:
     return {"limits": [whole(e) for e in limits], "advised": whole(sweep[0]), "sweep": [whole(e) for e in sweep]}
 
 
-def fits(advice: dict, exposure, dpi: int) -> bool:
+def fits(advice: dict, exposure, dpi: int, of: m.Profile = m.OF8200I) -> bool:
     """Whether `exposure`, advised by an earlier pass, is right for the frame `advice` was made of: it is not when the
     holder was pushed on after the preview."""
-    longest = min(advice["advised"], m.longest_exposure(dpi))
+    longest = min(advice["advised"], m.longest_exposure(dpi, of))
     return exposure <= 1.08 * longest and longest < meter.APART * exposure
 
 
-def stands(preview: np.ndarray, frame: np.ndarray, dpi: int) -> bool:
+def stands(preview: np.ndarray, frame: np.ndarray, dpi: int, of: m.Profile = m.OF8200I) -> bool:
     """Whether the holder stands where it stood for `preview` (a frame at PREVIEW_DPI), told by a colour pass of the frame
     at `dpi`: then the infrared pass made after the preview is of the same film. Both are brought to 300 dpi, high-passed
     in the log and compared at the place the windows give and up to 4 pixels (0.34 mm) around it: the best must be there or
@@ -220,8 +293,9 @@ def stands(preview: np.ndarray, frame: np.ndarray, dpi: int) -> bool:
         return x - _box(_box(x, 15, 0), 15, 1)
 
     a, b = small(preview, PREVIEW_DPI), small(frame, dpi)
-    w, p = d8.WINDOWS[FRAME_DPIS[0]], d8.WINDOWS[PREVIEW_DPI]
-    top, left = round((w.feed - p.feed) * 300 / m.STEPS_PER_INCH), round((w.first - p.first) * 300 / m.SENSOR_DPI)
+    w, p = d8.windows(of)[FRAME_DPIS[0]], d8.windows(of)[PREVIEW_DPI]
+    top = round((_first_step(w, of) - _first_step(p, of)) * 300 / m.STEPS_PER_INCH)
+    left = round((w.first - p.first) * 300 / m.SENSOR_DPI)
     edge = min(b.shape) // 10  # the rim of the window does not move with the film
     b = b[edge:-edge, edge:-edge]
     b = b - b.mean()
@@ -239,7 +313,7 @@ def stands(preview: np.ndarray, frame: np.ndarray, dpi: int) -> bool:
 
 def fill_of(passes: list, exposures: list) -> dict:
     """How full the scale was, each colour in the longest of the frame's passes in which it did not run full; in the form
-    of picture/fill.py with "each" (app/scanner.py own_fills)."""
+    of picture/fill.py with "each" (app/joins.py own_fills)."""
     from .picture import fill
 
     best = [None, None, None]
@@ -263,21 +337,165 @@ def read_pass(path: Path, pixels: int) -> np.ndarray:
     return data[: lines * pixels * 3].reshape(lines, pixels, 3)
 
 
-class Driver8200i(Driver):
-    """The editor's driver for an 8200i; Driver.connect makes a Driver into one when an 8200i answers."""
+LIVE_DPI = 300
 
-    by_hand = True               # the holder is pushed by hand: the Station asks for frames, not strips
+
+class Live:
+    """The picture of a pass while its lines come, LIVE_DPI both ways, for the page to look at: `show(first, rows)` gets the
+    rows (n, width, 3), uint16 as the scanner gave them, that follow the `first` it has. It is no strip as a 135's
+    (app/livepicture.py): there a line of the pass is a column of the picture, here it is a row of the frame. It reads the
+    pass's file, in which the lines are before the driver tells of them, one line in `step`; nothing that fails in it
+    reaches the pass."""
+
+    def __init__(self, path: Path, window: m.Window, show):
+        self.path, self.window, self.show = path, window, show
+        self.step = window.dpi // LIVE_DPI  # and so the rows of the sensor, 24 x dpi / 7200 lines apart, are one row apart here
+        self.file, self.held, self.shown = None, [], 0
+
+    @staticmethod
+    def shape(window: m.Window) -> tuple[int, int]:
+        """(rows, width) of the whole picture."""
+        step = window.dpi // LIVE_DPI
+        return -(-window.lines // step) - 2, window.pixels // step
+
+    def more(self) -> None:
+        """Called when more of the pass is in the file."""
+        if self.show is None:
+            return
+        try:
+            self._more()
+        except Exception:
+            self.show = None  # the pass goes on without it
+
+    def _more(self) -> None:
+        if self.file is None:
+            self.file = open(self.path, "rb")
+        size, (rows, width) = self.window.line_bytes, self.shape(self.window)
+        have = self.file.seek(0, 2) // size
+        while (at := (self.shown + len(self.held)) * self.step) < have:
+            self.file.seek(at * size)
+            line = np.frombuffer(self.file.read(size), "<u2")[: width * self.step * 3]
+            self.held.append(line.reshape(width, self.step, 3).mean(1).astype("<u2"))
+        n = min(len(self.held) - 2, rows - self.shown)
+        if n > 0:
+            self.show(self.shown, np.stack([np.stack([self.held[r + c][:, c] for c in range(3)], axis=1) for r in range(n)]))
+            del self.held[:n]
+            self.shown += n
+
+    def close(self) -> None:
+        self.show = None
+        if self.file is not None:
+            self.file.close()
+
+
+class ByHand:
+    """What the Station and the page ask of a scanner whose holder is pushed by hand, the real one and the simulated: its
+    own numbers, by its profile `of`, which the functions of this module take too."""
+
+    by_hand = True               # the Station asks for frames, not strips
+    of: m.Profile = m.OF8200I
+
+    @property
+    def key(self) -> str:
+        """"8200i" or "8300i", the "model" of scan.json."""
+        return models.KEYS[self.of.product_id]
+
+    @property
+    def name(self) -> str:
+        return self.of.name
+
+    @property
+    def windows(self) -> dict:
+        return d8.windows(self.of)
+
+    @property
+    def frame_dpis(self) -> tuple:
+        """The resolutions of a frame, besides PREVIEW_DPI."""
+        return tuple(sorted(d for d in self.windows if d != PREVIEW_DPI and d not in NOT_KEPT))
+
+    @property
+    def buttons(self) -> dict:
+        """{byte: name} of the buttons on the scanner, as app/scanner.py BUTTONS has a 135's; BUTTON_ROUND says what they
+        are good for. An 8300i sent the same two bytes on its owner's recording, and which of its buttons is which is not
+        known: they stay without names."""
+        return {byte: name.lower() for byte, name in m.BUTTONS.items()} if self.of is m.OF8200I else {}
+
+    def longest_exposure(self, dpi: int) -> float:
+        return m.longest_exposure(dpi, self.of)
+
+    def exposure_allowed(self, exposure, dpi: int) -> bool:
+        return m.exposure_allowed(exposure, dpi, self.of)
+
+    def not_recorded(self, dpi: int, exposure: float = 1, infrared: bool = False) -> str:
+        """What of such a scan has run on no scanner of the model, in words, or ""."""
+        return m.not_recorded(dpi, exposure, infrared, self.of)
+
+    def seconds(self, dpi: int) -> float:
+        """Of the lines of a pass at exposure 1; the calibration, the moves and the way home take some 9 s more."""
+        window = self.windows[dpi]
+        return window.lines * (m.line_turns(window, False, self.of) + 1) * self.of.line_period * self.of.tick_ns / 1e9
+
+    def offers(self) -> dict:
+        """What the page needs of the model to ask for a frame (JSON: the resolutions are keys of text)."""
+        by = lambda what: {str(dpi): what(dpi) for dpi in self.frame_dpis}  # noqa: E731
+        return {"model": self.key, "name": self.name, "preview_dpi": PREVIEW_DPI, "dpis": list(self.frame_dpis),
+                "longest": by(self.longest_exposure), "seconds": by(lambda dpi: round(self.seconds(dpi), 1)),
+                "infrared_seconds": round(self.seconds(INFRARED_DPI), 1), "not_recorded": by(self.not_recorded)}
+
+    def frame_problem(self, dpi, exposure=1, infrared: bool = False) -> str | None:
+        """Why the scanner cannot be asked for such a frame, for the person, or None."""
+        dpis = (PREVIEW_DPI, *self.frame_dpis)
+        if dpi in self.windows and dpi in NOT_KEPT:
+            return NOT_KEPT[dpi]
+        if dpi not in dpis:
+            return f"{dpi} dpi: an {self.name} scans at {', '.join(map(str, dpis))}"
+        if not self.exposure_allowed(exposure, dpi):
+            return f"exposure {exposure}: an {self.name} scans from 1 to {self.longest_exposure(dpi)} at {dpi} dpi"
+        return "an infrared pass has exposure 1" if infrared and exposure != 1 else None
+
+    def live_shape(self, dpi: int) -> tuple[int, int]:
+        """(rows, width) of the picture `frame(live=...)` gives of a pass at `dpi`."""
+        return Live.shape(self.windows[dpi])
+
+
+# What a press is good for in the round of a scanner fed by hand (the page's two buttons): a quick look, or the frame
+BUTTON_ROUND = {"quickscan": "preview", "intelliscan": "scan"}
+
+
+class Driver8200i(ByHand, Driver):
+    """The editor's driver for an 8200i or an 8300i; Driver.connect makes a Driver into one when such a scanner answers."""
+
     log_dir: Path | None = None  # the application sets it; every step's folder (log, reports, the pass) lies there
     environ = None               # for driver8200i.Run: None reads os.environ (OPTISCAN_TRIAL of a trial build)
 
-    started_here = False  # this driver started the scanner since it was opened (Driver8200i.start)
+    started_here = False   # this driver started the scanner since it was opened (`prepare`, `start`)
+    _failed = False        # a carriage `prepare` sent for did not come home: not sent for again till the scanner was switched off and on
 
     def _adopt(self) -> None:
         """After Driver.connect made this a Driver8200i."""
-        self.started_here = False
+        self.started_here, self.of = False, d8.profile(self.io)
+
+    def connect(self) -> dict:
+        """Driver.connect; a handle that died since (the scanner was switched off and on, as `prepare` asks for) is opened
+        anew once before the person hears of it."""
+        held = self.io is not None and self._owns
+        try:
+            return super().connect()
+        except usb.core.USBError:
+            if not held:
+                raise
+        try:
+            self.close()
+        except Exception:  # a handle of a device that is gone
+            self.io, self._owns = None, False
+        return self.connect()  # closed, it is a Driver again: what answers now may be a scanner of another model
+
+    def _connected(self) -> dict:
+        self.of = d8.profile(self.io)
+        return super()._connected()
 
     def close(self) -> None:
-        self.started_here = False  # opened again, the scanner may have been switched off and on, or taken by another
+        self.started_here = False  # opened again, it may have been switched off and on, or taken by another
         super().close()
 
     def _enter(self, write: bool) -> None:  # the gate is per step, in driver8200i.Run
@@ -288,31 +506,40 @@ class Driver8200i(Driver):
             raise Busy("another call is running")
 
     def _folder(self, what: str) -> Path:
-        base = Path(self.log_dir) if self.log_dir else Path(tempfile.gettempdir()) / "optiscan-8200i"
+        base = Path(self.log_dir) if self.log_dir else Path(tempfile.gettempdir()) / f"optiscan-{self.key}"
         out, n = base / f"{time.strftime('%Y%m%d-%H%M%S')}-{what}", 1
         while out.exists():
             n += 1
             out = base / f"{time.strftime('%Y%m%d-%H%M%S')}-{what}-{n}"
         return out
 
-    def _run(self, what: str, do):
-        """One step of driver8200i.Run, its refusals and stops as the editor's."""
+    def _run(self, what: str, do, say=None):
+        """One step of driver8200i.Run, its refusals and stops as the editor's. A step that ended early and left the
+        scanner ready is Stopped with `home`: the next frame can be scanned from there."""
         self._enter(True)
         try:
-            run = d8.Run(self.io, self._folder(what), self._sleep, self._clock, self.environ)
+            run = d8.Run(self.io, self._folder(what), self._sleep, self._clock, self.environ, say)
             try:
                 return run, do(run)
             except RunRefused as e:
-                kind = "model" if "has not run on one yet" in str(e) else "state"
-                raise Refused(str(e), kind) from e
+                text = str(e)
+                kind = "model" if "has not run on one yet" in text else "disk" if "room on the disk" in text else "state"
+                raise Refused(text, kind) from e
             except RunStopped as e:
-                report = e.args[1] if len(e.args) > 1 and isinstance(e.args[1], dict) else {}
-                after = report.get("after") if isinstance(report.get("after"), dict) else None
-                home = bool(after) and "error" not in after and d8.stage(after)[0] == "ready"
-                raise Stopped(str(e.args[0]) if e.args else str(e), after=after, home=home,
-                              lines=report.get("lines"), of_lines=report.get("of_lines")) from e
+                lines, of_lines = self._lines(run)
+                raise Stopped(str(e), status=e.report.get("status"), after=e.report.get("after"),
+                              home=e.report.get("stage_after") == "ready", lines=lines, of_lines=of_lines) from e
         finally:
             self._lock.release()
+
+    @staticmethod
+    def _lines(run) -> tuple:
+        """(lines, of how many) that came of a pass that broke off, from its pass.json; None of a step without one."""
+        try:
+            about = json.loads((run.out / "pass.json").read_text())
+            return about["lines"], about["of_lines"]
+        except (OSError, ValueError, KeyError):
+            return None, None
 
     # what the Station reads
 
@@ -325,45 +552,105 @@ class Driver8200i(Driver):
         name, why = d8.stage(state)
         model = self._model()
         return {"usb": {"id": "07b3:%04x" % model.product_id, "model": model.name}, "stage": name, "why": why,
-                "registers": {k: "%02x" % v for k, v in state.items()}}
+                "registers": {k: "%02x" % v for k, v in state.items() if k != "product"}}
 
     def stage(self) -> dict:
         s = self.status()
         return {"stage": STAGES.get(s["stage"], s["stage"]), "why": s["why"], "registers": s["registers"]}
 
+    def button(self, timeout_ms: int = 200) -> int | None:
+        """Driver.button; the carriage's own byte, which it sends at its reference and at home, is no button."""
+        byte = super().button(timeout_ms)
+        return None if byte == m.REFERENCE_SIGNAL else byte
+
     # the calls
+
+    def _may(self, what: str) -> bool:
+        step = f"{self.key}-{what}"
+        return step in models.STEPS and models.step_allowed(self._model(), step, self.environ)
+
+    @property
+    def way_out(self) -> str:
+        """What the person can do after a step that did not leave the scanner ready."""
+        return CONNECT if self._may("home") and not self._failed else SWITCH
+
+    def prepare(self, say=None) -> dict:
+        """The scanner brought to where a frame can be scanned from, whatever state it is found in: started when it was
+        just switched on, started again when another program had started it, its carriage brought home when that is not
+        there (driver8200i.start_step, each a step of its own in models.STEPS). Nothing is sent to one that is ready.
+        Where no such step is, or may be sent, Refused with what the person can do. `say(text)`: what goes on."""
+        def do(run):
+            state = run._settled()
+            name, _ = d8.stage(state)
+            if state["101"] & d8.HOME or d8.never_started(state):
+                self._failed = False  # it is there, or the scanner was switched off and on: one more try, not one a press
+            if name == "ready" and (self.started_here or self.of.anew):
+                return {}
+            step, _ = d8.start_step(state)
+            may = name == "not started" or step and models.step_allowed(self._model(), step, self.environ)
+            if not may or self._failed:
+                raise Refused({"ready": STARTED_ELSEWHERE, "moving": MOVING}.get(name, AWAY), "state")
+            if name in ("away", "moving") and say:
+                say(HOMING)
+            try:
+                return run.start()
+            except RunStopped:
+                self._failed = True
+                raise
+
+        report = self._run("start", do, say)[1]
+        self.started_here, self._failed = True, False
+        return report
 
     def start(self) -> dict:
         report = self._run("start", lambda run: run.start())[1]
         self.started_here = True
         return report
 
-    def frame(self, dpi: int, exposure: float = 1, progress=None, infrared: bool = False) -> dict:
-        """The frame in the window at `dpi` (PREVIEW_DPI or one of FRAME_DPIS), its colour rows laid over each other.
-        Returns {"frame": array (lines, pixels, 3) uint16, "dpi", "exposure", "folder": where the step's files are}.
-        `progress(part)` as the lines come; Driver.cancel() ends the pass the way the recorded cancel does.
+    def frame(self, dpi: int, exposure: float = 1, progress=None, infrared: bool = False, live=None, say=None) -> dict:
+        """The frame in the window at `dpi` (PREVIEW_DPI or one of frame_dpis), its rows laid over each other.
+        Returns {"frame": array (lines, pixels, 3) uint16, "dpi", "exposure", "infrared", "black": the level in it that does not
+        grow with the exposure, "not_recorded": what of the scan is on no recording, "folder": where the step's files are}.
+        `progress(part)` and `live(first, rows)` (Live) as the lines come; Driver.cancel() ends the pass the way the recorded
+        cancel does, and `say(text)` is told when it has to wait for the pass. No picture stays in the folder of the step.
         `infrared`: the infrared pass of the same window instead (exposure 1; the holder must not have moved)."""
-        if dpi != PREVIEW_DPI and dpi not in FRAME_DPIS:
-            raise Refused(f"{dpi} dpi: an 8200i scans at {', '.join(map(str, (PREVIEW_DPI, *FRAME_DPIS)))}", "state")
-        if not m.exposure_allowed(exposure, dpi):
-            raise Refused(f"exposure {exposure}: an 8200i scans from 1 to {m.longest_exposure(dpi)} at {dpi} dpi", "state")
-        if not self.started_here:
+        if reason := self.frame_problem(dpi, exposure, infrared):
+            raise Refused(reason, "state")
+        if not self.started_here and not self.of.anew:
             raise Refused(STARTED_ELSEWHERE, "state")
+        window = self.windows[dpi]
+
+        def do(run):
+            raw = run.out / "pass.raw"
+            picture = Live(raw, window, live)
+
+            def along(part: float) -> None:
+                picture.more()
+                if progress:
+                    progress(part)
+
+            try:
+                report = run.scan(dpi, infrared=infrared, progress=along, cancelled=lambda: self.cancelled, exposure=exposure)
+                return report, None if report.get("cancelled") else aligned(read_pass(raw, window.pixels), dpi, window.first)
+            finally:
+                picture.close()
+                try:
+                    raw.unlink(missing_ok=True)  # the frame goes where the Station puts it; the owners send the folder
+                except OSError:
+                    pass
+
         what = "preview" if dpi == PREVIEW_DPI else f"{dpi}dpi" + ("-infrared" if infrared else "")
-        run, report = self._run(what, lambda run: run.scan(dpi, infrared=infrared, progress=progress,
-                                                           cancelled=lambda: self.cancelled, exposure=exposure))
-        if report.get("cancelled"):
-            raise Stopped(report["cancelled"], after=report.get("after"), cancelled=True, home=True,
-                          lines=report.get("lines"), of_lines=report.get("of_lines"))
-        window = d8.WINDOWS[dpi]
-        data = read_pass(run.out / "pass.raw", window.pixels)
-        (run.out / "pass.raw").unlink(missing_ok=True)  # the frame goes where the Station puts it; the log and reports stay
-        return {"frame": aligned(data, dpi), "dpi": dpi, "exposure": exposure, "infrared": infrared, "folder": str(run.out)}
+        run, (report, frame) = self._run(what, do, say)
+        if why := report.get("cancelled"):
+            raise Stopped(why, after=report.get("after"), cancelled=True, home=report.get("stage_after") == "ready",
+                          lines=report.get("lines"), of_lines=report.get("of_lines")) from (DiskFull(why) if report.get("disk_full") else None)
+        return {"frame": frame, "dpi": dpi, "exposure": exposure, "infrared": infrared, "black": BLACK,
+                "not_recorded": report.get("not_recorded", ""), "folder": str(run.out)}
 
     # nothing of the 135's mechanics
 
     def _not_here(self, *args, **kwargs):
-        raise Refused("an OpticFilm 8200i has no load, eject or strip: the holder is pushed by hand", "state")
+        raise Refused(f"an {self.name} has no load, eject or strip: the holder is pushed by hand", "state")
 
     load = out_move = scan = scan_frames = strip_preview = strip_frames = strip_home = eject = _not_here
 
@@ -376,5 +663,5 @@ class Driver8200i(Driver):
 
 
 def known_models() -> dict:
-    """The models the editor opens: the 135, the 135i and the 8200i (whose every write is a trial step)."""
+    """The models the editor opens: the 135, the 135i, the 8200i and the 8300i (whose every write is a trial step)."""
     return {**models.MODELS, **models.TRIAL_MODELS}

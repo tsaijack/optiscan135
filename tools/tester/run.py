@@ -9,16 +9,20 @@ import re
 import shutil
 import threading
 import time
+import traceback
 import zipfile
 from pathlib import Path
+
+from optiscan import runlog
 
 from . import drive, infrared, plan
 from .mac import Problem, Unread
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 END_SECONDS = 20                            # a program that was asked to quit and has not is stopped after this long
 FREE_GB = 10
 OFF_SECONDS = 30
+ERROR_FILE = "error.txt"                    # beside the log of a command of our driver that died: the error with its traceback
 MIN_TRANSFERS, MIN_IMAGE = 100, 5_000_000   # less than this is not a scan
 GONE = {"e00002c0", "e00002ed"}             # no device, not responding: the scanner was switched off or unplugged
 GONE |= {"c0007000", "c0000e00", "c0010000"}   # the same from Windows, and a wait for a button that was given up
@@ -68,6 +72,9 @@ def _holes(lost: dict) -> str:
     parts += ["the file ends in the middle of a transfer"] if lost.get("cut") else []
     parts += [f"{lost['unanswered']} requests have no answer"] if lost.get("unanswered", 0) > 4 else []
     return f"The recorder lost part of the data: {', '.join(parts)}. Record again if you can; a lower resolution loses less." if parts else ""
+
+
+UNREACHED = "The scanner could not be reached ({}). Check that it is on and that no scanning program is open, and try again."
 
 
 class Run:
@@ -188,11 +195,17 @@ class Run:
                     "recorded": recorded, "progress": self.progress, "folder": str(self.folder or ""),
                     "leftovers": self.leftovers, "notes": self.notes, "copies": str(self.copies),
                     "own": self._program() == plan.OWN, "command": self.command, "stages": drive.STAGES, "command_names": drive.NAMES, "stoppable": self.command.startswith(drive.STOPPABLE),
-                    "starts": {c: drive.STARTS_FROM[s] for c, s in drive.GATE.items()},
+                    "scans": bool(self.command in drive.COMMANDS and drive.COMMANDS[self.command].room), "asks": getattr(self.driver, "asks", "") if self.busy == "drive" else "",
+                    "due": {s.id: self._due(s) for s in self.steps() if s.kind == "drive"},
                     "earlier": {"files": len(more), "bytes": sum(p.stat().st_size for p in more)},
                     "steps": [s._asdict() for s in self.steps()],
                     "pictures": [{"id": i, "name": p.name, "bytes": p.stat().st_size if p.exists() else 0}
                                  for i, p in enumerate(self.found)]}
+
+    def _due(self, step: plan.Step) -> str:
+        """The command to go on with in this step, "" when none starts from where the scanner stands."""
+        result = self.data["results"].get(step.id, {})
+        return drive.due(step.commands, [r["command"] for r in result.get("runs", []) if r["result"] == "done"], (result.get("stage") or {}).get("stage"))
 
     def look(self) -> dict:
         """What is on USB and installed now."""
@@ -235,6 +248,7 @@ class Run:
                     continue
                 if not data.get("archive"):
                     self.folder, self.data = path.parent, data
+                    self._closed_in_a_command()
                     break
             if not self.folder:
                 self.folder = self.home / f"test-{product:04x}-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -244,6 +258,16 @@ class Run:
             self.data["scanner"], self.error, self.found = device, "", []
             self.data["results"]["scanner"] = {"status": "done"}
             self.save()
+
+    def _closed_in_a_command(self) -> None:
+        """A command of our driver that was running when the tester was closed or killed: it goes into the file as one
+        that stopped, with the log it left, and the state it left the scanner in is not known."""
+        for result in self.data["results"].values():
+            for run in result.get("runs", []):
+                if run["result"] == "running":
+                    run.update(result="stopped", failed="closed", text="The tester was closed while this command ran.")
+                    result.update(status="check")
+                    result.pop("stage", None)
 
     def recorder(self) -> None:
         """Opens the page the recorder comes from, or notes that it is there."""
@@ -485,8 +509,10 @@ class Run:
                 raise Problem(f"{' and '.join(open_now)} is open. Quit it with Cmd+Q: two programs cannot drive the scanner at once.")
             if not self._there():
                 raise Problem("The scanner is not connected. Check its cable and its power.")
-            if command != "stage" and shutil.disk_usage(self.folder).free < FREE_GB * 1e9:
-                raise Problem(f"A scan needs {FREE_GB} GB of free disk space. Free some and try again.")
+            room = drive.COMMANDS[command].room if command != "stage" else 0
+            free = shutil.disk_usage(self.folder).free / 1e9
+            if room and free < room + drive.SPARE_GB:   # what writes no scan is never kept from bringing the holder out
+                raise Problem(f"{drive.NAMES[command]} needs {room + drive.SPARE_GB:.1f} GB of free disk space, and {free:.1f} GB are free. Nothing was sent to the scanner. Free some space and press it again.")
             self.command, self.progress = command, 0.0
             self._work("drive", lambda: self._drive(step, command))
 
@@ -496,38 +522,83 @@ class Run:
                 result = self.data["results"].setdefault(step.id, {})
                 result.update(more)
                 self.save()
+
+        def look() -> str | None:
+            """The state read and kept; None when it could not be read, which is kept too."""
+            try:
+                seen, said = self.driver.look(), ""
+            except Exception as e:   # what is known already stands
+                said = f"{type(e).__name__}: {e}"
+                seen = {"stage": None, "why": said, "registers": {}}
+            note(stage=seen)
+            if said and command == "stage":
+                raise Problem(UNREACHED.format(said))
+            return seen["stage"]
         try:
             if command == "stage":
-                seen = self.driver.look()
-                note(stage=seen, status="done" if step.commands == ("stage",) else self.data["results"].get(step.id, {}).get("status", "part"))
+                look()
+                note(status="done" if step.commands == ("stage",) else self.data["results"].get(step.id, {}).get("status", "part"))
                 return
-            folder = f"own-{step.id}-{time.strftime('%Y%m%d-%H%M%S')}-{drive.GATE[command]}"
+            name = f"own-{step.id}-{time.strftime('%Y%m%d-%H%M%S')}-{drive.GATE[command]}"
+            folder = next(p for p in (self.folder / f"{name}{more}" for more in ("", *(f"-{n}" for n in range(2, 100)))) if not p.exists())   # two within a second
+            run = {"command": command, "at": time.time(), "result": "running", "seconds": 0.0, "folder": folder.name}
+            with self.lock:   # before the first transfer: a tester that is closed or killed now still knows of the log
+                result = self.data["results"].setdefault(step.id, {})
+                result["runs"] = [*result.get("runs", []), run]
+                self.save()
 
             def progress(part: float) -> None:
                 self.progress = part
-            got = self.driver.run(command, self.folder / folder, progress, self.cancel.is_set)
-            if (self.folder / folder).is_dir():
-                got["folder"] = folder
-                got["small"] = drive.smalls(self.folder / folder)
+            try:
+                got = self.driver.run(command, folder, progress, self.cancel.is_set)
+            except Exception as e:   # a USB error, the disk, a fault of the program: no answer of the driver's own
+                got = self._died(e, folder, time.time() - run["at"])
+            if folder.is_dir():
+                try:
+                    got["small"] = drive.smalls(folder)
+                except Exception as e:   # the disk is full, or the files were cut short: the run is told all the same
+                    got["small_error"] = f"{type(e).__name__}: {e}"
+            run = {**run, **got}
+            if not folder.is_dir():
+                del run["folder"]
             with self.lock:
-                result = self.data["results"].setdefault(step.id, {})
-                runs = [*result.get("runs", []), {"command": command, "at": time.time(), **got}]
+                result = self.data["results"][step.id]
+                runs = result["runs"] = [*result["runs"][:-1], run]
                 done = {r["command"] for r in runs if r["result"] == "done"}
                 ends = sum(r["command"] == step.commands[-1] and r["result"] == "done" for r in runs)
                 whole = ends >= step.rounds and all(c in done for c in step.commands if not c.startswith("start"))
-                status = "check" if whole or got["result"] == "stopped" else "part"
-                result.update(runs=runs, status=status)
+                result["status"] = "check" if whole or got["result"] == "stopped" else "part"
                 self.save()
-            try:
-                note(stage=self.driver.look())
-            except Exception as e:   # the command's own result stands
-                note(stage={"stage": None, "why": f"{type(e).__name__}: {e}", "registers": {}})
-        except Problem:
-            raise
-        except Exception as e:
-            raise Problem(f"The scanner could not be reached ({type(e).__name__}: {e}). Check that it is on and that no scanning program is open, and try again.")
+            stage = look()
+            if run["result"] != "done":   # where to go on from is told by the scanner, not by the command
+                run["next"] = drive.way_on(run, step.commands, stage, self._ways_out(step))
+                if run.get("failed"):
+                    run["after"] = stage
+                self.save()
+            if run.get("failed"):
+                raise Problem(f"{run['text']} {run['next']}")
         finally:
             self.command = ""
+
+    def _ways_out(self, step: plan.Step) -> tuple:
+        """The commands of other steps that help a scanner left half-way: the step's title and the command."""
+        steps = [s for s in self.steps() if s.id != step.id and s.kind == "drive"]
+        return tuple((s.title, c) for c in ("home8200", "out") for s in reversed(steps) if c in s.commands)   # the last with "out": for a holder that stays inside
+
+    @staticmethod
+    def _died(e: Exception, folder: Path, seconds: float) -> dict:
+        """The result of a command that died with `e`: "failed" names the error. It counts as one that stopped, or as one
+        that sent nothing when the driver had not begun its log yet; the traceback is laid beside that log."""
+        began, said = folder.is_dir(), f"{type(e).__name__}: {e}"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / ERROR_FILE).write_text(f"{runlog.written_text()}\n{''.join(traceback.format_exception(e))}", encoding="utf-8")
+        except OSError:   # the disk may be what failed; the error itself is in the result
+            pass
+        full = drive.disk_full(e)
+        text = ("The disk of this computer is full, and the command ended there. What it wrote is kept." if full
+                else f"The command ended with an error the tester does not know ({said}). Its log is kept for the file you send." if began else UNREACHED.format(said))
+        return {"result": "stopped" if began else "refused", "failed": type(e).__name__, "text": text, "after": None, "seconds": seconds, **({"no_room": True} if full else {})}
 
     # ---- the archive ----
 
@@ -541,7 +612,8 @@ class Run:
         scanner, program = self.data["scanner"], self.data["program"] or {}
         lines = [f"# Scanner test: {scanner['name']}", "", f"- Written on it: {' '.join(self.data.get('label', '').split()) or 'not said'}",
                  f"- USB: 07b3:{scanner['product']:04x}, version {scanner['version']:04x}, {scanner.get('usb_name') or 'no name'}",
-                 f"- Program: {program.get('name', 'none')} {program.get('version', '')}".rstrip(), f"- Tester: {VERSION}"]
+                 f"- Program: {program.get('name', 'none')} {program.get('version', '')}".rstrip(), f"- Tester: {VERSION}",
+                 f"- Its driver: {runlog.written_text()}"]
         lines += [f"- {k}: {v}" for k, v in self.system.facts().items()]
         lines += ["", "| Step | Result | Commands | Image data | Button signals | USB errors | Infrared | Odd |", "|---|---|---|---|---|---|---|---|"]
         notes = []
@@ -569,7 +641,8 @@ class Run:
                 tried.append(f"- {step.title}: the scanner reads as \"{seen.get('stage')}\" {seen.get('why') or ''} "
                              + " ".join(f"{k}={v}" for k, v in seen.get("registers", {}).items()))
             for run in r.get("runs", []):
-                tried.append(f"- {step.title}, {run['command']}: {run['result']}, {run.get('seconds', 0):.1f} s, then \"{run.get('after')}\""
+                how = run["result"] + (f" (failed: {run['failed']})" if run.get("failed") else "")
+                tried.append(f"- {step.title}, {run['command']}: {how}, {run.get('seconds', 0):.1f} s from {time.strftime('%H:%M:%S', time.localtime(run['at']))}, then \"{run.get('after')}\""
                              + (f", {run['lines']} lines of {run['of_lines']}" if "lines" in run else "") + (f": {run['text']}" if run.get("text") else "")
                              + (f" ({run['folder']})" if run.get("folder") else ""))
         return "\n".join(lines + (["", "## OptiScan's own driver", "", *tried] if tried else []) + (["", "## Notes", "", *notes] if notes else [])) + "\n"
@@ -608,8 +681,9 @@ class Run:
                             inside, n = f"{path.stem}-{n}{path.suffix}", n + 1
                         taken.add(inside)
                         inside = f"pictures/{inside}"
-                    if path.name.endswith(".program.txt"):
-                        z.writestr(f"{name}/{inside}", self._private(path.read_text(errors="replace")))
+                    said = path in own and path.suffix in (".log", ".json", ".txt")   # an error names files and their folders
+                    if said or path.name.endswith(".program.txt"):
+                        z.writestr(f"{name}/{inside}", self._private(path.read_text(encoding="utf-8" if said else None, errors="replace"), words=not said))
                         done += path.stat().st_size
                         continue
                     with path.open("rb") as source, z.open(f"{name}/{inside}", "w", force_zip64=True) as sink:

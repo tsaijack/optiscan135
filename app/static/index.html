@@ -2,6 +2,7 @@
 <html lang="en" data-look="mac">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="dark">
 <title>NordicLab OptiScan 135: film editor</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
@@ -33,21 +34,21 @@
       <div id="q-sets" title="Every frame of the scan on the scale of the sensor: red, green and blue, from the densest to the thinnest film of the frame. Click a set to choose its frame; hold the pointer over it for its figures"></div>
     </section>
     <section id="sc-frames">
-      <div class="step-head"><h3 class="step" title="The frames the preview found. Each is scanned at 3600 dpi with the exposure set here; frames next to each other go in one run forward, each pass starting where the one before stopped">Frames</h3><select id="sc-holder" class="small" title="The holder in the scanner. Auto: told by the preview (the holes of its tab, the length of what shows through it); the six windows of the strip holder are kept where they are seen. Strip: always the six windows of the strip holder. Panorama or Slides: the frames as the picture shows them, of any length. A change finds the frames of the preview anew at once, and cuts the open scan anew unless its frames were set by hand in Cut"><option value="auto">Auto</option><option value="strip">Strip</option><option value="panorama">Panorama</option><option value="slides">Slides</option></select><span class="seg small"><button id="sc-frames-best" title="Put back the exposure the preview advises for every frame: the longest its film takes without cutting any colour off">Optimal</button><button id="sc-frames-colours" title="OptiScan for every frame, or for none">OptiScan all</button></span></div>
+      <div class="step-head"><h3 class="step" title="The frames the preview found. Each is scanned at 3600 dpi with the exposure set here; frames next to each other go in one run forward, each pass starting where the one before stopped">Frames</h3><select id="sc-holder" class="small" title="The holder in the scanner. Auto: told by the preview (the holes of its tab, the length of what shows through it); the six windows of the strip holder are kept where they are seen. Strip: always the six windows of the strip holder. Panorama or Slides: the frames as the picture shows them, of any length. A change finds the frames of the preview anew at once, and cuts the open scan anew unless its frames were set by hand in Cut"><option value="auto">Auto</option><option value="strip">Strip</option><option value="panorama">Pano</option><option value="slides">Slides</option></select><span class="seg small"><button id="sc-frames-best" title="Put back the exposure the preview advises for every frame: the longest its film takes without cutting any colour off">Optimal</button><button id="sc-frames-colours" title="OptiScan for every frame, or for none">OptiScan all</button></span></div>
       <div id="sc-frame-list"></div>
       <div id="sc-frames-note" class="note" data-fit="elide"></div>
-      <div id="sc-replace" class="note warn" hidden></div>
+      <div id="sc-replace" class="note warn" data-fit="elide" hidden></div>
       <label id="sc-infrared-row" class="field" hidden title="An infrared picture is taken with the frames; the Dust window finds dust and scratches in it. It takes about 10 to 22 seconds more a frame. Off: none is taken, and Repair all in the Dust window reads none by itself. The same switch as in Settings, General">Infrared (for dust) <input type="checkbox" id="sc-infrared"></label>
       <div id="sc-infrared-note" class="note warn" hidden>This preview was made without infrared: press Preview again, or the scan has none</div>
       <div class="row"><button id="sc-frames-go" class="big" title="Scan the chosen frames, each with its exposure, from where the holder stands: one calibration, quick crossings at 300 dpi over what is not scanned, the exposures of frames next to each other back and forth over them. They are added to the last scan of frames of this film; the frames scanned before stay. The holder then waits where it stopped for the next Scan (home after 10 minutes, on Eject or on closing)">Scan</button></div>
     </section>
     <section id="sc-hand">
-      <h3 class="step" title="An OpticFilm 8200i: the holder is pushed by hand. Push it until a frame stands in the window, then Preview or Scan it; each Scan adds the frame to the scan of this film">Frame</h3>
+      <h3 class="step" title="The holder of this scanner is pushed by hand. Push it until a frame stands in the window, then Preview or Scan it; each Scan adds the frame to the scan of this film">Frame</h3>
       <div class="note">Push the holder until the frame stands in the window.</div>
-      <div id="sc-hand-options"><label title="The resolution of the frame. 7200 takes about three times as long as 3600"><span>Resolution (dpi)</span><select id="sc-hand-dpi"><option value="7200">7200</option><option value="3600" selected>3600</option><option value="1200">1200</option></select></label><label title="How long each line is read, 1 to 8 (4.6 at 7200 dpi), tenths allowed. Empty: Auto, the longest the film of this frame takes in all three colours, from its preview, or from a quick pass of 11 seconds made first"><span>Exposure</span><input type="number" id="sc-hand-exp" min="1" max="8" step="0.1" placeholder="Auto"></label></div>
+      <div id="sc-hand-options"><label title="The resolution of the frame"><span>Resolution (dpi)</span><select id="sc-hand-dpi"><option value="3600" selected>3600</option></select></label><label title="How long each line is read. Empty: Auto, the longest the film of this frame takes in all three colours"><span>Exposure</span><input type="number" id="sc-hand-exp" min="1" max="8" step="0.1" placeholder="Auto"></label></div>
       <label id="sc-hand-os" title="OptiScan: after the first pass the frame is passed again at the longer exposures green and blue can take, and the passes are joined: less noise in the dense places. Up to 3600 dpi. Do not move the holder until the frame is scanned"><input type="checkbox" id="sc-hand-colours"> OptiScan</label>
       <div id="sc-hand-note" class="note"></div>
-      <div class="row"><button id="sc-hand-preview" title="A quick look at the frame in the window, 600 dpi, about 11 seconds; it finds the exposure the film of this frame takes. Then the infrared pass for the dust, about 14 seconds more (Settings, Infrared capture): the scan uses it if the holder has not been moved. Stop during it keeps the preview">Preview</button><button id="sc-hand-scan" class="big" title="Scan the frame in the window and add it to the scan of this film (New strip starts another)">Scan frame</button></div>
+      <div class="row"><button id="sc-hand-preview" title="A quick look at the frame in the window, 600 dpi, some ten seconds; it finds the exposure the film of this frame takes. Then the infrared pass for the dust, about as long again (Settings, Infrared capture): the scan uses it if the holder has not been moved. Stop during it keeps the preview">Preview</button><button id="sc-hand-scan" class="big" title="Scan the frame in the window and add it to the scan of this film (New strip starts another)">Scan frame</button></div>
     </section>
     <!-- 2026-12-11: the section stays in the DOM, hidden, because scanner.js binds its controls (#scan-list, #open-scan, #open-folder, #scan-folder) without checking they exist. -->
     <section id="scans" hidden>
@@ -66,12 +67,12 @@
       <div id="cut-count" class="note"></div>
       <div class="row"><button id="cut-auto" title="Auto crop: find the windows of the holder again and bring each in to its picture. The sliver of clear film that shows when the film lies a little off, and the shadow of the holder's edge, are left out">Auto crop</button><button id="cut-reset" title="Forget the boxes you set and let the program find the frames again">Find again</button></div>
       <label class="field" title="Trim: how much more Auto crop takes off every side of a frame, in per cent of its length and height, for a clean edge whatever the film did">Trim the edges <select id="cut-trim" title="What Auto crop has taken off the frames of this scan. Not yet: Auto crop has not run on it, or frames were set by hand since; choose a value to run it. Trim: how much more Auto crop takes off every side of a frame, in per cent of its length and height, for a clean edge whatever the film did"><option value="" disabled hidden>Not yet</option><option value="0">No trim</option><option value="1">1 %</option><option value="2">2 %</option><option value="3">3 %</option><option value="5">5 %</option></select></label>
-      <div id="cut-note" class="note"></div>
       <h3 title="The frame whose box is yellow: click a box in the pass or a picture below to choose another">Chosen frame</h3>
       <div id="cut-chosen" class="note"></div>
       <div class="row" id="turns"><button id="turn-left" title="Turn the chosen frame a quarter left">⟲ Turn left</button><button id="turn-right" title="Turn the chosen frame a quarter right">Turn right ⟳</button></div>
-      <div class="row"><button id="cut-remove" title="Take the chosen frame out of the cut (the Delete key does the same). Auto crop or Find again bring it back">Remove this frame</button></div>
       <div class="row"><button id="cut-split" title="Cut the chosen frame in two at its middle along the film; move the edges after. For half frames, or two pictures the program took for one">Split</button><button id="cut-merge" title="Join the chosen frame and the next one along the film into one frame: a panorama that spans a bar of the holder">Merge with next</button></div>
+      <div class="row"><button id="cut-remove" title="Take the chosen frame out of the cut (the Delete key does the same). Auto crop or Find again bring it back">Remove this frame</button></div>
+      <div id="cut-note" class="note"></div>
       <h3 title="What the mouse does on the pass in the middle">On the pass</h3>
       <dl id="cut-help"><dt>Click a box</dt><dd>choose the frame; the right side shows it large</dd><dt>Drag inside a box</dt><dd>move it</dd><dt>Drag an edge or a corner</dt><dd>make the frame larger or smaller</dd><dt>Drag over empty film</dt><dd>a new frame</dd><dt>× or Delete</dt><dd>remove the chosen frame</dd><dt>Split, Merge</dt><dd>cut the chosen frame in two, or join it with the next</dd></dl>
     </section>
@@ -113,6 +114,7 @@
       <div id="ex-project"><button id="ex-delete" hidden title="The strip just scanned is temporary: delete its folder (the raw pass and the files beside it) for good. Exported files are never touched. Asks first">Delete project…</button></div>
     </section>
     <div class="spacer"></div>
+    <div id="base-note" class="note" title="A film scanned frame by frame shows its base and its darkest places only as its frames come: a new frame can change how the ones before it are developed" hidden></div>
     <footer>
       <span id="saved" title="Corrections are saved as you make them">Saved</span>
     </footer>
@@ -138,7 +140,7 @@
       <div class="tool" title="The part of the tones the steps change"><span class="tool-name">Tones</span><span class="seg" id="range"><button data-v="all" data-act="range-all" title="Steps change the whole picture">All</button><button data-v="shadows" data-act="range-shadows" title="Steps change the shadows only">Shadows</button><button data-v="mids" data-act="range-mids" title="Steps change the middle tones only">Mids</button><button data-v="highs" data-act="range-highs" title="Steps change the highlights only">Highs</button></span><button id="reset-ranges" class="small" data-icon="reset" title="Zero the corrections of the three ranges">Reset ranges</button></div>
     </div>
     <div id="viewbar">
-      <span class="seg" id="layout"><button data-v="tiles" data-icon="tiles" data-act="layout" title="Tiles: equal squares of the same place, the picture as it is in the middle, a correction in each square round it">Tiles</button><button data-v="ring" data-icon="ring" data-act="layout" title="Ring: one picture, as it is in the circle, the corrections in the wedges round it">Ring</button></span>
+      <span class="seg" id="layout"><button data-v="large" data-icon="large" data-act="layout" title="Large: the picture as it is, large in the middle, a correction in each small one beside it">Large</button><button data-v="tiles" data-icon="tiles" data-act="layout" title="Tiles: the picture as it is in the middle, a correction in each of the same size round it">Tiles</button><button data-v="ring" data-icon="ring" data-act="layout" title="Ring: one picture, as it is in the circle, the corrections in the wedges round it">Ring</button></span>
       <button id="cells" class="tog" data-act="cells" title="Cells: the corrections round the picture, on or off. Off: the picture alone">Cells</button>
       <button id="preview" class="tog" data-act="proof" title="sRGB proof: show the picture as the sRGB file will look, colours outside sRGB brought in. Off: the colours as this screen can show them">sRGB</button>
       <span class="seg" id="zoom"><button data-z="fit" data-icon="fit" data-act="fit" title="The whole frame (or a double click)">Fit</button></span>
@@ -152,7 +154,7 @@
   </main>
   <div id="filmstrip" data-fit="scroll-x"></div>
 </div>
-<dialog id="settings">
+<dialog id="settings" tabindex="-1">
   <header><b>Settings</b><span class="seg" id="set-tabs"><button data-v="keys" title="Which key does what">Keys</button><button data-v="panels" title="What the window shows">Panels</button><button data-v="general" title="The step at start, the buttons of the scanner, reset">General</button></span><button id="set-close" data-icon="close" title="Close">Close</button></header>
   <div id="set-keys" class="set-page" data-fit="scroll-y">
     <div id="set-keys-note" class="note"></div>
@@ -167,12 +169,14 @@
     <label class="field" title="The correction step the program starts with">Start step <select id="set-step"><option>2.5</option><option>5</option><option>10</option><option>20</option></select></label>
     <label class="field" title="How the program looks: as a Mac program, or black with yellow and strong contrast">Look <select id="set-look"><option value="mac">Mac</option><option value="contrast">High Contrast</option></select></label>
     <label class="field" title="Frames nobody has turned yet are put upright when a scan is opened or new frames come in. A frame you turned yourself is never turned again; a frame the program is not sure about stays as it lies">Turn frames upright <input type="checkbox" id="set-autoturn"></label>
-    <label class="field" id="set-infrared-row" hidden title="OpticFilm 135i: an infrared picture is taken with every scan, and the Dust window marks what it shows as dust when you press Read there. Off: no infrared picture is taken, and Repair all reads none by itself">Infrared capture <input type="checkbox" id="set-infrared"></label>
-    <label class="field" id="set-infrared-mode-row" hidden title="How the infrared picture is taken. One pass: infrared and colour lines alternate, as in the vendor's program; it takes about twice as long as a plain pass. Separate pass: one more pass over every frame by the infrared light alone, at its own resolution and the shortest exposure, whatever the exposure of the colour; not tried on a scanner yet">Infrared is taken in <select id="set-infrared-mode"><option value="toggle">One pass (lines alternate)</option><option value="separate">Separate pass</option></select></label>
+    <label class="field" id="set-infrared-row" hidden title="An infrared picture is taken with every scan, and the Dust window marks what it shows as dust when you press Read there. Off: no infrared picture is taken, and Repair all reads none by itself">Infrared capture <input type="checkbox" id="set-infrared"></label>
+    <label class="field" id="set-infrared-mode-row" hidden title="How the infrared picture is taken. One pass: infrared and colour lines alternate, as in the vendor's program; it takes about twice as long as a plain pass. Separate pass: one more pass over every frame by the infrared light alone, at its own resolution and the shortest exposure, whatever the exposure of the colour">Infrared is taken in <select id="set-infrared-mode"><option value="toggle">One pass (lines alternate)</option><option value="separate">Separate pass</option></select></label>
     <label class="field" id="set-infrared-dpi-row" hidden title="Lines per inch along the film of the separate infrared pass. 3600 finds the finest dust and takes about 22 s a frame; 1800 takes half of that and misses the smallest faint specks. Across, the line is always whole">Infrared resolution <select id="set-infrared-dpi"><option value="3600">3600 (finest dust)</option><option value="1800">1800 (faster, larger dust)</option></select></label>
-    <label class="field" title="The exposure a pass starts with, in units of the vendor's exposure (1 to 3). Kept as the default; no pass takes it from here yet">Start exposure <select id="set-exposure"><option>1</option><option>2</option><option>3</option></select></label>
+    <!-- put away on 2026-12-22: no pass takes its exposure from here, the preview sets it per frame; settings.js still keeps it -->
+    <label class="field off" title="The exposure a pass starts with, in units of the vendor's exposure (1 to 3). Kept as the default; no pass takes it from here yet">Start exposure <select id="set-exposure"><option>1</option><option>2</option><option>3</option></select></label>
     <h3 title="Parts of the program that are not tested through yet: off until you switch them on">Being tried</h3>
     <label class="field" title="Noise reduction: shows the Grain slider under Detail in Edit, which softens the grain of a frame (edges kept) or sharpens it. Off: the slider is hidden and frames are developed without it">Grain softening (noise reduction) <input type="checkbox" id="set-grain"></label>
+    <label class="field" title="OpticFilm 135, scans of frames at 3600 or 1800: the passes of a frame are put together while the scanner reads the next one, so that less is left to wait for at the end. The file is the same. Not tried on a scanner yet">Join frames during the scan <input type="checkbox" id="set-joinahead"></label>
     <h3 title="Where the passes are written and the list of scans comes from">Scans folder</h3>
     <div id="set-folder" class="note folder" title="The folder of the scans"></div>
     <div class="row"><button id="set-folder-choose" title="Choose another folder for the scans">Choose…</button><button id="set-folder-default" title="Go back to the folder the program starts with, Documents/OptiScan">Default</button><button id="set-folder-show" title="Show the folder in the Finder">Show</button></div>
@@ -183,11 +187,34 @@
     <h3 title="The version of the program, newer versions and where to say that something went wrong">About</h3>
     <div id="set-version" class="note" title="The version of this program and, once looked for, the newest one on GitHub"></div>
     <label class="field" title="At every start the program asks GitHub once which version is the newest and says so in the top bar when it is newer than this one. Nothing about you or your scans is sent. Off: it never asks by itself">Look for a new version at start <input type="checkbox" id="set-updates"></label>
-    <div class="row"><button id="set-update-check" title="Ask GitHub now which version is the newest">Check for updates</button><button id="set-report" title="Writes a zip with the program's log, its version and the scanner's last state (no pictures) and shows it in the Finder, then opens the page where a problem is reported: attach the zip there. Nothing is sent by itself">Report a problem…</button></div>
+    <div class="row"><button id="set-update-check" title="Ask GitHub now which version is the newest">Check for updates</button><button id="set-report" title="Shows what a report holds and asks first. Then writes a zip with the program's log, its version, the scanner's last state and, of an OpticFilm 135i, 8200i or 8300i, the logs of the steps sent to it (no pictures), shows it in the Finder and opens the page where a problem is reported: attach the zip there. Nothing is sent by itself">Report a problem…</button></div>
     <div class="note">OptiScan is open source, made by NordicLab and paid for by its community. <a href="#" id="set-support" title="ko-fi.com/nordiclab: opens in the browser">Support it on Ko-fi</a> · <a href="#" id="set-repo" title="The source and the releases on GitHub: opens in the browser">GitHub</a></div>
     <div class="row"><button id="set-reset" title="Keys, panels, folded sections, the options of the scanner and of the export: all as at the first start">Reset all settings</button></div>
   </div>
 </dialog>
+<script>
+// An error of the page goes into the program's log (POST /api/page-error), where a report of a problem takes it from.
+// Before the modules and in none of them, so that one that does not load is told too; six a minute at most.
+(() => {
+  const times = [];
+  const tell = (message, where, stack) => {
+    try {
+      const now = Date.now();
+      while (times.length && now - times[0] > 60000) times.shift();
+      if (times.length >= 6) return;
+      times.push(now);
+      const body = JSON.stringify({ message: String(message).slice(0, 500), where: String(where).slice(0, 500), stack: String(stack || "").slice(0, 3000) });
+      fetch("/api/page-error", { method: "POST", body }).catch(() => {});
+    } catch (e) { /* telling of an error makes no other */ }
+  };
+  window.addEventListener("error", (e) => {
+    const what = e.target;
+    if (what && what !== window && what.tagName === "SCRIPT") tell("a script did not load", what.src);
+    else if (e.message) tell(e.message, `${e.filename}:${e.lineno}:${e.colno}`, e.error && e.error.stack);
+  }, true);
+  window.addEventListener("unhandledrejection", (e) => tell((e.reason && e.reason.message) || e.reason, "promise", e.reason && e.reason.stack));
+})();
+</script>
 <script type="module" src="main.js"></script>
 <script type="module" src="scanner.js"></script>
 <script type="module" src="fold.js"></script>
@@ -207,6 +234,13 @@
   <div id="project-ask-text" class="note"></div>
   <div class="row"><button id="project-delete" title="Delete the scan folder for good. This cannot be undone">Delete</button><button id="project-keep" title="Keep the project as it is" autofocus>Keep</button></div>
   <div id="project-ask-error" class="note err" hidden></div>
+</dialog>
+<dialog id="report-ask" aria-labelledby="report-ask-title">
+  <h3 id="report-ask-title">Report a problem</h3>
+  <div class="note">A zip is written on this computer and shown in its folder. It holds:</div>
+  <ul id="report-ask-text"></ul>
+  <div class="note">Nothing is sent by itself: you attach the zip to the report that opens in the browser.</div>
+  <div class="row"><button id="report-go" title="Write the zip, show it, and open the page where a problem is reported">Make the report</button><button id="report-keep" title="Write nothing" autofocus>Cancel</button></div>
 </dialog>
 <dialog id="closing-ask" aria-labelledby="closing-ask-title">
   <h3 id="closing-ask-title">Close OptiScan?</h3>

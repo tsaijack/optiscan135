@@ -334,11 +334,11 @@ class Page(unittest.TestCase):
 
     def test_a_quick_picture_is_shown_while_the_frame_is_developed(self):
         o = self.open
-        self.assertIn("for (const q of ['', '?size=1600']) load(`/api/frame/${n}/thumb.jpg${q}`).then(i => { if (turn == opening && !picture", o)  # the pictures Edit has already
-        self.assertIn("!(rough && rough.width >= i.width)", o)  # the small one never takes the place of the wide one
+        self.assertIn("for (const q of ['', '&size=1600']) load(`/api/frame/${n}/thumb.jpg?v=${key}${q}`).then(i => { if (turn == opening && !picture", o)  # the pictures Edit has already
+        self.assertIn("!(rough && rough.naturalWidth >= i.width)", o)  # the small one never takes the place of the wide one
         self.assertIn("frameSize = info.sizes?.[n] || null", o)
         # asked for at once, waited for last: nothing is drawn later because of it, and the marks do not wait for it
-        self.assertLess(o.index("thumb.jpg${q}"), o.index("const full = load(API + 'frame/' + n + '.jpg')"))
+        self.assertLess(o.index("thumb.jpg?v=${key}${q}"), o.index("const full = load(API + 'frame/' + n + '.jpg?v=' + key)"))
         self.assertLess(o.index("const full = load("), o.index("await get('marks/' + n)"))
         self.assertLess(o.index("await get('marks/' + n)"), o.index("const img = await full; if (turn != opening) return;"))
         self.assertIn("picture = img; rough = null; place();", o)

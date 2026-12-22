@@ -464,8 +464,20 @@ class Connecting(unittest.TestCase):
             self.assertTrue(driver.vendor_app_running())  # fails closed: no process list, no leave to go on
         with mock.patch.object(driver.subprocess, "run", side_effect=driver.subprocess.CalledProcessError(1, "ps")):
             self.assertTrue(driver.vendor_app_running())
+        with mock.patch.object(driver.subprocess, "run", return_value=ps("")):
+            self.assertTrue(driver.vendor_app_running())  # a list without one program is no list
         with mock.patch.object(cli, "vendor_app_running", return_value=True):
             self.assertTrue(cli._vendor_app_running())
+
+    def test_process_names_on_windows(self):
+        rows = '"System Idle Process","0","Services","0","8 K"\n"%s","4242","Console","1","51,234 K"\n'
+        for output, want in ((rows % "QuickScan Plus.exe", "QuickScan Plus"), (rows % "vuescan.exe", "VueScan"), (rows % "python.exe", ""),
+                             ("INFO: No tasks are running which match the specified criteria.\n", "a scanning program"), ("", "a scanning program")):
+            with self.subTest(output), mock.patch.object(driver.sys, "platform", "win32"), \
+                    mock.patch.object(driver.subprocess, "run", return_value=mock.Mock(stdout=output)) as run:
+                self.assertEqual(driver.scan_app_running(), want)
+                self.assertEqual(run.call_args.args[0][0], "tasklist")
+                self.assertEqual(run.call_args.kwargs["creationflags"], 0x08000000)  # no window of its own
 
 
 if __name__ == "__main__":

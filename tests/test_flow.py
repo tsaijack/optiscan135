@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dust  # noqa: E402
+import joins  # noqa: E402
+import openscan  # noqa: E402
 import scanner  # noqa: E402
 import server  # noqa: E402
 import test_dustexport as bed  # noqa: E402
@@ -37,7 +39,7 @@ class Join(unittest.TestCase):
             out = Path(t)
             lines = np.random.default_rng(1).integers(0, 65536, (40, 300), dtype="<u2")
             lines.tofile(out / "frame-1.raw")
-            said = scanner._join_passes(out, [{"frame": 1, "lines": 40}], 1, None, [{"number": 1, "path": out / "frame-1.raw", "backward": True}])
+            said = joins._join_passes(out, [{"frame": 1, "lines": 40}], 1, None, [{"number": 1, "path": out / "frame-1.raw", "backward": True}], {})
             self.assertEqual(said, [{}])
             self.assertTrue(np.array_equal(np.fromfile(out / "part-1.raw", "<u2").reshape(40, 300), lines[::-1]))
             self.assertFalse((out / "frame-1.raw").exists())
@@ -70,7 +72,7 @@ class InfraredMissed(unittest.TestCase):
         self.assertLess(page.index('id="sc-infrared"'), page.index('id="sc-frames-go"'))
         self.assertGreater(page.index('id="sc-infrared"'), page.index('id="sc-frames"'))
         self.assertIn('id="sc-infrared-row" class="field" hidden', page)
-        self.assertIn('$("sc-infrared-row").hidden = !offered', js)
+        self.assertIn('$("sc-infrared-row").hidden = infrared.offered !== true', js)
         self.assertIn('for (const id of ["set-infrared", "sc-infrared"]) $(id).onchange = () => setInfrared($(id).checked);', js)
         self.assertEqual(js.count('setPref("infrared",'), 1)
 
@@ -89,7 +91,7 @@ class Made(bed.Bed):
         self.assertIsNone(self.scan.cut_info()["made"])  # no cut at all
         self.about(own)
         info = self.cut(own)
-        self.assertEqual((info["custom"], info["made"]), (True, {"by": "scan"}))
+        self.assertEqual((info["custom"], info["made"]), (False, {"by": "scan"}))
         moved = [[own[0][0] + 1, *own[0][1:]], *own[1:]]
         self.assertIsNone(self.cut(moved)["made"])
         self.assertIsNone(self.cut(own[:-1])["made"])
@@ -112,7 +114,7 @@ class Made(bed.Bed):
 
     def test_the_page_offers_the_trims_the_server_knows_and_says_when_none_was_applied(self):
         options = re.findall(r'<option value="(\d*)"', re.search(r'<select id="cut-trim".*?</select>', text("index.html")).group(0))
-        self.assertEqual(options, ["", *map(str, server.TRIMS)])
+        self.assertEqual(options, ["", *map(str, openscan.TRIMS)])
         js = text("cut.js")
         self.assertIn("if (c.made || marked) c.custom = false;", js)
         self.assertNotIn('$("cut-trim").value = pref(', js)  # the choice of before is not what this scan has

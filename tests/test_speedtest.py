@@ -184,7 +184,7 @@ class Command(unittest.TestCase):
         saved = {n: getattr(cli, n) for n in names}
 
         class Io:
-            open = classmethod(lambda cls: cls())
+            open = classmethod(lambda cls, *models: cls())
             close = lambda self: None
 
         cli._vendor_app_running, cli.UsbIo = (lambda: False), Io

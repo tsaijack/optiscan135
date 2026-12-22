@@ -481,14 +481,15 @@ def of_pass(lines, shift, per: int = 1, backward: bool = False):
     return np.repeat(one, per, axis=0) if per > 1 else one
 
 
-def along_shift(infra, colour, reach: int = 400, least: float = 0.5) -> int:
+def along_shift(infra, colour, reach: int = 400, least: float = 0.5, green: int = 0) -> int:
     """Lines by which the infrared picture `infra` (lines x width) lies after the colour picture `colour` (lines x
-    width x 3) of the same stretch: infra[y + d] is the place of colour[y]. Found from where the holder's bars
+    width x 3) of the same stretch: infra[y + d] is the place of the picture's line y. `green`: how many lines later
+    than the picture's the green ones stand in `colour` (frames.shift, for lines as the scanner sent them). Found from where the holder's bars
     stand in both (dark in each; the film is light in both), by the brightness of every line across. 0 when the
     two do not agree better than `least` anywhere within `reach` lines (no bar in the stretch, or no film)."""
     step = max(1, infra.shape[1] // 256)
     a = np.asarray(infra[:, ::step], np.float32).mean(1)
-    b = np.asarray(colour[:, ::step, 1], np.float32).mean(1)
+    b = np.asarray(colour[green:, ::step, 1], np.float32).mean(1)
     n = min(len(a), len(b))
     a, b = a[:n] > (a.max() + a.min()) / 2, b[:n] > (b.max() + b.min()) / 2  # film or holder, line by line
     if n < 4 * reach or a.all() or b.all() or not a.any() or not b.any():

@@ -194,12 +194,12 @@ export function cellOf(hw, hh, r0, n, gap, qx, qy) {
 // rectangle. Circle and wedges cut one picture: view "whole", the frame fitted
 // (the rectangle is then the frame itself); view "zoom", the patch (cx, cy, size),
 // `size` the share of the frame width across the shorter side of the rectangle.
-// Cells off: the same picture without the cuts. Layout "tiles": see tiles().
+// Cells off: the same picture without the cuts. Layouts "large" and "tiles": see tiles().
 // g.frame is where the displayed frame lies.
 export function geometry(W, H, dw, dh, cells, n, patch, view, layout = "ring") {
   const ahw = Math.max(20, W / 2 - MARGIN), ahh = Math.max(20, (H - STATUS - TOP) / 2 - MARGIN);  // the free area, half sides
   const sc = [W / 2, TOP + (H - STATUS - TOP) / 2], aspect = dh / dw;
-  if (cells && layout === "tiles") return tiles(W, H, ahw, ahh, sc, aspect, n, patch, view);
+  if (cells && layout !== "ring") return tiles(W, H, ahw, ahh, sc, aspect, n, patch, view, layout === "large");
   let hw = ahw, hh = ahh, fw, fh, px = 0.5, py = 0.5, ref, off, patched;
   if (view === "whole") {
     // the working rectangle is the fitted frame itself: nothing but the photo is cut into cells
@@ -222,44 +222,63 @@ export function geometry(W, H, dw, dh, cells, n, patch, view, layout = "ring") {
   return g;
 }
 
-// The tiles: equal rectangles of the frame's own shape (a wide frame gives wide cells, a tall one tall cells; at most
-// TILE_LONG times longer than wide), each the same place of the photo, as large as the free area allows. The picture
-// as it is now is always the middle of the board. Two boards, the one with the larger cells is taken:
+// The tiles: rectangles of the frame's own shape (a wide frame gives wide cells, a tall one tall cells; at most TILE_LONG
+// times longer than wide), each the same place of the photo. The picture as it is now is always the middle of the board.
+// "tiles": all of one size, as large as the free area allows. Two boards, the one with the larger cells is taken:
 // three rows, tile k in the direction of sector k's angle (six sectors: two above, one each side, two below; eight:
 // a 3 x 3 board), which suits a wide frame;
 // two rows in five columns, which suits a tall frame: the picture as it is now alone in the middle column, half a row
 // down from the upper tiles. Six sectors keep their directions (one tile at each end at the height of the middle,
 // two above and two below beside it); eight stand two by two on each side, in the order of the circle.
-// `size` of the patch is the share of the frame width across a tile; view "whole": the whole frame in each cell
+// "large": the picture as it is now large, the sectors small in a column on each side of it, on the side of their angle
+// (eight: in the order of the circle), the columns as high as the picture.
+// `size` of the patch is the share of the frame width across the middle tile; view "whole": the whole frame in each cell
 // (g.patch is then not set: the stored patch is kept for the zoom). g.sc is the middle of the tile with the picture
-// as it is now, g.off[k] the middle of tile k against it, g.tw and g.th the sides of a cell.
-const TILE_LONG = 1.6;
-function tiles(W, H, ahw, ahh, sc, aspect, n, patch, view) {
-  const shape = clamp(aspect, 1 / TILE_LONG, TILE_LONG);  // height over width of a cell
-  const fit = (cols, rows) => Math.floor(Math.min((2 * ahw - (cols - 1) * GAP) / cols, (2 * ahh - (rows - 1) * GAP) / rows / shape));
-  const three = fit(3, 3), two = fit(5, 2), rows = two > three ? 2 : 3;
-  const tw = Math.max(20, Math.max(three, two)), th = Math.max(20, Math.round(tw * shape));
-  const px = tw + GAP, py = th + GAP, mid = sc;
-  const off = Array.from({ length: n }, (_, k) => {
-    if (rows === 3) {
-      const a = (k * 2 * Math.PI) / n, c = Math.cos(a), sn = Math.sin(a);
-      return [(n === 6 ? Math.round(2 * c) / 2 : Math.round(c)) * px, -Math.round(sn) * py];
-    }
-    const a = ((n === 6 ? k : k - 0.5) * 2 * Math.PI) / n, c = Math.cos(a), sn = Math.sin(a);
-    return [Math.sign(c) * (Math.abs(c) > 0.7 ? 2 : 1) * px, Math.abs(sn) < 1e-6 ? 0 : (-Math.sign(sn) * py) / 2];
-  });
-  const reach = (i) => Math.max(...off.map((o) => Math.abs(o[i])));
-  const g = { W, H, hw: reach(0) + tw / 2, hh: reach(1) + th / 2, ahw, ahh, n, sc: mid, r0: Math.min(tw, th) / 2, cells: true, tiles: true,
-              tile: tw, tw, th, view, gap: GAP, aspect, ref: tw, off };
+// as it is now, g.off[k] the middle of tile k against it, g.tw and g.th the sides of the middle tile, g.sw and g.sh those
+// of the others, g.k their scale against it.
+const TILE_LONG = 1.6, TILE_GAP = 6;
+export const TILE_ROUND = 5;  // CSS pixels: the radius of a tile's corners
+function tiles(W, H, ahw, ahh, sc, aspect, n, patch, view, large) {
+  const shape = clamp(aspect, 1 / TILE_LONG, TILE_LONG), G = TILE_GAP;  // height over width of a cell
+  let tw, th, sw, sh, off;
+  if (large) {
+    const m = n / 2, angles = Array.from({ length: n }, (_, k) => ((k - (n === 6 ? 0 : 0.5)) * 2 * Math.PI) / n);  // eight: half a step on, none stands straight above or below
+    sh = Math.max(12, Math.floor(Math.min((2 * ahh - (m - 1) * G) / m, (2 * ahw - 2 * G - ((m - 1) * G) / shape) * shape / (m + 2))));
+    sw = Math.round(sh / shape); th = m * sh + (m - 1) * G; tw = Math.round(th / shape);
+    off = angles.map((a) => {
+      const side = Math.sign(Math.cos(a)), row = angles.filter((b) => Math.sign(Math.cos(b)) === side && Math.sin(b) > Math.sin(a) + 1e-6).length;
+      return [side * ((tw + sw) / 2 + G), (row - (m - 1) / 2) * (sh + G)];
+    });
+  } else {
+    const fit = (cols, rows) => Math.floor(Math.min((2 * ahw - (cols - 1) * G) / cols, (2 * ahh - (rows - 1) * G) / rows / shape));
+    const three = fit(3, 3), two = fit(5, 2), rows = two > three ? 2 : 3;
+    tw = sw = Math.max(20, Math.max(three, two)); th = sh = Math.max(20, Math.round(tw * shape));
+    const px = tw + G, py = th + G;
+    off = Array.from({ length: n }, (_, k) => {
+      if (rows === 3) {
+        const a = (k * 2 * Math.PI) / n, c = Math.cos(a), sn = Math.sin(a);
+        return [(n === 6 ? Math.round(2 * c) / 2 : Math.round(c)) * px, -Math.round(sn) * py];
+      }
+      const a = ((n === 6 ? k : k - 0.5) * 2 * Math.PI) / n, c = Math.cos(a), sn = Math.sin(a);
+      return [Math.sign(c) * (Math.abs(c) > 0.7 ? 2 : 1) * px, Math.abs(sn) < 1e-6 ? 0 : (-Math.sign(sn) * py) / 2];
+    });
+  }
+  const reach = (i, half, mid) => Math.max(mid, ...off.map((o) => Math.abs(o[i]) + half));
+  const g = { W, H, hw: reach(0, sw / 2, tw / 2), hh: reach(1, sh / 2, th / 2), ahw, ahh, n, sc, r0: Math.min(tw, th) / 2, cells: true, tiles: true,
+              tw, th, sw, sh, k: sw / tw, view, gap: G, aspect, ref: tw, off };
   const shown = clampPatch(g, view === "whole" ? [0.5, 0.5, PATCH_SIZE[1]] : patch);
   if (view !== "whole") g.patch = shown;
   const fw = Math.max(1e-6, tw / shown[2]), fh = fw * aspect;
-  g.frame = { x: mid[0] - shown[0] * fw, y: mid[1] - shown[1] * fh, w: fw, h: fh };
+  g.frame = { x: sc[0] - shown[0] * fw, y: sc[1] - shown[1] * fh, w: fw, h: fh };
   return g;
 }
 
-// How far inside a tile a point (dx, dy from the tile's middle) is, in pixels; negative outside (the shader has the same test).
-export const tileDepth = (g, dx, dy) => Math.min(g.tw / 2 - Math.abs(dx), g.th / 2 - Math.abs(dy));
+// How far inside a rectangle of half sides hw, hh with round corners a point (dx, dy from its middle) is, in pixels;
+// negative outside (the shader has the same test).
+export function depthIn(hw, hh, round, dx, dy) {
+  const x = Math.abs(dx) - hw + round, y = Math.abs(dy) - hh + round;
+  return round - Math.hypot(Math.max(x, 0), Math.max(y, 0)) - Math.min(Math.max(x, y), 0);
+}
 
 // Keep a window of half sides (halfW, halfH) (fractions of the frame's width and height) inside the frame: the centre moved in.
 export const clampCentre = (cx, cy, halfW, halfH) => [clamp(cx, Math.min(halfW, 0.5), Math.max(1 - halfW, 0.5)), clamp(cy, Math.min(halfH, 0.5), Math.max(1 - halfH, 0.5))];
@@ -284,9 +303,8 @@ export function cellAt(g, x, y) {
   const qx = x - g.sc[0], qy = g.sc[1] - y;
   if (!g.cells) return Math.abs(qx) <= g.hw && Math.abs(qy) <= g.hh ? -1 : null;
   if (g.tiles) {
-    const inside = (o) => tileDepth(g, x - g.sc[0] - o[0], y - g.sc[1] - o[1]) >= 0;
-    if (inside([0, 0])) return -1;
-    const k = g.off.findIndex(inside);
+    if (depthIn(g.tw / 2, g.th / 2, TILE_ROUND, x - g.sc[0], y - g.sc[1]) >= 0) return -1;
+    const k = g.off.findIndex((o) => depthIn(g.sw / 2, g.sh / 2, TILE_ROUND, x - g.sc[0] - o[0], y - g.sc[1] - o[1]) >= 0);
     return k < 0 ? null : k;
   }
   return cellOf(g.hw, g.hh, g.r0, g.n, g.gap, qx, qy);
@@ -300,6 +318,7 @@ export function hitSector(g, x, y) {
 
 // Where a canvas point is in the displayed frame (0..1) for the cell k.
 export const framePoint = (g, k, x, y) => {
+  if (k >= 0 && g.tiles) return [(g.sc[0] + (x - g.sc[0] - g.off[k][0]) / g.k - g.frame.x) / g.frame.w, (g.sc[1] + (y - g.sc[1] - g.off[k][1]) / g.k - g.frame.y) / g.frame.h];
   const o = k >= 0 ? g.off[k] : [0, 0];
   return [(x - o[0] - g.frame.x) / g.frame.w, (y - o[1] - g.frame.y) / g.frame.h];
 };

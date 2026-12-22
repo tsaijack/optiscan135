@@ -38,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import session
+from .. import models, session
 
 WIDTH = session.LINE_PIXELS
 CHANNELS = ("red", "green", "blue")
@@ -159,9 +159,22 @@ def gains_for(columns, width: int, gains: np.ndarray | None = None) -> np.ndarra
     return out
 
 
-def save(path, result: dict, scanner: dict | None = None, source: str | None = None) -> dict:
-    """Writes the calibration as JSON (without the per-column arrays) and returns what was written."""
-    doc = {"date": time.strftime("%Y-%m-%dT%H:%M:%S"), "scanner": scanner or {}, "source": source, "width": result["width"],
+def model_of(doc: dict) -> str:
+    """The key of the model whose sensor a calibration describes: as it says, else by the USB id of its scanner; one
+    stored before 2026-12-22 without either is a 135's, the only scanner there was a calibration of."""
+    if doc.get("model") in models.KEYS.values():
+        return doc["model"]
+    try:
+        return models.KEYS[int(str((doc.get("scanner") or {}).get("id", "")).split(":")[1], 16)]
+    except (AttributeError, IndexError, KeyError, ValueError):
+        return models.OF135.key
+
+
+def save(path, result: dict, scanner: dict | None = None, source: str | None = None, model: str | None = None) -> dict:
+    """Writes the calibration as JSON (without the per-column arrays) and returns what was written. `model`: the key of
+    the model it is of (models.Model.key), by `scanner` where it is not given."""
+    doc = {"date": time.strftime("%Y-%m-%dT%H:%M:%S"), "model": model or model_of({"scanner": scanner}), "scanner": scanner or {},
+           "source": source, "width": result["width"],
            "lit": result["lit"], "dark_lines": result["dark_lines"], "white_lines": result["white_lines"],
            "summary": result["summary"], "columns": result["columns"]}
     path = Path(path)

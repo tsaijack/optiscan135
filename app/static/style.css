@@ -13,9 +13,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .win.on { border: 2px solid var(--accent); }
 #editor { grid-column: 3; grid-row: 1; position: relative; background: var(--surround); overflow: hidden; }
 #gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-#status, #state { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); max-width: calc(100% - 20px); padding: 4px 12px; border-radius: 4px;
+#status, #state { position: absolute; left: 10px; right: 10px; bottom: 8px; width: fit-content; max-width: calc(100% - 20px); margin: 0 auto; padding: 4px 12px; border-radius: 4px;
   background: rgba(24, 24, 24, .78); color: var(--text-hi); font-size: 12px; white-space: normal; text-align: center; overflow: hidden; font-variant-numeric: tabular-nums; pointer-events: none; }
 #navigator { position: absolute; top: 10px; right: 10px; width: 180px; box-sizing: content-box; border: 1px solid var(--line); background: var(--well); overflow: hidden; cursor: crosshair; }
+#navigator { transition: opacity .15s; }
+#navigator.away { opacity: 0; pointer-events: none; }  /* the whole frame is on the screen: there is nowhere to go */
 #nav-img { display: block; width: 100%; height: 100%; pointer-events: none; }
 #nav-patch { position: absolute; border: 1px solid #fff; outline: 1px solid #000; pointer-events: none; }
 #message { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); pointer-events: none; }
@@ -25,6 +27,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .card img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .card span { position: absolute; left: 3px; bottom: 1px; font-size: 11px; text-shadow: 0 0 3px #000; }
 .card.on { border-color: var(--accent); }
+.card i { position: absolute; right: 3px; bottom: 1px; font-size: 10px; font-style: normal; color: var(--dim2); text-shadow: 0 0 3px #000; }  /* no infrared */
 #ex-unread { color: #e0a100; } #ex-unread[hidden] { display: none; }
 /* repaired.js: the dust of the frame is repaired, or has to be again */
 .mended { position: absolute; left: 0; top: 0; padding: 1px 5px; font-size: 11px; font-style: normal; border-radius: 0 0 5px 0; pointer-events: none; }
@@ -47,8 +50,9 @@ button:hover:not(:disabled) { background: var(--ctl-hover); }
 button:disabled, select:disabled { color: var(--dim); background: var(--ctl-off); }
 .seg { display: inline-flex; }
 .seg button { border-radius: 0; margin-left: -1px; padding: 2px 8px; }
-.seg button:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
-.seg button:last-child { border-radius: 0 3px 3px 0; }
+.seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); margin-left: 0; }
+.seg button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+.seg button:only-child { border-radius: var(--radius); }
 .seg button.on { background: var(--panel2); color: #fff; box-shadow: inset 0 -2px 0 var(--accent); }
 .slider { display: grid; grid-template-columns: 92px minmax(0, 1fr) 34px; align-items: center; gap: 6px; margin: 6px 0; user-select: none; -webkit-user-select: none; }
 .slider input { min-width: 0; width: 100%; }
@@ -60,6 +64,8 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px;
 .pack .f { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pack b { flex: 1; min-width: 0; font-weight: 600; color: #fff; text-align: center; white-space: nowrap; }
 .pack button { padding: 0 6px; line-height: 18px; min-width: 28px; flex: none; }
+#base-note { font-size: 11px; }
+#base-note[hidden] { display: none; }
 footer { display: flex; justify-content: space-between; align-items: center; padding-top: 10px; }
 #saved { color: var(--dim); min-width: 0; flex: 1; margin-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .text { user-select: text; white-space: normal; overflow-wrap: anywhere; margin: 4px 0; }
@@ -76,10 +82,13 @@ footer { display: flex; justify-content: space-between; align-items: center; pad
 .q-tick { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--dim); }
 .q-num { width: 38px; text-align: right; color: #fff; }
 #histogram { display: block; width: 100%; height: 64px; margin: 6px 0 2px; border-radius: 4px; }
-#histogram-note { min-height: 14px; margin: 0 0 4px; }
+#histogram-note { height: 2.7em; overflow: hidden; margin: 0 0 4px; }  /* two lines, there or not: the sliders under it do not move while one of them is dragged */
 #curves-box { margin: 6px 0; }
 #curves-box canvas { display: block; margin: 6px auto; }
-#curves-box summary { cursor: pointer; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+#curves-box summary { list-style: none; cursor: pointer; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+#curves-box summary::-webkit-details-marker { display: none; }
+#curves-box summary::before { content: "\25B8"; display: inline-block; width: 14px; }
+#curves-box[open] summary::before { content: "\25BE"; }
 #curve-canvas { display: block; margin: 6px 0; background: var(--panel2); border: 1px solid var(--line); border-radius: 3px; touch-action: none; }
 h3 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin: 10px 0 4px; }
 #detail-img { position: absolute; display: block; object-fit: contain; background: var(--well); cursor: move; }
@@ -103,7 +112,7 @@ h3 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
 .ex-target .about[hidden] { display: none; }
 #ex-frames { flex: none; width: 168px; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; overflow-y: auto; padding-right: 2px; }  /* the strip: one frame under another */
 #ex-frames:empty, #ex-empty:empty { display: none; }
-.ex-card { position: relative; flex: none; height: 110px; border: 2px solid var(--line-soft); border-radius: 3px; background: var(--well); cursor: pointer; }
+.ex-card { position: relative; flex: none; height: clamp(84px, calc((100vh - 94px) / 6), 110px); border: 2px solid var(--line-soft); border-radius: 3px; background: var(--well); cursor: pointer; }
 .ex-card img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .ex-card span { position: absolute; left: 6px; bottom: 4px; font-size: 12px; text-shadow: 0 0 3px #000; }
 .ex-card label { position: absolute; right: 0; top: 0; padding: 6px; cursor: pointer; }  /* the box and a margin round it: easy to hit */
@@ -132,20 +141,22 @@ h3 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
 .yn.yes::before { background: #7fc77f; }
 .yn.no::before { background: #e07a7a; }
 .off { display: none !important; }
-#app:has(#strip.off) { grid-template-columns: 280px 0 minmax(0, 1fr); }
+#app.tab-edit:has(#strip.off) { grid-template-columns: 280px 0 minmax(0, 1fr); }  /* Edit only: the other windows need that column */
 #app:has(#filmstrip.off) { grid-template-rows: minmax(0, 1fr) 0; }
 #app.bare { grid-template-columns: 0 0 minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 0; }
 #app.bare > :not(#editor) { display: none; }
-#settings { width: 460px; height: min(560px, calc(100vh - 40px)); max-width: calc(100vw - 40px); box-sizing: border-box; padding: 0; overflow: hidden; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); user-select: none; }
+#settings { width: 460px; height: min(660px, calc(100vh - 40px)); max-width: calc(100vw - 40px); box-sizing: border-box; padding: 0; overflow: hidden; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); user-select: none; }
 #settings::backdrop { background: rgba(0, 0, 0, .45); }
 #settings[open] { display: flex; flex-direction: column; }  /* a fixed window: the header stays where it is, only the page below it scrolls */
 #settings header { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line-soft); }
-.set-page { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 8px 14px 12px; }
+.set-page { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 8px 14px 0; }
+.set-page::after { content: ""; display: block; position: sticky; bottom: 0; height: 18px; background: linear-gradient(transparent, var(--panel)); pointer-events: none; }  /* more lies below */
+#settings:focus { outline: none; }
 #settings table { width: 100%; border-collapse: collapse; margin: 6px 0; }
 #settings td { padding: 2px 0; }
 #settings td:nth-child(2) { width: 110px; }
 #settings td:nth-child(3) { width: 58px; text-align: right; white-space: nowrap; }
-#set-folder { white-space: nowrap; overflow: hidden; margin: 0 0 4px; font-variant-numeric: tabular-nums; }
+#set-folder { white-space: nowrap; overflow: hidden; margin: 0 0 4px; font-variant-numeric: normal; }  /* normal: as settings.js measures the path it shortens */
 button.key { width: 104px; font-variant-numeric: tabular-nums; }
 button.key.none { color: var(--dim); }
 button.key.on { color: #fff; box-shadow: inset 0 -2px 0 var(--accent); }
@@ -180,12 +191,12 @@ button[data-icon] { padding: 4px 8px; }
 #tabs button { position: relative; border: 0; border-radius: 0; background: none; padding: 0 18px; color: var(--dim2); font-size: 13px; font-weight: 500; }
 #tabs button + button::before { content: "\203A"; position: absolute; left: -3px; top: 50%; transform: translateY(-52%); color: var(--track); font-size: 14px; pointer-events: none; }
 #tabs button:hover:not(.on) { color: var(--text-hi); background: rgba(255, 255, 255, .04); }
-#update-note { margin-left: auto; align-self: center; padding: 2px 9px; border: 1px solid var(--accent); border-radius: 10px; color: var(--accent); font-size: 12px; text-decoration: none; white-space: nowrap; cursor: pointer; }
+#update-note { margin-left: auto; align-self: center; padding: 2px 9px; border: 1px solid var(--dim); border-radius: 10px; color: var(--text-hi); font-size: 12px; text-decoration: none; white-space: nowrap; cursor: pointer; }
 #update-note[hidden] { display: none; }
-#settings .note a { color: var(--accent); }
+#settings .note a { color: var(--text); }
 #tabs button.on { color: #fff; box-shadow: inset 0 -2px 0 var(--accent); background: var(--ctl-off); }
 body:has(#tabs) #app { height: calc(100vh - 30px); }
-#dust-tab { display: block; width: 100%; height: calc(100vh - 30px); border: 0; }
+#dust-tab { color-scheme: light; display: block; width: 100%; height: calc(100vh - 30px); border: 0; }
 #dust-tab[hidden] { display: none; }
 body:has(#app.bare) #tabs { display: none; }
 body:has(#tabs) #app.bare { height: 100vh; }
@@ -238,10 +249,8 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #cut-view-note { left: 10px; }
 #cut-view-bar { position: absolute; top: 7px; left: 10px; right: 10px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); z-index: 3; pointer-events: none; }
 #cut-view-bar > * { pointer-events: auto; flex: none; }
-#cut-view-bar .seg { box-shadow: 0 1px 5px rgba(0, 0, 0, .4); border-radius: 3px; }
-#cut-view-bar .seg button:only-child { border-radius: 3px; }
+#cut-view-bar .seg { box-shadow: 0 1px 5px rgba(0, 0, 0, .4); border-radius: var(--radius); }
 #cut-view-bar .seg button { padding-left: 5px; padding-right: 5px; }  /* six sizes and the loupe in half the window: 1100 px wide is the smallest */
-#cut-view-bar .seg button.on { box-shadow: inset 0 -2px 0 var(--accent2); }
 #cut-view-zoom { background: rgba(24, 24, 24, .78); border-radius: 4px; padding: 3px 8px; min-width: 52px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #cut-loupe { position: absolute; left: 0; top: 0; width: 300px; height: 300px; border: 1px solid var(--text-hi); outline: 1px solid rgba(0, 0, 0, .7); background: var(--well); box-shadow: 0 6px 22px rgba(0, 0, 0, .55); pointer-events: none; z-index: 4; will-change: transform; overflow: hidden; }
 #cut-loupe[hidden] { display: none; }
@@ -256,7 +265,8 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #cut-view.busy #cut-view-note::before { content: ""; position: absolute; left: 8px; top: 6px; width: 10px; height: 10px; border: 2px solid var(--dim); border-top-color: var(--text-hi); border-radius: 50%; animation: cut-spin 0.8s linear infinite; }
 @keyframes cut-spin { to { transform: rotate(360deg); } }
 #cut-view-name:not(:empty), #cut-view-note:not(:empty) { background: rgba(24, 24, 24, 0.78); border-radius: 4px; padding: 3px 8px; z-index: 2; }
-#cut-view.busy #cut-view-note:not(:empty) { padding-left: 26px; }
+#cut-view.busy #cut-view-note:not(:empty) { padding-left: 26px; animation: cut-late .12s .4s backwards; }  /* said only when it takes long */
+@keyframes cut-late { from { opacity: 0; } }
 /* The boxes of the cut table (cut.js): the chosen one has grips on its edges and corners */
 .cut-box { position: absolute; box-sizing: border-box; border: 1px solid var(--text); background: transparent; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55); }
 .cut-box.on { border: 2px solid var(--accent); background: rgba(var(--accent-rgb), 0.08); }
@@ -278,23 +288,27 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #q-sets > .note { margin-bottom: 2px; }
 #q-sets.waiting .q-set { opacity: .35; pointer-events: none; }
 .field select { min-width: 96px; }
+/* the server is opening another scan: the frames still on the screen are of the one before, and take no corrections */
+#app.switching.tab-edit :is(#controls, #editor, #filmstrip) { pointer-events: none; opacity: 0.55; transition: opacity 0.2s 0.15s; }
+#set-look { min-width: 122px; }  /* room for High Contrast */
 .row button { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* The Scan tab's panel, by its side tabs: the scanner step by step with the quality of the scan (the sensor's fill per
    frame), the scans made before, or the calibration */
-#side-tabs { display: none; margin: 8px 10px 0; }
+#side-tabs { display: none; margin: 0; }
 #app.tab-scan #side-tabs { display: flex; }
 #side-tabs button { flex: 1; }
 #app.tab-scan:not(.side-calibration) #calibration, #app.tab-scan:not(.side-scans) #scans { display: none !important; }
 #app.tab-scan:is(.side-scans, .side-calibration) :is(#scanner, #quality, #sc-frames, #sc-hand) { display: none !important; }
 /* a heading that only repeats the side tab or the tab above says nothing, and folding the one panel shown leaves it empty */
+#app.tab-scan :is(#sc-frames, #sc-hand) { border-bottom: 0; }  /* the last section of the column: no line under it */
 #scans[hidden] { display: none !important; }  /* opening other scans is put away (2026-12-11); scanner.js still binds its controls */
 #app.tab-scan :is(#scanner, #scans, #calibration) > h2, #app.tab-export #export-section > h2 { display: none; }
 #app.tab-scan #scans, #app.tab-scan #calibration { border-bottom: 0; padding-top: 8px; }
 /* Connect once the scanner is ready with a holder in: it says so, quietly; a press reads the scanner again */
 #sc-connect.ready { font-weight: 500; color: #9ad09a; }
 #scanner h3.step, #sc-frames h3.step, #sc-hand h3.step { margin-top: 9px; color: var(--text); }
-#sc-where a { color: var(--accent); text-decoration: none; }
+#sc-where a { color: var(--text); text-decoration: underline; }  /* yellow is for the button to press next */
 /* What the scanner does or did last (the message, the activity of a job, the question after Eject): a card over the
    bottom of the pass, beside the column, so that nothing in the column moves when it comes or goes */
 #sc-slot { display: none; }
@@ -306,12 +320,15 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #sc-msg[hidden] { display: none; }
 #sc-slot #sc-activity { margin: 0; padding: 0; background: none; border: 0; }
 #sc-slot .act-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sc-slot #sc-activity:is([data-stage="loading"], [data-stage="ejecting"]) .act-text { white-space: normal; }  /* what to do with the holder is read whole */
 /* places of fixed height for what comes and goes in the column: the folder of the pass, the sharpness line */
 #sc-where { height: 1.4em; margin: 2px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sc-where.empty { visibility: hidden; }
 #sc-where { display: flex; gap: .3em; }  /* the folder name gives way (ellipsis; the whole path is the title), Show stays */
 #sc-where span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #sc-where a { flex: none; }
+#app.tab-scan #quality > h2 { display: flex; justify-content: space-between; align-items: center; color: var(--text); }  /* in line with the headings round it; the mark that it folds on the right */
+#app.tab-scan #quality > h2::before { order: 1; width: auto; }
 #q-sharp { height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* The step's main button is large; the one to press now is orange (scanner.js nextStep; Export in its tab) */
@@ -319,6 +336,8 @@ body:has(#tabs) #app.bare { height: 100vh; }
 button.primary:not(:disabled), #ex-go:not(:disabled) { background: var(--accent2); border-color: var(--accent-line); color: #fff; }
 button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: var(--accent); }
 #sc-status { display: flex; gap: 12px; min-width: 0; }
+#sc-status .yn { flex: none; white-space: nowrap; }
+#app.by-hand #sc-status { gap: 6px; }  /* "8200i Ai" beside them on the one line */
 #sc-status .model { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; align-self: center; }
 /* the options of the pass, three to a line, a label over each */
 #sc-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 0 2px; }
@@ -329,18 +348,21 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #sc-options .wide { grid-column: 1 / -1; }
 #sc-options .seg { display: flex; }
 #sc-options .seg button { flex: 1 1 0; min-width: 0; height: 26px; justify-content: center; text-align: center; }
-/* an 8200i (scanner.js applyHand): the frame in the window */
+/* an 8200i or 8300i (scanner.js applyHand): the frame in the window */
 #app:not(.by-hand) #sc-hand, #app.by-hand :is(#sc-eject, #sc-frames, #sc-dpi-label, #sc-preview-head, #sc-preview-row) { display: none !important; }
 #sc-hand-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 2px; }
 #sc-hand-options > label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #sc-hand-options > label > span:first-child { font-size: 11px; color: var(--dim); }
-#sc-hand-exp { background: var(--line-soft); color: var(--text-hi); border: 1px solid var(--line); border-radius: 3px; font: inherit; }
+#sc-hand-exp, .ex-target .margin { background: var(--line-soft); color: var(--text-hi); border: 1px solid var(--line); border-radius: 3px; font: inherit; }
 #sc-hand-os { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 0; }
 #sc-hand-options :is(select, input) { box-sizing: border-box; width: 100%; min-width: 0; height: 26px; padding: 0 4px; }
 /* the footer says whether the corrections are saved: of no use where none are made */
 #app:is(.tab-scan, .tab-cut, .tab-export) footer { display: none; }
+#app:is(.tab-scan, .tab-cut, .tab-export) #base-note { display: none; }
 /* the fill of every frame, two to a line */
-#q-sets { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
+#q-sets { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; grid-template-rows: auto repeat(3, calc(1.35em + 6px)); }  /* room for six frames, there or not: the table under it stays where it is */
+.q-set.empty { opacity: .35; pointer-events: none; }
+#app.by-hand .q-set.empty { visibility: hidden; }
 #q-sets > .note { grid-column: 1 / -1; }
 #q-sets .q-set .q-num { width: 36px; }
 /* a step's heading with its small buttons on the right */
@@ -348,7 +370,7 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 .step-head h3.step { margin: 0 !important; white-space: nowrap; }
 .step-head .seg.small { flex: none; }
 .step-head .seg.small button { height: 20px; padding: 0 7px; font-size: 11px; white-space: nowrap; }
-#sc-holder { height: 20px; padding: 0 4px; font-size: 11px; margin-right: auto; min-width: 0; }  /* the holder beside Frames: as small as the buttons */
+#sc-holder { height: 20px; padding: 0 4px; font-size: 11px; margin-right: auto; min-width: 62px; }  /* the holder beside Frames: as small as the buttons */
 /* a MacBook's window with the Dock: the panel of the Scan tab tighter, so that it is whole without scrolling */
 @media (max-height: 840px) {
   #scanner h3.step, #sc-frames h3.step, .step-head { margin-top: 6px; }
@@ -362,6 +384,11 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
   footer { padding-top: 4px; }
   #q-sets { margin: 2px 0; }
   #sc-frames .step-head { margin-top: 3px; }
+}
+#sc-frames .step-head { gap: 6px; }
+#sc-frames .step-head .seg.small button { padding: 0 5px; }
+@media (max-height: 759px) {  /* a small window: the table goes under the button of the step, which stays in sight */
+  #sc-frames > .row { position: sticky; bottom: -10px; z-index: 2; margin: 4px -12px -5px; padding: 4px 12px 10px; background: var(--panel); }
 }
 /* where the scans live is said in the Scan tab's list of scans; in the other tabs the list only picks the scan */
 #app:is(.tab-cut, .tab-edit) #scan-folder { display: none; }
@@ -378,6 +405,12 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #tools .tool-name { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); padding: 0 2px; }
 #tools .tool:has(.tabs) { padding: 0; border: 0; background: none; }
 #tools .tabs button { height: 38px; min-width: 104px; justify-content: center; font-size: 14px; font-weight: 600; }
+@media (max-width: 1340px) {  /* the two bars and the navigator do not fit side by side */
+  #tools { gap: 6px; }
+  #tools .tabs button { min-width: 76px; }
+  #navigator { top: 86px; }
+  #editor #compass { width: 104px; height: 104px; }
+}
 #tools .tabs button.on { background: var(--accent); color: #1a1a1a; border-color: var(--accent); box-shadow: none; }
 /* Export: the Instagram options, the preview and the progress bar */
 .ex-target .ig[hidden] { display: none; }
@@ -385,12 +418,12 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 .ex-target .fit { display: flex; width: 100%; }
 .ex-target .fit button { flex: 1; }
 .ex-target .row label { display: inline-flex; align-items: center; gap: 4px; flex: none; }
-.ex-target .margin { width: 46px; }
+.ex-target .margin { width: 52px; height: 26px; padding: 0 4px; }
 .ex-target .colour { display: flex; width: 100%; }
 .ex-target .colour button { flex: 1; }
 #ex-preview { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
 #ex-preview[hidden] { display: none; }
-#ex-preview-box { flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--line); background: var(--well); }
+#ex-preview-box { flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--line); background: var(--surround); }
 #ex-preview-img { display: block; width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }  /* any size of the picture fills the box: a better one takes the place of a rough one without a jump */
 #ex-preview.zoom #ex-preview-box { overflow: auto; }
 #ex-preview.zoom #ex-preview-img { width: auto; height: auto; max-width: none; cursor: zoom-out; }
@@ -401,13 +434,16 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #ex-progress .dust:empty { display: none; }
 
 #sc-frames-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }  /* the holder and the frames chosen: one line; the whole is the title */
-#sc-replace { color: #e0b070; margin: 2px 0 0; }
+#sc-replace { color: #e0b070; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sc-frames-note:has(+ #sc-replace:not([hidden])) { display: none; }  /* the warning takes its place: Scan under it does not move */
 #sc-replace[hidden] { display: none; }
 .frame-row.scanned .pick::after { content: "\2022"; color: #e0b070; margin-left: 1px; }
-#project-ask, #closing-ask { width: 420px; max-width: calc(100vw - 40px); box-sizing: border-box; padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
-#project-ask::backdrop, #closing-ask::backdrop { background: rgba(0, 0, 0, .45); }
-#project-ask h3, #closing-ask h3 { margin: 0 0 6px; }
-#project-ask .note, #closing-ask .note { color: var(--text); font-size: 13px; }
+#project-ask, #closing-ask, #report-ask { width: 420px; max-width: calc(100vw - 40px); box-sizing: border-box; padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+#project-ask::backdrop, #closing-ask::backdrop, #report-ask::backdrop { background: rgba(0, 0, 0, .45); }
+#project-ask h3, #closing-ask h3, #report-ask h3 { margin: 0 0 6px; }
+#project-ask .note, #closing-ask .note, #report-ask .note { color: var(--text); font-size: 13px; }
+#report-ask-text { margin: 8px 0; padding: 8px 8px 8px 24px; max-height: 40vh; overflow-y: auto; font-size: 12px; overflow-wrap: anywhere; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; user-select: text; -webkit-user-select: text; }
+#report-ask-text li + li { margin-top: 4px; }
 #project-ask .err { color: #e8a0a0; }
 #project-ask #project-delete, #closing-ask #closing-go { flex: none; }
 #project-ask #project-keep, #closing-ask #closing-keep { flex: 1; }
@@ -415,15 +451,17 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #ex-delete[hidden] { display: none; }
 
 /* The page is at work (main.js busy()): a small line over the top bar, from the first paint until the scan is in the page. */
-#busy { position: fixed; z-index: 50; top: 6px; left: 50%; transform: translateX(-50%); padding: 3px 12px; border-radius: 10px; background: rgba(20, 20, 20, .9); color: var(--text-hi); font-size: 12px; pointer-events: none; }
-#busy[hidden] { display: none; }
-#busy::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; border: 2px solid var(--dim); border-top-color: var(--text-hi); vertical-align: -1px; animation: busy-turn .8s linear infinite; }
+body > #busy { position: fixed; z-index: 50; top: 6px; left: 50%; transform: translateX(-50%); padding: 3px 12px; border-radius: 10px; background: rgba(20, 20, 20, .9); color: var(--text-hi); font-size: 12px; pointer-events: none; }
+body > #busy[hidden] { display: none; }
+body > #busy::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; border: 2px solid var(--dim); border-top-color: var(--text-hi); vertical-align: -1px; animation: busy-turn .8s linear infinite; }
 @keyframes busy-turn { to { transform: rotate(360deg); } }
 /* the Cut panel: what the mouse does on the pass, as a short list */
 #cut-help { margin: 4px 0 0; font-size: 12px; line-height: 1.35; }
 #cut-help dt { color: var(--text); margin-top: 6px; }
 #cut-help dd { color: var(--dim); margin: 0; }
-#frames-cut .field select { flex: none; width: 96px; }
+#frames-cut .field select { flex: none; width: calc(50% - 3px); }  /* as wide as the button over it */
+#frames-cut .row button:first-child:last-child { flex: 1; }
+#cut-note { min-height: 2.7em; }  /* it comes and goes while the frames are cut: nothing under it moves */
 #frames-cut .row button { white-space: nowrap; }
 /* parts being tried, off in the settings (settings.js applyTrials) */
 .no-grain .slider:has(#grain) { display: none; }
@@ -435,9 +473,11 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #compass text { fill: var(--text-hi); font-size: 11px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
 #compass .mid { fill: var(--panel2); stroke: var(--line); }
 #compass .at { fill: #fff; stroke: #000; stroke-width: 1.5; }
+#cell-tags { transition: opacity .12s; }
+#cell-tags.away { opacity: 0; transition: none; }
 #cell-tags.off, #compass.off { display: none; }
 
-/* ---- Infrared (settings, General): the two rows are there only for an OpticFilm 135i (settings.js drawInfrared) ---- */
+/* ---- Infrared (settings, General): the rows are there only where there is infrared, never for an OpticFilm 135 (settings.js drawInfrared) ---- */
 #sc-infrared-row[hidden], #sc-infrared-note[hidden], #set-infrared-row[hidden], #set-infrared-mode-row[hidden], #set-infrared-dpi-row[hidden] { display: none; }
 #film-line { align-items: center; }
 #film-line[hidden] { display: none; }

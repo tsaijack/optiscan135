@@ -9,13 +9,17 @@ import { clampCentre } from "./ring.js";
 const $ = (id) => document.getElementById(id);
 const DELAY = 60;  // ms after the last change (250 once: every step of a slider was felt that much later)
 
-// h: { state, cur(), geom(), canvas, frameInfo(), changed() }
+// h: { state, cur(), geom(), canvas, frameInfo(), moved() }
 export function createDetail(h) {
   const img = $("detail-img"), note = $("detail-note");
   let timer = 0, serial = 0, objectUrl = "", drag = null, asking = null;
   const dpr = () => h.canvas.width / h.canvas.clientWidth;
   const mode = () => (h.state.plain && h.state.dprev !== "off" ? "fit" : h.state.dprev);  // Space: Fit for the duration
   const on = () => h.state.dprev !== "off";
+  // The frame the picture shown is of: until the first one of a frame has come the canvas stays in sight (not an empty
+  // place, and not the frame before under this one's name).
+  let has = "";
+  const key = () => `${h.state.scan?.name}:${h.state.frame}:${h.cur()?.rotation}`;
 
   // full-size frame, as displayed (turned)
   function fullSize() {
@@ -25,8 +29,9 @@ export function createDetail(h) {
 
   function layout() {
     const g = h.geom();
-    h.canvas.style.visibility = on() ? "hidden" : "";
-    img.hidden = !on();
+    const ready = on() && has === key();
+    h.canvas.style.visibility = ready ? "hidden" : "";
+    img.hidden = !ready;
     note.hidden = !on() || note.dataset.idle === "1";
     if (!g || !on()) return;
     // 100 %: the crop, smaller than the free area when the frame is smaller than it at this scale; Fit: the free area
@@ -62,7 +67,7 @@ export function createDetail(h) {
   async function go() {
     const g = h.geom();
     if (!g || !on()) return;
-    const mine = ++serial, s = h.cur(), n = h.state.frame, pw = Math.round(2 * g.ahw * dpr()), ph = Math.round(2 * g.ahh * dpr());
+    const mine = ++serial, want = key(), s = h.cur(), n = h.state.frame, pw = Math.round(2 * g.ahw * dpr()), ph = Math.round(2 * g.ahh * dpr());
     // fit: the server reduces the longer side of the frame to `fit`; the whole frame must lie within pw x ph
     const [fw, fh] = fullSize(), fit = Math.round(Math.min(pw / fw, ph / fh, 1) * Math.max(fw, fh));
     const c = crop();
@@ -77,7 +82,7 @@ export function createDetail(h) {
       if (mine !== serial) return;
       const old = objectUrl;
       objectUrl = URL.createObjectURL(blob);
-      img.onload = () => { img.style.transform = ""; drag = drag && { ...drag, ox: 0, oy: 0 }; if (old) URL.revokeObjectURL(old); };
+      img.onload = () => { has = want; layout(); img.style.transform = ""; drag = drag && { ...drag, ox: 0, oy: 0 }; if (old) URL.revokeObjectURL(old); };
       img.src = objectUrl;
       note.dataset.idle = "1";
       note.hidden = true;
@@ -100,7 +105,7 @@ export function createDetail(h) {
     img.style.transform = `translate(${drag.ox}px, ${drag.oy}px)`;
     const c = crop();
     s.patch = [...clampCentre(c.cx - (dx * dpr()) / fw, c.cy - (dy * dpr()) / fh, c.w / (2 * fw), c.h / (2 * fh)), s.patch[2]];
-    h.changed();
+    h.moved();
   });
   const up = () => { drag = null; };
   img.addEventListener("pointerup", up);

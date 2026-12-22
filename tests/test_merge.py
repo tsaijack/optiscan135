@@ -121,6 +121,12 @@ class MergeTest(unittest.TestCase):
         cls.fits = [merge.fit_scale(cls.short, cls.longr, cls.valid, c) for c in range(3)]
         cls.merged, cls.wts = merge.merge(cls.short, cls.longr, cls.valid, cls.fits)
 
+    def test_threads_change_nothing(self):
+        with mock.patch.object(merge, "in_order", lambda work, items: (work(i) for i in items)):  # one line after another, on this thread
+            longr, valid = merge.resample(self.long, self.dy, self.dx, LINES)
+        np.testing.assert_array_equal(valid, self.valid)
+        np.testing.assert_array_equal(longr, self.longr)
+
     def test_shift_map_recovered(self):
         for centre, dy, dx, corr in self.rows:
             if corr >= merge.GOOD:

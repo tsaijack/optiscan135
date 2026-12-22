@@ -23,6 +23,7 @@ const ICONS = {
   copy: `<g ${LINE}><rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M3.5 10.5h-1v-8h8v1"/></g>`,
   settings: `<g ${LINE}><path d="M2 4.5h6.5M12.5 4.5H14M2 11.5h1.5M7.5 11.5H14"/><circle cx="10.5" cy="4.5" r="1.8"/><circle cx="5.5" cy="11.5" r="1.8"/></g>`,
   export: `<g ${LINE}><path d="M8 2v8M5 7l3 3 3-3"/><path d="M2.5 11v2.5h11V11"/></g>`,
+  large: `<g ${LINE}><rect x="5" y="2.5" width="6" height="11"/><path d="M1.5 3h1M1.5 8h1M1.5 13h1M13.5 3h1M13.5 8h1M13.5 13h1" stroke-width="2.4"/></g>`,
   tiles: `<g ${LINE}><rect x="2.5" y="2.5" width="11" height="11"/><path d="M6.2 2.5v11M9.8 2.5v11M2.5 6.2h11M2.5 9.8h11"/></g>`,
   ring: `<g ${LINE}><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.3"/><path d="M8 2.5v3.2M8 10.3v3.2M2.5 8h3.2M10.3 8h3.2"/></g>`,
   fit: `<g ${LINE}><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></g>`,

@@ -33,6 +33,10 @@ function problems() {
   return bad;
 }
 
+// The number on the film of the n-th box, as the row of frames and the large view have it; while the boxes are not the
+// frames of the page (one just added or taken away) their count.
+const sameAsPage = () => boxes.length === document.querySelectorAll("#strip-box .win").length;
+const onFilm = (n) => (sameAsPage() ? window.optiscanLabel?.(n) ?? n : n);
 function draw() {
   if (!layer) return;
   layer.replaceChildren();
@@ -42,7 +46,7 @@ function draw() {
     el.className = `cut-box${i === selected ? " on" : ""}${bad.has(i) ? " bad" : ""}`;
     el.dataset.i = i;
     Object.assign(el.style, { left: `${100 * f.left}%`, top: `${100 * f.top}%`, width: `${100 * f.w}%`, height: `${100 * f.h}%` });
-    el.innerHTML = `<span>${number[i]}</span>`;
+    el.innerHTML = `<span>${onFilm(number[i])}</span>`;
     if (i === selected) {
       for (const at of ["tl", "t", "tr", "r", "br", "b", "bl", "l"]) el.insertAdjacentHTML("beforeend", `<i class="cut-grip ${at}"></i>`);
       const x = document.createElement("button");
@@ -57,7 +61,7 @@ function draw() {
   $("cut-count").textContent = !boxes.length ? "No frames yet: drag over the film to make one" : found || `${boxes.length} frame${boxes.length === 1 ? "" : "s"} in this pass`;
   $("cut-count").title = found && cut.found.notes?.length ? cut.found.notes.join("; ") : "";
   const b = boxes[selected];  // lines along the pass, sensor pixels across
-  $("cut-chosen").textContent = b ? `Frame ${number[selected]}: ${b.x1 - b.x0} × ${b.y1 - b.y0} pixels` : "None: click a box in the pass";
+  $("cut-chosen").textContent = b ? `Frame ${onFilm(number[selected])}: ${b.x1 - b.x0} × ${b.y1 - b.y0} pixels` : "None: click a box in the pass";
   $("cut-remove").disabled = !b;
   $("cut-split").disabled = !b || b.x1 - b.x0 < 2 * minAlong();
   $("cut-merge").disabled = !b || next(selected) < 0;
@@ -180,11 +184,11 @@ function up() {
   drag = null;
   if (d.kind === "new" && boxes[d.i].x1 - boxes[d.i].x0 < minAlong()) { boxes.splice(d.i, 1); selected = -1; draw(); return; }  // a click on nothing
   draw();
-  if (d.moved) return commit();
-  choose(numbers()[d.i]);  // a click: this frame is the chosen one, in the view on the right and for the turning
+  choose(numbers()[d.i]);  // this frame is the chosen one, in the view on the right and for the turning
+  if (d.moved) commit();
 }
 // The frame the rest of the page works on: main.js chooses it at a click on its box of the pass (hidden while this layer is up).
-function choose(n) { if (!pending && !sending) document.querySelector(`#strip-box .win[data-n="${n}"]`)?.click(); }
+function choose(n) { if (sameAsPage()) document.querySelector(`#strip-box .win[data-n="${n}"]`)?.click(); }
 
 function key(e) {
   if (!layer || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "")) return;
@@ -195,18 +199,20 @@ function key(e) {
 // behind (seconds), and the thumbnails and the view on the right follow, each frame as soon as the server has made
 // it (the moved one first), the pictures of before staying on the screen until then. A change made meanwhile is sent
 // at once and takes the place of the one being cut (the server gives that one up); only the last one is sent.
-// Another count of frames loads the page anew: the row of frames below is made by main.js.
+// After another count of frames main.js makes the row of frames below again (inPlace).
 let pending = false, sending = false, auto = null;
 const POLL = 150;  // ms between two looks at the scan being cut (the answer is small)
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const scanNow = async () => { try { return await (await fetch("/api/scan")).json(); } catch (e) { return {}; } };
-// Until the scan is ready (true), or a newer change waits to be sent (false). `each(scan)`: at every look.
+// Until the scan is ready (true), a newer change waits to be sent (false), or the scan could not be opened ({failed:
+// why}: it will not get ready any more). `each(scan)`: at every look.
 const untilReady = async (each) => {
   for (;;) {
     const scan = await scanNow();
     each?.(scan);
     if (scan.ready === true) return true;
     if (pending) return false;
+    if (scan.error) return { failed: scan.error };
     await wait(POLL);
   }
 };
@@ -287,12 +293,20 @@ async function send() {
       }
     });
     if (!whole || pending) return;  // changed again meanwhile: that change is sent now (finally)
-    if (!same) { location.reload(); return; }
+    if (whole.failed) { $("cut-note").textContent = `The scan could not be opened again: ${whole.failed}`; return; }
+    if (!same) inPlace();
     $("cut-note").textContent = summary;
   } finally {
     sending = false;
     if (pending) send();
   }
+}
+// The page takes the frames as they are cut now (another count of them) without loading anew: main.js makes the row of
+// frames and the boxes of the pass again and shows the frame chosen here.
+function inPlace() {
+  window.optiscanStale = null;
+  const n = selected >= 0 ? numbers()[selected] : Math.min(+(document.querySelector("#strip-box .win.on")?.dataset.n || 1), Math.max(1, boxes.length));
+  window.dispatchEvent(new CustomEvent("optiscan:opened", { detail: { frame: n } }));
 }
 function setBoxes(windows) {
   boxes = windows.map(([x0, x1, y0, y1], i) => ({ x0, x1, y0, y1, from: i + 1 }));
@@ -345,15 +359,23 @@ function stop() {
 const watch = () => ($("app").classList.contains("tab-cut") ? start() : stop());
 new MutationObserver(watch).observe($("app"), { attributes: true, attributeFilter: ["class"] });
 // the chosen frame follows a click on the row of frames below
-document.addEventListener("click", (e) => { const card = e.target.closest("#filmstrip .card"); if (card && layer) { selected = numbers().indexOf(+card.dataset.n); draw(); } });
+window.addEventListener("optiscan:frame", (e) => {  // also by a key, or by the page itself when it has read the frames again
+  if (!layer || drag || e.detail?.saved || !sameAsPage()) return;
+  const i = numbers().indexOf(e.detail?.frame);
+  if (i >= 0 && i !== selected) { selected = i; layer.querySelector(".cut-box.on")?.classList.remove("on"); }
+  draw();
+  layer.querySelector(".cut-box.on")?.scrollIntoView({ block: "nearest" });
+});
 watch();
 
 // Auto crop: the server finds the picture inside every window of the holder and keeps that as the cut.
 const trimmedWindow = ([x0, x1, y0, y1], trim) => { const dx = Math.round(((x1 - x0) * trim) / 100), dy = Math.round(((y1 - y0) * trim) / 100); return [x0 + dx, x1 - dx, y0 + dy, y1 - dy]; };
-$("cut-auto").onclick = () => { pending = { trim: +($("cut-trim").value || pref("cut_trim", "0")) }; send(); };  // the person's last choice, where this scan has none yet
+// Before the frames set by hand are dropped. True: go on.
+const dropByHand = () => !(edited || cut?.custom) || confirm("This cuts the frames again and drops the frames you set by hand. Go on?");
+$("cut-auto").onclick = () => { if (!dropByHand()) return; pending = { trim: +($("cut-trim").value || pref("cut_trim", "0")) }; send(); };  // the person's last choice, where this scan has none yet
 showTrim(null);
 $("cut-trim").onchange = () => {  // the boxes move at once; the frames are cut again behind
-  if ((edited || cut?.custom) && !confirm("Auto crop will cut the frames again and drop the frames you set by hand. Go on?")) { $("cut-trim").value = trimBefore; return; }
+  if (!dropByHand()) { $("cut-trim").value = trimBefore; return; }
   setPref("cut_trim", $("cut-trim").value);
   const trim = +$("cut-trim").value;
   if (auto && layer) setBoxes(auto.windows_untrimmed.map((w) => trimmedWindow(w, trim)));
@@ -364,6 +386,15 @@ $("cut-remove").onclick = () => { if (selected >= 0) remove(selected); };
 $("cut-split").onclick = () => { if (selected >= 0) split(selected); };
 $("cut-merge").onclick = () => { if (selected >= 0) merge(selected); };
 $("cut-reset").onclick = async () => {
-  await fetch("/api/cut/reset", { method: "POST", body: "{}" });
-  location.reload();
+  if (!dropByHand()) return;
+  $("cut-note").textContent = "Finding the frames…";
+  const res = await post("/api/cut/reset", {});
+  const whole = res.ok && (await untilReady());
+  if (pending) return;  // changed by hand meanwhile: that is cut now
+  if (whole !== true) { $("cut-note").textContent = whole?.failed ? `The scan could not be opened again: ${whole.failed}` : "Could not find the frames again"; return; }
+  cut = await fetch("/api/cut").then((r) => r.json());
+  edited = false; auto = null; selected = -1;
+  setBoxes(cut.windows);
+  $("cut-note").textContent = "";
+  inPlace();
 };

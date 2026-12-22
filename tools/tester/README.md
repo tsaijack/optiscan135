@@ -31,6 +31,26 @@ start (testers before 0.5 never deleted them) are shown on the first page and de
 outside that folder is touched, least of all a program's own settings and licence files in the Library folders. A closed
 window loses nothing: choosing the same scanner goes on with the test that was not packed.
 
+## The trials of OptiScan's own driver
+
+On a Mac, with a 135i, an 8200i (`1825`) or an 8300i, "OptiScan's own driver (trial)" can be chosen as the program. Nothing is
+recorded then: each step has commands of our driver, sent one at a time when the person presses their button, in the order
+of least risk (`_trials_8200i`, `_trials_8300i` and `trials` in `plan.py`). `drive.py` has them:
+
+- A command calls what the application calls (`of135i.Run`, `strip135i.run`, `driver8200i.Run`) and has no transfer of its
+  own; the tests compare what both send.
+- `COMMANDS` names the driver's step each stands for. While a command runs, `OPTISCAN_TRIAL` holds the steps that command
+  needs and no other (`opens`, from `of135i.steps_needed`), so a step that is not named is refused before anything is sent.
+- `starts` tells from which states a command starts, by the drivers' own tables. The page makes the next command of the
+  step that starts from the state read last its main button (`due`).
+- A command that was refused, stopped, ended early or died of an error is followed by a sentence that says what to do next,
+  by the state read after it (`way_on`): a command of the step, one of another step that brings a holder or a carriage
+  home, or the switch.
+- A scan asks for the room it needs, 5.6 GB at 7200 dpi. What brings the holder out never does. A 135i's scan is ended while
+  the holder can still be brought home when the disk is about to fill.
+- The scans stay on the owner's disk. The file has the logs, the reports and small copies; of a scan at 7200 dpi also a
+  piece of 1024 by 1024 pixels as it is, to see how the two rows of the sensor lie beside each other.
+
 ## Try it and build it
 
     .venv/bin/python -m tools.tester.server --pretend 1b00
@@ -78,11 +98,17 @@ paper scanner; such a device is tested as unknown.
 ## Files
 
 `plan.py` models, programs and the texts of the steps; `run.py` the state of a test, the check of a recording, the archive;
-`infrared.py` whether a 135i's recording holds infrared; `drive.py` the trials of OptiScan's own driver on a 135i (`optiscan/of135i.py`, `optiscan/strip135i.py`) and an 8200i;
+`infrared.py` whether a 135i's recording holds infrared; `drive.py` the trials of OptiScan's own driver on a 135i (`optiscan/of135i.py`, `optiscan/strip135i.py`), an 8200i and an 8300i (`optiscan/driver8200i.py`);
 `mac.py` USB list, program copy and start; `windows.py` and `pcap.py` the same for Windows; `server.py` requests; `static/` the page; `entry.py` the window.
 Tests: `tests/test_tester.py`.
 
 ## Not tried
+
+Never run on a real scanner, only on the made-up ones: of the 135i's trials the holder in the slot at power-on, a second scan
+and a second preview with the holder left inside, a scan after a stopped one, the next strip straight after an eject, a
+holder left inside on purpose, and 7200 dpi; of the 8200i's the start of a scanner that is started, 1800 dpi, twice the light,
+the carriage brought home, and infrared at 1200 dpi; of the 8300i's all of them. On no recording either: infrared at 1200 dpi on
+an 8200i, and on an 8300i a scan ended early and twice the light.
 
 Two owners of a 135i have used it: QuickScan Plus on an Intel Mac (tester 0.2 with 2.8.8.1, whose "infrared" scan held
 no infrared, and 0.4.1 with 2.8.8.2, whose infrared scan is a real one) and VueScan 9.8.60 on Windows with USBPcap
@@ -98,6 +124,13 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
+- **0.10.0** (2026-12-22). The first trials of an 8300i: the state, the start, 1200 dpi, a scan ended early, twice the light and
+  1200 dpi right after it, infrared at 1200 dpi, 3600 dpi. The 8200i: the start of a scanner that is started already,
+  1800 dpi, twice the light, the carriage brought home after a scan that was given up before its pass, infrared at
+  1200 dpi. The 135i: switched on with the holder in the slot, two scans and two previews with the holder left inside, a
+  scan after a stopped one, the next strip straight after an eject, a holder left inside on purpose, 7200 dpi. The three
+  exposures of one frame were in 0.9.0 already. After a command that did not go through the page says what to press next.
+  What has gone through before is still in the list, and its text says that it can be skipped.
 - **0.9.0** (2026-12-21). After the first owner's run of 0.8.0, in which every step went through on a real 135i. The driver
   inside has what that run asked for: a load whose rollers missed the holder can be made again, the scanner is known after
   a holder taken out and put back, after a stopped scan and after an eject, and the passes of a strip are planned so that

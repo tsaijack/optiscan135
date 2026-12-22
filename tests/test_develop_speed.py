@@ -16,7 +16,7 @@ try:
 except ImportError:  # the project's .venv has no numpy
     np = None
 else:
-    from optiscan.picture import chain, develop, negative
+    from optiscan.picture import chain, develop, negative, threads
 
     from test_develop import WINDOW, W, made_up, read_tiff
 
@@ -117,14 +117,14 @@ class InOrder(unittest.TestCase):
                 now[0] -= 1
             return i * i
 
-        with mock.patch.object(develop, "WORKERS", 3):
-            self.assertEqual(list(develop.in_order(work, range(40))), [i * i for i in range(40)])
+        with mock.patch.object(threads, "WORKERS", 3):
+            self.assertEqual(list(threads.in_order(work, range(40))), [i * i for i in range(40)])
         self.assertLessEqual(most[0], 3)
 
     def test_no_more_is_begun_than_is_taken(self):
         begun = []
-        with mock.patch.object(develop, "WORKERS", 2):
-            it = develop.in_order(lambda i: begun.append(i) or i, range(50))
+        with mock.patch.object(threads, "WORKERS", 2):
+            it = threads.in_order(lambda i: begun.append(i) or i, range(50))
             self.assertEqual([next(it), next(it)], [0, 1])
             time.sleep(0.05)
             self.assertLessEqual(len(begun), 4)  # those taken and no more than WORKERS ahead
@@ -134,9 +134,9 @@ class InOrder(unittest.TestCase):
 
     def test_one_item_and_one_worker_are_made_by_the_caller(self):
         me = threading.current_thread()
-        self.assertEqual(list(develop.in_order(lambda i: threading.current_thread() is me, [1])), [True])
-        with mock.patch.object(develop, "WORKERS", 1):
-            self.assertEqual(list(develop.in_order(lambda i: threading.current_thread() is me, range(5))), [True] * 5)
+        self.assertEqual(list(threads.in_order(lambda i: threading.current_thread() is me, [1])), [True])
+        with mock.patch.object(threads, "WORKERS", 1):
+            self.assertEqual(list(threads.in_order(lambda i: threading.current_thread() is me, range(5))), [True] * 5)
 
     def test_a_failure_reaches_the_caller(self):
         def work(i):
@@ -146,13 +146,13 @@ class InOrder(unittest.TestCase):
 
         got = []
         with self.assertRaises(KeyError):
-            for i in develop.in_order(work, range(20)):
+            for i in threads.in_order(work, range(20)):
                 got.append(i)
         self.assertEqual(got, [0, 1, 2, 3, 4])
 
     def test_a_call_from_a_worker_does_not_wait_for_the_workers(self):
-        inner = lambda i: sum(develop.in_order(lambda j: j, range(6)))
-        self.assertEqual(list(develop.in_order(inner, range(12))), [15] * 12)
+        inner = lambda i: sum(threads.in_order(lambda j: j, range(6)))
+        self.assertEqual(list(threads.in_order(inner, range(12))), [15] * 12)
 
 
 @unittest.skipIf(np is None, "numpy is not installed")
@@ -174,7 +174,7 @@ class Blocks(unittest.TestCase):
 
     def test_the_frame_in_float_keeps_its_bits(self):
         self.assertTrue(same(develop.render_float(*self.args(self.plain), block=BLOCK), self.old))
-        with mock.patch.object(develop, "WORKERS", 1):
+        with mock.patch.object(threads, "WORKERS", 1):
             self.assertTrue(same(develop.render_float(*self.args(self.plain), block=BLOCK), self.old))
         parts = list(develop.render_region(*self.args(self.plain), None, BLOCK))
         self.assertEqual([(a, b) for a, b, _ in parts], [(a, min(self.rows, a + BLOCK)) for a in range(0, self.rows, BLOCK)])
@@ -183,7 +183,7 @@ class Blocks(unittest.TestCase):
     def test_a_region_keeps_its_bits(self):
         for region in ((10, 150, 20, 200), (70, 71, 0, 5), (0, self.rows, 0, self.cols), (33, 64, 100, 300)):
             new = develop.render_float(*self.args(self.plain), region, block=BLOCK)
-            with mock.patch.object(develop, "WORKERS", 1):
+            with mock.patch.object(threads, "WORKERS", 1):
                 one = develop.render_float(*self.args(self.plain), region, block=BLOCK)
             self.assertTrue(same(new, one))
             self.assertEqual(new.shape, (region[1] - region[0], region[3] - region[2], 3))
@@ -215,7 +215,7 @@ class Blocks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             a, b = Path(d) / "a.tif", Path(d) / "b.tif"
             develop.export_frame(self.data, WINDOW, 3600, True, self.gains, self.numbers, 1, self.sharp, a, BLOCK, space="prophoto")
-            with mock.patch.object(develop, "WORKERS", 1):
+            with mock.patch.object(threads, "WORKERS", 1):
                 develop.export_frame(self.data, WINDOW, 3600, True, self.gains, self.numbers, 1, self.sharp, b, BLOCK, space="prophoto")
             self.assertEqual(a.read_bytes(), b.read_bytes())
             v = develop.render_float(*self.args(self.sharp), block=BLOCK)

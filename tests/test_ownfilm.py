@@ -12,6 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
+import openscan  # noqa: E402
 import server  # noqa: E402
 from optiscan import frames, session  # noqa: E402
 from optiscan.picture import develop  # noqa: E402
@@ -66,7 +67,7 @@ class Line(unittest.TestCase):
 
     def test_the_editor_measures_frame_by_frame_what_measure_says_at_once(self):
         pics = [picture(1.1, 0.45, k) for k in range(3)]
-        whole, head = develop.measure(pics, None, False, auto=True, own=True), server.film_head(pics, None, False, own=True)
+        whole, head = develop.measure(pics, None, False, auto=True, own=True), openscan.film_head(pics, None, False, own=True)
         for k in ("low", "high", "balance", "exposure"):
             self.assertEqual(head[k], whole[k])
 

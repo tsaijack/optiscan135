@@ -18,7 +18,7 @@ W = frames.WIDTH
 
 
 def scan_like(data: np.ndarray, windows: list, labels: list, mirror: bool = False) -> SimpleNamespace:
-    """What frame_of_scan reads of an app/server.py Scan."""
+    """What frame_of_scan reads of an app/openscan.py Scan."""
     return SimpleNamespace(dir=Path("scan"), labels=labels, windows=windows, dpi=frames.DPI, gains=None, mirror=mirror,
                            width=data.shape[1], with_pass=lambda work: work(None, data))
 

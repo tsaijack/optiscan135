@@ -77,8 +77,9 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 import backtest as bt  # noqa: E402
+from optiscan.picture.threads import in_order  # noqa: E402
 
 FULL = 65535.0
 # Share of a pass's clip level (65535 where none is found) up to which it is
@@ -111,8 +112,9 @@ def read_passes(src: Path, width: int = bt.LINE_PIXELS) -> list:
     meta = json.loads(plan.read_text())["passes"] if plan.exists() else []
     out = []
     for k, f in enumerate(files):
-        m = meta[k] if len(meta) == len(files) else {}
-        out.append({"number": int(f.stem.split("-")[1]), "path": f, "exposure": m.get("exposure"),
+        number = int(f.stem.split("-")[1])
+        m = meta[number - 1] if number <= len(meta) else {}  # by its number: some may be made into frames already (app/ahead.py)
+        out.append({"number": number, "path": f, "exposure": m.get("exposure"),
                     "backward": bool(m.get("reverse", k % 2 == 1 and not meta)),
                     "frame": m.get("frame"), "pass_of_frame": m.get("pass_of_frame"),
                     "window": m.get("window_pixels"), "width": width})
@@ -228,6 +230,7 @@ def line_shifts(rows: list, n: int) -> tuple:
 # ---- resampling ------------------------------------------------------------
 
 TAPS = 3  # Lanczos 3 along the holder: six lines
+AT_ONCE = 128  # lines a thread resamples before the next one's turn (about a tenth of a second)
 
 
 def resample(long: np.ndarray, dy: np.ndarray, dx: np.ndarray, n: int) -> tuple:
@@ -235,24 +238,30 @@ def resample(long: np.ndarray, dy: np.ndarray, dx: np.ndarray, n: int) -> tuple:
     (n, pixels)). Along the holder Lanczos 3 over six lines: between two lines
     (the earlier way) lost 5 to 10 % of the film's fine structure above 0.25
     periods per pixel even for passes in one direction (docs/protocol.md, "What
-    the join keeps of the grain"). Across, the rounded shift."""
+    the join keeps of the grain"). Across, the rounded shift. The lines are made on
+    threads (optiscan/picture/threads.py)."""
     h, w = long.shape[0], long.shape[1]
     out = np.zeros((n, w, 3), np.float32)
     valid = np.zeros((n, w), bool)
     cols = np.arange(w)
-    for k in range(n):
-        p = k + dy[k]
-        i0 = int(np.floor(p))
-        taps = np.arange(i0 - TAPS + 1, i0 + TAPS + 1)
-        if taps[0] < 0 or taps[-1] >= h:
-            continue
-        x = p - taps
-        wt = np.sinc(x) * np.sinc(x / TAPS)
-        wt = (wt / wt.sum()).astype(np.float32)
-        src = cols + dx[k]
-        s = np.clip(src, 0, w - 1)
-        out[k] = np.tensordot(wt, long[taps][:, s].astype(np.float32), axes=1)
-        valid[k] = (src >= 0) & (src < w)
+
+    def part(first: int) -> None:
+        for k in range(first, min(first + AT_ONCE, n)):
+            p = k + dy[k]
+            i0 = int(np.floor(p))
+            taps = np.arange(i0 - TAPS + 1, i0 + TAPS + 1)
+            if taps[0] < 0 or taps[-1] >= h:
+                continue
+            x = p - taps
+            wt = np.sinc(x) * np.sinc(x / TAPS)
+            wt = (wt / wt.sum()).astype(np.float32)
+            src = cols + dx[k]
+            s = np.clip(src, 0, w - 1)
+            out[k] = np.tensordot(wt, long[taps][:, s].astype(np.float32), axes=1)
+            valid[k] = (src >= 0) & (src < w)
+
+    for _ in in_order(part, range(0, n, AT_ONCE)):  # every line stands on its own: no two threads write to one
+        pass
     return out, valid
 
 

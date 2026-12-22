@@ -14,11 +14,12 @@ uniform float u_r0;  // radius of the centre circle
 uniform vec2 u_off[8];
 uniform float u_lod, u_px, u_gap;
 uniform int u_rot, u_cells, u_hover, u_n, u_tiles, u_fine;
-uniform vec2 u_tile;  // half the sides of a tile
-uniform vec2 u_slide;  // how far the board of tiles stands from its place while a chosen tile slides to the middle
-uniform vec2 u_area;   // half sides of the free area round the middle: the tiles are cut there, not at the board's edge
-uniform vec2 u_period; // the board's sides and a gap: the board is laid again and again at this pitch, shaded, so that it never ends
-uniform float u_dim;   // 0..1: how far the tiles round the chosen one are shaded while it slides
+uniform vec2 u_tile, u_side;  // half the sides of the middle tile and of the others
+uniform float u_scale, u_round;  // the scale of the others against the middle one; the radius of the corners
+uniform vec3 u_fly;    // the middle tile while a chosen one flies there: how far it still is, and its size against its own
+uniform sampler2D u_prev;  // the canvas as it was before the last change of the whole picture...
+uniform float u_mix;   // ...and how far it has given way to the new one (1: gone)
+uniform vec3 u_accent; // the outline of the cell under the pointer
 uniform sampler2D u_fineTex;
 uniform vec4 u_fineRect;  // the part of the source picture the full-size texture holds (u0, v0, u1, v1)
 uniform vec3 u_cmy[9], u_rd[27];
@@ -120,8 +121,8 @@ vec3 output_(vec3 v) {
   if (u_out == 2) return encodeSrgb(u_p3 * s);
   return encodeSrgb(s);
 }
-// uv: a place in the displayed frame
-vec3 shade(vec2 uv, int which) {
+// uv: a place in the displayed frame; zoom: how large the cell is drawn against the middle one
+vec3 shade(vec2 uv, int which, float zoom) {
   // beyond the frame the picture is mirrored (a wedge reaches past it), the derivatives stay those of the unmirrored coordinate
   vec2 f = mod(uv, 2.0);
   uv = mix(f, 2.0 - f, greaterThan(f, vec2(1.0)));
@@ -129,48 +130,51 @@ vec3 shade(vec2 uv, int which) {
   vec3 d;
   // a close view: the full-size part where it covers the place
   if (u_fine == 1 && all(greaterThanEqual(s, u_fineRect.xy)) && all(lessThanEqual(s, u_fineRect.zw))) d = texture(u_fineTex, (s - u_fineRect.xy) / (u_fineRect.zw - u_fineRect.xy)).rgb;
-  else d = u_lod >= 0.0 ? textureLod(u_tex, s, u_lod).rgb : textureGrad(u_tex, s, u_dx, u_dy).rgb;
+  else d = u_lod >= 0.0 ? textureLod(u_tex, s, u_lod).rgb : textureGrad(u_tex, s, u_dx / zoom, u_dy / zoom).rgb;
   return output_(pipeline(d, u_cmy[which], u_br[which], u_con[which], which));
 }
-// How far inside a tile a point is (e: its distance from the tile's middle along x and y), negative outside: the same
-// test as tileDepth() in ring.js.
-float tileDepth(vec2 e) { return min(u_tile.x - e.x, u_tile.y - e.y); }
+// How far inside a tile a point is (e: its place against the tile's middle), negative outside: the same test as depthIn()
+// in ring.js.
+float tileDepth(vec2 e, vec2 half_) {
+  vec2 c = abs(e) - half_ + u_round;
+  return u_round - length(max(c, 0.0)) - min(max(c.x, c.y), 0.0);
+}
+vec3 before() { return texture(u_prev, gl_FragCoord.xy / u_res).rgb; }
 void main() {
   vec2 p = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
-  vec3 col = vec3(0.251);
+  vec3 ground = vec3(0.251), col = ground;
   // the same tests as cellOf() in ring.js; q: against the middle of the working rectangle, y up
   vec2 q = vec2(p.x - u_sq.x, u_sq.y - p.y);
-  vec2 lim = u_cells == 1 && u_tiles == 1 ? u_area : u_sq.zw;
-  if (abs(q.x) > lim.x || abs(q.y) > lim.y) { o = vec4(col, 1.0); return; }
   vec2 t = (p - u_origin) / u_size;
-  if (u_cells == 0) { o = vec4(shade(t, 8), 1.0); return; }
   if (u_tiles == 1) {
-    // the same tests as cellAt() in ring.js: the middle tile, then the tile of each sector
-    // The board itself, and the same board again at every pitch round it (the tiles that do not fit are cut by the
-    // free area and shaded): a step to a tile moves the whole endless board, and the place it leaves is never empty.
-    vec2 d0 = p - u_sq.xy - u_slide;
-    vec2 d = mod(d0 + 0.5 * u_period, u_period) - 0.5 * u_period;
-    bool again = any(greaterThan(abs(d - d0), vec2(0.5)));  // a tile of a board laid again, not of the board itself
-    vec2 ts = t - (u_slide + d0 - d) / u_size;
-    vec3 back = col;
-    if (tileDepth(abs(d)) >= 0.0) {  // the picture as it is now: the tile that was chosen, on its way to the middle
-      col = shade(ts, 8);
-      o = vec4(again ? mix(back, col, 0.3) : col, 1.0);
-      return;
-    }
+    // the same tests as cellAt() in ring.js: the tile of each sector, then the middle tile over them (it may still be on its way)
+    vec2 d = p - u_sq.xy, mid = (u_sq.xy - u_origin) / u_size;
     for (int k = 0; k < 8; k++) {
       if (k >= u_n) break;
-      float m = tileDepth(abs(d - u_off[k]));
-      if (m >= 0.0) {
-        col = shade(ts - u_off[k] / u_size, k);
-        col = mix(back, col, again ? 0.3 : 1.0 - 0.7 * u_dim);
-        if (!again && k == u_hover && m < 2.5 * u_px) col = vec3(0.929, 0.420, 0.129);
+      vec2 e = d - u_off[k];
+      float m = tileDepth(e, u_side);
+      if (m > -0.5) {
+        vec3 c = shade(mid + e / (u_size * u_scale), k, u_scale);
+        if (k == u_hover && m < 2.0 * u_px) c = u_accent;
+        col = mix(ground, c, clamp(m + 0.5, 0.0, 1.0));
         break;
       }
+    }
+    // the picture that stood in the middle stays there until the new one has covered it
+    if (u_mix < 1.0) col = mix(before(), col, u_fly.z > 0.0 && tileDepth(d, u_tile) > -0.5 ? 0.0 : u_mix);
+    float z = u_fly.z > 0.0 ? u_fly.z : 1.0;
+    vec2 e = d - u_fly.xy;
+    float m = tileDepth(e, u_tile * z);
+    if (m > -0.5) {
+      vec3 c = shade(mid + e / (u_size * z), 8, z);
+      if (u_mix < 1.0 && u_fly.z <= 0.0) c = mix(before(), c, u_mix);
+      col = mix(col, c, clamp(m + 0.5, 0.0, 1.0));
     }
     o = vec4(col, 1.0);
     return;
   }
+  if (abs(q.x) > u_sq.z || abs(q.y) > u_sq.w) { o = vec4(u_mix < 1.0 ? mix(before(), col, u_mix) : col, 1.0); return; }
+  if (u_cells == 0) { col = shade(t, 8, 1.0); o = vec4(u_mix < 1.0 ? mix(before(), col, u_mix) : col, 1.0); return; }
   col = vec3(0.135);  // the gaps
   float rho = length(q);
   float sec = 2.0 * PI / float(u_n);
@@ -181,17 +185,17 @@ void main() {
   float da = a - float(k) * sec;
   if (da > PI) da -= 2.0 * PI;
   if (rho <= u_r0 - u_gap * 0.5) {
-    col = shade(t, 8);
+    col = shade(t, 8, 1.0);
   } else if (rho >= u_r0 + u_gap * 0.5) {
     float ray = rho * sin(sec * 0.5 - abs(da)) - u_gap * 0.5;
     if (ray >= 0.0) {
-      col = shade(t - u_off[k] / u_size, k);
-      // the orange outline of the hovered wedge, along its edges (and the arc round the circle)
+      col = shade(t - u_off[k] / u_size, k, 1.0);
+      // the outline of the hovered wedge, along its edges (and the arc round the circle)
       float edge = min(ray, min(rho - u_r0 - u_gap * 0.5, min(u_sq.z - abs(q.x), u_sq.w - abs(q.y))));
-      if (k == u_hover && edge < 2.5 * u_px) col = vec3(0.929, 0.420, 0.129);
+      if (k == u_hover && edge < 2.0 * u_px) col = u_accent;
     }
   }
-  o = vec4(col, 1.0);
+  o = vec4(u_mix < 1.0 ? mix(before(), col, u_mix) : col, 1.0);
 }`;
 
 export function createRenderer(canvas) {
@@ -265,6 +269,17 @@ export function createRenderer(canvas) {
   }
   setCurves(new Float32Array(256 * 4));
 
+  // The canvas as it is now, kept in a texture: the next picture is laid over it little by little (u_mix).
+  const prevTex = gl.createTexture();
+  function keep() {
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, prevTex);
+    gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, canvas.width, canvas.height, 0);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  keep();
+
   // v: everything in device pixels
   function draw(v) {
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -303,10 +318,15 @@ export function createRenderer(canvas) {
     gl.uniform4f(u.u_fineRect, ...(v.fine ? v.fine.rect : [0, 0, 0, 0]));
     gl.uniform1i(u.u_tiles, v.tiles ? 1 : 0);
     gl.uniform2f(u.u_tile, ...(v.tile || [0, 0]));
-    gl.uniform2f(u.u_slide, ...(v.slide || [0, 0]));
-    gl.uniform2f(u.u_area, ...(v.area || [v.sq[2], v.sq[3]]));
-    gl.uniform2f(u.u_period, ...(v.period || [1e9, 1e9]));
-    gl.uniform1f(u.u_dim, v.dim || 0);
+    gl.uniform2f(u.u_side, ...(v.side || [0, 0]));
+    gl.uniform1f(u.u_scale, v.scale || 1);
+    gl.uniform1f(u.u_round, v.round || 0);
+    gl.uniform3f(u.u_fly, ...(v.fly || [0, 0, 0]));
+    gl.uniform1f(u.u_mix, v.mix ?? 1);
+    gl.uniform3f(u.u_accent, ...v.accent);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, prevTex);
+    gl.uniform1i(u.u_prev, 3);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1fv(u.u_br, v.br);
     gl.uniform1fv(u.u_con, v.con);
@@ -332,5 +352,5 @@ export function createRenderer(canvas) {
     gl.readPixels(x, canvas.height - y - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
     return px;
   };
-  return { gl, makeTexture, makePlain, draw, free, read, readRect, setCurves, space };
+  return { gl, makeTexture, makePlain, draw, keep, free, read, readRect, setCurves, space };
 }

@@ -221,17 +221,20 @@ function measure(opts) {
     }
   }
   // 3. two controls, or a control and a floating box, over each other
+  const modal = document.querySelector("dialog[open]");
+  const stuck = (el) => { for (let e = el; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).position === "sticky") return true; return false; };
   const boxes = items.filter((i) => i.control || i.float);
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
     const a = boxes[i], b = boxes[j];
     if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
     if (!a.float && !b.float && !(a.control && b.control)) continue;
     if (a.float && b.float) continue;
+    if (modal && modal.contains(a.el) !== modal.contains(b.el)) continue;  // the page behind an open window
+    if (stuck(a.el) !== stuck(b.el)) continue;  // rows that scroll away under a bar that stays (the Scan button in a low window)
     const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
     if (w > TOL && h > TOL) faults.push({ selector: name(a.el), kind: "overlap", numbers: `with ${name(b.el)}: ${n(w)} x ${n(h)}px` });
   }
   // 3b. a control covered by something that is not part of it (a modal dialog open: only what is in the dialog is tried)
-  const modal = document.querySelector("dialog[open]");
   for (const it of items) {
     const { el, r } = it;
     if (!it.control || el.disabled || getComputedStyle(el).pointerEvents === "none" || (modal && !modal.contains(el))) continue;
@@ -247,6 +250,7 @@ function measure(opts) {
       if (!hit || hit === el || el.contains(hit) || hit.contains(el)) continue;
       if (el.labels && [...el.labels].some((l) => l.contains(hit))) continue;
       if (hit.closest("label")?.contains(el)) continue;
+      if (stuck(hit) && !stuck(el)) continue;
       bad = `at ${Math.round(x)},${Math.round(y)} lies ${name(hit)}`; break;
     }
     if (bad) add(el, "covered", bad);
@@ -467,7 +471,7 @@ async function walk(phase) {
       await check(`${T} edit`, { settle: 800 });
       for (const end of ["min", "max"]) { await sliders(end); await check(`${T} edit, sliders at ${end}`, { settle: 500 }); }
       await folded(`${T} edit`);
-      for (const [id, nm] of [["#layout button[data-v=ring]", "ring"], ["#layout button[data-v=tiles]", "tiles"]]) { await click(id); await check(`${T} edit ${nm}`, { settle: 600 }); }
+      for (const [id, nm] of [["#layout button[data-v=ring]", "ring"], ["#layout button[data-v=tiles]", "tiles"], ["#layout button[data-v=large]", "large"]]) { await click(id); await check(`${T} edit ${nm}`, { settle: 600 }); }
       await ev(`document.querySelector("#curves-box summary")?.click()`);
       await check(`${T} edit curves open`);
       await ev(`document.querySelector("#curves-box summary")?.click()`);
@@ -504,14 +508,14 @@ async function running() {
     await load();
     await tab("scan");
     await click("#sc-frames-go");
-    try { await wait(`document.getElementById("sc-eject").textContent === "Stop"`, 20000, "Stop"); }
-    catch { results.push({ state: T, size: size.join("x"), selector: "#sc-eject", kind: "harness", numbers: "no pass started: Stop never showed" }); continue; }
+    try { await wait(`document.getElementById("sc-frames-go").textContent === "Stop"`, 20000, "Stop"); }  // the button that began the pass ends it
+    catch { results.push({ state: T, size: size.join("x"), selector: "#sc-frames-go", kind: "harness", numbers: "no pass started: Stop never showed" }); continue; }
     await check(`${T} scan`, { settle: 400 });
     await check(`${T} scan (again)`, { settle: 600 });
     await tab("cut"); await check(`${T} cut table`);
     await tab("scan");
-    await click("#sc-eject");  // Stop: the pass is cancelled, then the question of the next strip
-    await wait(`document.getElementById("sc-eject").textContent !== "Stop"`, 60000, "the pass to stop").catch(() => {});
+    await click("#sc-frames-go");  // Stop: the pass is cancelled, the holder comes home and stays inside
+    await wait(`document.getElementById("sc-frames-go").textContent !== "Stop"`, 60000, "the pass to stop").catch(() => {});
     await sleep(800);
     await check(`${T} after Stop`);
     // Connect again for the next size, when the scanner says it is out
@@ -535,7 +539,7 @@ try {
     if (m.method === "Runtime.exceptionThrown" && !/Failed to fetch/.test(m.params.exceptionDetails.exception?.description || "")) seen.push({ selector: "(page)", kind: "console", numbers: m.params.exceptionDetails.exception?.description?.split("\n")[0] || m.params.exceptionDetails.text });
     else if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error" && !/Failed to load resource: net::ERR_(CONNECTION|SOCKET|EMPTY)/.test(m.params.args.map((a) => a.value ?? a.description).join(" "))) seen.push({ selector: "(page)", kind: "console", numbers: m.params.args.map((a) => a.value ?? a.description).join(" ").slice(0, 200) });
     else if (m.method === "Network.loadingFailed" && !m.params.canceled && !navigating && !/ERR_(CONNECTION_RESET|SOCKET_NOT_CONNECTED|CONNECTION_CLOSED|EMPTY_RESPONSE)/.test(m.params.errorText)) seen.push({ selector: "(network)", kind: "request", numbers: `failed: ${m.params.errorText} ${m.params.requestId}` });  // the errors of a reused keep-alive connection are left out: the dev server closes an idle keep-alive connection as Chrome reuses it, not the page
-    else if (m.method === "Network.responseReceived" && m.params.response.status >= 400 && !/\/api\/(scans\/folder|frame\/\d+\/detail)/.test(m.params.response.url)) seen.push({ selector: "(network)", kind: "status", numbers: `${m.params.response.status} ${m.params.response.url.replace(url, "/")}` });
+    else if (m.method === "Network.responseReceived" && m.params.response.status >= 400 && !/\/api\/(scans\/folder|frame\/\d+\/detail|raw\/crop\.jpg\?source=live)/.test(m.params.response.url)) seen.push({ selector: "(network)", kind: "status", numbers: `${m.params.response.status} ${m.params.response.url.replace(url, "/")}` });
   });
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true }, sid);
   const phases = (phasesArg || "disconnected,connected,running").split(",");

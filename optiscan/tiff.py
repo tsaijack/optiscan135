@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import struct
 
+from . import atomic
+
 _SHORT, _LONG, _RATIONAL, _UNDEFINED = 3, 4, 5, 7
 ICC_PROFILE = 34675
 
@@ -45,8 +47,8 @@ def header(width: int, height: int, dpi: int, dpi_down: int | None = None, icc: 
 
 def write(path, width: int, height: int, rows, dpi: int, dpi_down: int | None = None, icc: bytes | None = None) -> None:
     """`rows`: `height` byte strings of `width` pixels, each three
-    little-endian 16-bit samples (red, green, blue). `icc`: a profile to embed."""
-    with open(path, "wb") as f:
+    little-endian 16-bit samples (red, green, blue). `icc`: a profile to embed. The file is there whole or not at all."""
+    with atomic.writing(path) as f:
         f.write(header(width, height, dpi, dpi_down, icc))
         n = 0
         for row in rows:

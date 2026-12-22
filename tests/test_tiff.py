@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from optiscan import tiff
+from optiscan import dng, tiff
 
 TYPE_SIZE = {3: 2, 4: 4, 5: 8, 7: 1}
 
@@ -129,6 +129,25 @@ class Write(unittest.TestCase):
         with self.assertRaises(ValueError) as raised:
             self.written(2, 1, [bytes(12)] * 3)
         self.assertIn("3 rows written, not 1", str(raised.exception))
+
+    def test_a_file_that_was_not_finished_leaves_the_one_before(self):
+        """A disk that is full, or an export stopped, half way: no half of a picture under the picture's name."""
+        def stopped():
+            yield bytes(12)
+            raise OSError(28, "No space left on device")
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "frame-1.tif"
+            with self.assertRaises(OSError):
+                tiff.write(path, 2, 2, stopped(), 3600)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+            tiff.write(path, 2, 2, [bytes(12)] * 2, 3600)
+            whole = path.read_bytes()
+            with self.assertRaises(OSError):
+                tiff.write(path, 2, 2, stopped(), 3600)
+            with self.assertRaises(OSError):
+                dng.write(path, 2, 2, stopped(), 3600, (1, 1, bytes(3)))
+            self.assertEqual((path.read_bytes(), len(list(Path(folder).iterdir()))), (whole, 1))
 
 
 if __name__ == "__main__":

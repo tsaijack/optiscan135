@@ -7,7 +7,7 @@ import { pref, setPref } from "./prefs.js";
 
 const $ = (id) => document.getElementById(id);
 // DNG first: the format of a first start and of "+ Format" (the author's choice, 2026-12-12)
-const FORMATS = { dng: "DNG: the raw scan, settings inside", "tiff-prophoto": "TIFF 16 bit, ProPhoto RGB", tiff: "TIFF 16 bit, sRGB", jpeg: "JPEG full size", instagram: "JPEG for Instagram" };
+const FORMATS = { dng: "DNG: the raw scan", "tiff-prophoto": "TIFF 16 bit, ProPhoto RGB", tiff: "TIFF 16 bit, sRGB", jpeg: "JPEG full size", instagram: "JPEG for Instagram" };
 const SHORT = { "tiff-prophoto": "TIFF ProPhoto", tiff: "TIFF sRGB", jpeg: "JPEG", instagram: "Instagram", dng: "DNG" };
 const EXT = { "tiff-prophoto": "tif", tiff: "tif", jpeg: "jpg", instagram: "jpg", dng: "dng" };
 const SUB = { "tiff-prophoto": "tiff-prophoto", tiff: "tiff-srgb", jpeg: "jpeg", instagram: "instagram", dng: "dng" };  // server.py EXPORT_FOLDERS
@@ -18,6 +18,7 @@ const COLOURS = { white: "White", black: "Black" };
 let scan = null;  // {name, path, frames} of the open scan
 let ticked = new Set();
 let focus = 0;  // the target the preview shows
+let running = false;  // an export is on its way
 let lastFrame = 0;  // the frame clicked last: the one the large picture shows (else the first)
 
 // The targets; the export options kept before there were targets (one format, one folder) become the first.
@@ -104,6 +105,7 @@ function drawTargets() {
     el.querySelector(".show").onclick = () => reveal(t);
     box.append(el);
   });
+  drawSaving();
   schedulePreview();
   const problem = clash(list);
   if (problem) note(problem);
@@ -130,7 +132,7 @@ function note(text, title = "") {
 // At once the picture of the strip (loaded already), then a quick small render, then one as sharp as its place on the
 // screen can show. A click on it: the frame at its full size (seconds for the first look), a click again: back.
 const ROUGH = 720;  // server.py PREVIEW: the quick render
-let previewTimer = 0, previewSeq = 0, previewOf = "", zoomed = false;
+let previewTimer = 0, previewSeq = 0, previewOf = "", drawn = "", zoomed = false;  // drawn: what the picture shown was made from; made again from the same it does not go soft first
 const zoomAt = { x: 0.5, y: 0.5 };  // the place of the picture clicked for the full size, as shares of its sides
 const shownFrame = () => (scan?.frames.find((f) => f.number === lastFrame) || scan?.frames[0])?.number;
 function schedulePreview(now) {
@@ -143,23 +145,34 @@ function setPicture(src, mine) {  // mine: an object URL, freed when the next pi
   img.dataset.url = mine ? src : "";
   img.src = src;
 }
+// The line under it. Without words of its own it keeps the last ones: a tick changes only its beginning.
+let said = "";
+function caption(more = said) {
+  const list = targets(), t = list[focus] || list[0], n = shownFrame(), f = scan?.frames.find((x) => x.number === n);
+  if (!f || !t) return;
+  said = more;
+  $("ex-preview-note").textContent = `Frame ${f.label ?? n}, ${SHORT[t.format]}${ticked.has(n) ? "" : ", not ticked: not exported"}${more}`;
+}
 async function drawPreview() {
   const box = $("ex-preview"), pane = $("ex-preview-box"), list = targets(), n = shownFrame(), t = list[focus] || list[0];
   box.hidden = !n || !t;
   if (box.hidden) return;
   drawSaving();
-  const seq = ++previewSeq, key = `${scan.name}/${scan.at}/${n}`, f = scan.frames.find((x) => x.number === n);
-  const say = (more) => { $("ex-preview-note").textContent = `Frame ${f.label ?? n}, ${SHORT[t.format]}${ticked.has(n) ? "" : ", not ticked: not exported"}${more}`; };
+  const seq = ++previewSeq, key = `${scan.name}/${scan.at}/${n}`, want = `${key}|${JSON.stringify({ ...options(t), optisave: 0 })}`;
   if (previewOf !== key) {  // another frame: its small picture until the renders come
     previewOf = key;
-    box.classList.remove("zoom");
+    drawn = "";
     setPicture(`/api/frame/${n}/thumb.jpg?v=${scan.at}`);
   }
+  const again = drawn === want;
+  if (!again) box.classList.remove("zoom");
   try {
     const screen = Math.ceil(Math.max(pane.clientWidth, pane.clientHeight) * (window.devicePixelRatio || 1));
     let dust = null;
-    for (const size of [ROUGH, ...(zoomed ? [0] : screen > ROUGH ? [screen] : [])]) {
-      say(size === ROUGH ? "…" : size ? ", sharpening…" : ", loading the full size…");
+    const sizes = zoomed ? [0] : [Math.max(ROUGH, screen)];
+    if (!again && (zoomed || screen > ROUGH)) sizes.unshift(ROUGH);
+    for (const size of sizes) {
+      if (!again || !size) caption(size === ROUGH ? "…" : size ? ", sharpening…" : ", loading the full size…");
       const r = await fetch(`/api/export/preview?${new URLSearchParams({ frame: n, size, ...options(t) })}`);
       if (seq !== previewSeq) return;
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
@@ -167,6 +180,7 @@ async function drawPreview() {
       const url = URL.createObjectURL(await r.blob());
       if (seq !== previewSeq) { URL.revokeObjectURL(url); return; }
       setPicture(url, true);
+      drawn = want;
       if (!size) {  // the full size: shown pixel for pixel, the place clicked in the middle
         await $("ex-preview-img").decode().catch(() => {});
         if (seq !== previewSeq) return;
@@ -175,9 +189,10 @@ async function drawPreview() {
         pane.scrollTop = zoomAt.y * pane.scrollHeight - pane.clientHeight / 2;
       }
     }
-    say(`${dust === "marks" ? ". Dust repair is made at export" : dust === "repaired" ? ". Dust repaired" : ""}${zoomed ? ". Full size: click to fit" : ""}`);
+    const about = !dust ? "" : t.format === "dng" ? ". Written as the negative, without the dust repair" : dust === "marks" ? ". Dust repair is made at export" : dust === "repaired" ? ". Dust repaired" : "";
+    caption(`${about}${zoomed ? ". Full size: click to fit" : ""}`);
   } catch (e) {
-    if (seq === previewSeq) say(`. No preview: ${e.message}`);
+    if (seq === previewSeq) caption(`. No preview: ${e.message}`);
   }
 }
 // Under a TIFF format with OptiSave: how large the frame shown would be written (asked once per frame: the first
@@ -205,14 +220,23 @@ $("ex-preview-img").onclick = (e) => {
 
 // ---------- the frames: a strip, one under another ----------
 // A click on a frame shows it large; only its box says whether it is exported.
+let waiting = 0;
 async function loadFrames() {
+  clearTimeout(waiting);
+  await window.optiscanSave?.();  // a correction made a moment ago: the pictures here are made from what is saved
   const r = await fetch("/api/scan");
   const s = r.ok ? await r.json() : null;
+  if (s && !s.ready && !s.error) {  // cut again, or only just opened: what is shown stays until it is there
+    if (!scan) $("ex-empty").textContent = "Opening the scan…";
+    waiting = setTimeout(() => { if (shown) loadFrames(); }, 300);
+    return;
+  }
   if (!s?.ready) { scan = null; drawFrames(); return; }
   const fresh = !scan || scan.name !== s.name || scan.frames.length !== s.frames.length;
-  scan = { name: s.name, path: s.path, frames: s.frames, at: fresh || !scan ? Date.now() : scan.at };  // at: the thumbnails' version
+  const before = scan && JSON.stringify([scan.at, scan.frames]);
+  scan = { name: s.name, path: s.path, frames: s.frames, at: Math.max(fresh ? Date.now() : scan.at, window.optiscanVersion?.() || 0) };  // at: the thumbnails' version
   if (fresh) ticked = new Set(s.frames.map((f) => f.number));
-  drawFrames();
+  if (fresh || before !== JSON.stringify([scan.at, scan.frames])) drawFrames();  // the same frames as they were: the row stays as it is
   schedulePreview(true);
 }
 const cardOf = (n) => $("ex-frames").querySelector(`.ex-card[data-n="${n}"]`);
@@ -228,7 +252,7 @@ function tick(n, on) {
   card?.classList.toggle("on", on);
   if (card) card.querySelector("input").checked = on;
   count();
-  if (n === shownFrame()) schedulePreview(true);  // its line says whether it is exported
+  if (n === shownFrame()) caption();  // it says whether the frame is exported
 }
 function drawFrames() {
   const grid = $("ex-frames");
@@ -252,12 +276,12 @@ function count() {
   const n = scan ? scan.frames.filter((f) => ticked.has(f.number)).length : 0;
   $("ex-count").textContent = scan ? `${n} of ${scan.frames.length} frames of ${scan.name} ticked` : "";
   $("ex-count").title = scan ? `The open scan: ${scan.path || scan.name}` : "";
-  $("ex-go").disabled = !scan || !n;
+  $("ex-go").disabled = running || !scan || !n;
   if (!scan) $("ex-preview").hidden = true;
   $("ex-all").disabled = $("ex-none").disabled = !scan;
 }
-$("ex-all").onclick = () => { ticked = new Set((scan?.frames || []).map((f) => f.number)); drawFrames(); schedulePreview(true); };
-$("ex-none").onclick = () => { ticked = new Set(); drawFrames(); schedulePreview(true); };
+$("ex-all").onclick = () => { for (const f of scan?.frames || []) tick(f.number, true); };
+$("ex-none").onclick = () => { for (const f of scan?.frames || []) tick(f.number, false); };
 // The arrow keys go through the frames, Space ticks the one shown.
 window.addEventListener("keydown", (e) => {
   if (!scan || !$("app").classList.contains("tab-export") || document.querySelector("dialog[open]") || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -276,7 +300,6 @@ window.addEventListener("keydown", (e) => {
 // once for the formats that share it); the line under the button and the footer say how it went. Meanwhile the server
 // is asked how far it is (GET /api/export): the bar follows the rows of the frame in work, and the time left is said
 // from its first rows on. A frame with dust marked in it is repaired first, which takes minutes the first time.
-let running = false;
 const plural = (n) => (n === 1 ? "" : "s");
 const clock = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 // The bar under the Export button: which frame of how many, its file, the time gone and left, and what is done to the
@@ -326,7 +349,10 @@ async function run(numbers) {
     const poll = setInterval(async () => {
       try {
         const s = await (await fetch("/api/export")).json();
-        if (asking && s.running) say(progress(text, s));
+        if (asking && s.running) {  // here the box with the bar says it, in the other windows the footer
+          $("saved").textContent = progress(text, s);
+          if ($("ex-note").textContent === `${text}…`) note("");
+        }
       } catch { /* asked again at the next tick */ }
     }, POLL);
     try {
@@ -427,11 +453,12 @@ const STOPS = ["load", "prepare", "scan", "calibrate"];  // the jobs a Stop ends
 let finishing = false, watch = 0;
 function tellClosing(s) {
   const now = s.activity?.text ? `: ${s.activity.text}` : "";
+  const out = !s.by_hand;  // the holder of an 8200i or an 8300i is moved by hand
   const stops = STOPS.includes(s.busy) && s.activity?.stage !== "joining";
   $("closing-ask-text").textContent = finishing ? `Closing${now}. The window closes by itself.`
     : !s.busy ? "The scanner has finished."
-    : stops ? `The scanner is working${now}. Closing stops it${s.busy === "scan" ? ": the frames read to the end are kept" : ""}, and the holder comes out.`
-    : `The scanner is working${now}. OptiScan closes when this is done and the holder is out.`;
+    : stops ? `The scanner is working${now}. Closing stops it${s.busy === "scan" ? ": the frames read to the end are kept" : ""}${out ? ", and the holder comes out" : ""}.`
+    : `The scanner is working${now}. OptiScan closes when this is done${out ? " and the holder is out" : ""}.`;
   $("closing-go").textContent = !s.busy ? "Close" : stops ? "Stop and close" : "Close when done";
 }
 const scannerNow = async () => (await fetch("/api/scanner")).json();
@@ -473,7 +500,7 @@ const look = () => {
   shown = now;
 };
 new MutationObserver(look).observe(app, { attributes: true, attributeFilter: ["class"] });
-window.addEventListener("optiscan:opened", () => { if (shown) loadFrames(); });
+window.addEventListener("optiscan:opened", () => { if (scan) scan.at = Date.now(); if (shown) loadFrames(); });
 drawTargets();
 count();
 look();  // the page may open on this window (tabs.js keeps the window of the last visit)

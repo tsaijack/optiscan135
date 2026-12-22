@@ -20,10 +20,13 @@ import loading
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import dust  # noqa: E402
 import scanner  # noqa: E402
+import simulated  # noqa: E402
+import openscan  # noqa: E402
 import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 from optiscan import frames, session  # noqa: E402
+from optiscan.picture import negative  # noqa: E402
 
 W = frames.WIDTH
 LINES = session.pass_lines(300)
@@ -41,7 +44,7 @@ def film_pass(path: Path) -> list:
 
 class Validate(unittest.TestCase):
     def check(self, windows, **kw):
-        return server.validate_windows(windows, kw.get("lines", 3000), kw.get("width", W), kw.get("dpi", 300))
+        return openscan.validate_windows(windows, kw.get("lines", 3000), kw.get("width", W), kw.get("dpi", 300))
 
     def test_good_windows_come_back_as_int_tuples(self):
         self.assertEqual(self.check([[10, 300, 100, 3000], [300, 600, 100.4, 3000]]), [(10, 300, 100, 3000), (300, 600, 100, 3000)])
@@ -53,6 +56,15 @@ class Validate(unittest.TestCase):
                               ([[500, 900, 0, 3000], [0, 400, 0, 3000]], "overlap")]:
             with self.assertRaisesRegex(ValueError, word):
                 self.check(windows)
+
+    def test_a_window_ends_where_all_three_colours_do(self):
+        """Red comes 24 lines late at 3600 dpi: the last lines of a pass have no red and no green of their own."""
+        for dpi, late in ((300, 2), (1800, 12), (3600, 24), (7200, 48)):
+            for end in (9000, 9000 - late + 1, 9000 - late, 9000 - late - 1):
+                with self.subTest(dpi=dpi, end=end):
+                    self.assertEqual(self.check([[5000, end, 0, 3000]], lines=9000, dpi=dpi), [(5000, min(end, 9000 - late), 0, 3000)])
+        with self.assertRaisesRegex(ValueError, "small"):
+            self.check([[8630, 9000, 0, 3000]], lines=9000, dpi=3600)
 
     def test_at_most_forty(self):
         self.check([[i * 50, i * 50 + 40, 0, 3000] for i in range(40)], lines=5000, dpi=300)
@@ -66,7 +78,7 @@ class Cutting(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         self.scans = self.dir / "scans"
         self.scans.mkdir()
-        patch = mock.patch.object(server, "SCANS", self.scans)
+        patch = mock.patch.object(scanner, "SCANS", self.scans)
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(self.tmp.cleanup)
@@ -75,7 +87,7 @@ class Cutting(unittest.TestCase):
         self.found = film_pass(self.folder / "pass.raw")
 
     def scan(self, mirror=False):
-        s = server.Scan(self.folder, mirror)
+        s = openscan.Scan(self.folder, mirror)
         s.dpi, s.windows = 300, list(self.found)
         return s
 
@@ -87,24 +99,52 @@ class Cutting(unittest.TestCase):
         self.assertEqual((s.cut, s.tag()), (None, "p"))
         a, b = self.found[0], self.found[1]
         s.put_cut([list(a), [b[0] + 10, b[1] - 10, b[2], b[3]]])
-        again = server.Scan(self.folder, False)
+        again = openscan.Scan(self.folder, False)
         self.assertEqual(again.cut, [a, (b[0] + 10, b[1] - 10, b[2], b[3])])
         self.assertTrue(again.tag().startswith("p-w"))
         self.assertTrue(again.cut_info()["custom"])
         s.put_cut([list(a), [b[0] + 20, b[1] - 10, b[2], b[3]]])
-        self.assertNotEqual(server.Scan(self.folder, False).tag(), again.tag())
+        self.assertNotEqual(openscan.Scan(self.folder, False).tag(), again.tag())
         s.reset_cut()
-        self.assertEqual(server.Scan(self.folder, False).tag(), "p")
+        self.assertEqual(openscan.Scan(self.folder, False).tag(), "p")
         self.assertFalse((self.folder / "cut.json").exists())
+
+    def test_the_cut_a_scan_of_frames_wrote_itself_is_not_the_persons(self):
+        """A scan made frame by frame writes cut.json too, the windows its scan.json lists: the page does not ask about
+        frames set by hand before it cuts such a scan again."""
+        a, b = (list(w) for w in self.found[:2])
+        (self.folder / "scan.json").write_text(json.dumps({"dpi": 300, "frames": [{"number": 1, "window": a}, {"number": 2, "window": b}]}))
+        s = self.scan()
+        s.put_cut([a, b])
+        self.assertFalse(openscan.Scan(self.folder, False).cut_info()["custom"])
+        s.put_cut([a, [b[0] + 10, b[1], b[2], b[3]]])
+        self.assertTrue(openscan.Scan(self.folder, False).cut_info()["custom"])
 
     def test_the_cut_is_used_instead_of_the_found_windows(self):
         s = self.scan()
         a = self.found[0]
         s.put_cut([[a[0] + 5, a[1] - 5, a[2], a[3]]])
-        t = server.Scan(self.folder, False)
+        t = openscan.Scan(self.folder, False)
         t.cache.mkdir()
         t.with_pass(lambda samples, data: t._build(None, {}, samples, data))
         self.assertEqual(t.windows, [(a[0] + 5, a[1] - 5, a[2], a[3])])
+
+    def test_a_frame_down_to_the_last_line_of_the_pass_opens(self):
+        """It once did not, and neither did the scan any more: cut.json had the window."""
+        last = frames.last_line(LINES, 300)
+        s = self.scan()
+        self.assertEqual(s.cut_info()["lines"], last)  # as far as the page lets a frame go
+        a = self.found[-1]
+        s.put_cut([[a[0], LINES, a[2], a[3]]])
+        self.assertEqual(json.loads((self.folder / "cut.json").read_text()), {"windows": [[a[0], last, a[2], a[3]]]})
+        for kept in (last, LINES):  # LINES: a cut kept by an earlier version
+            with self.subTest(kept):
+                (self.folder / "cut.json").write_text(json.dumps({"windows": [[a[0], kept, a[2], a[3]]]}))
+                t = openscan.Scan(self.folder, False)
+                t.load()
+                self.assertIsNone(t.error)
+                self.assertEqual(t.windows, [(a[0], last, a[2], a[3])])
+                self.assertEqual(t.with_pass(lambda samples, data: negative.window(data, *t.windows[0], 300)).shape[1], last - a[0])
 
     def test_settings_follow_their_frame(self):
         s = self.scan()
@@ -155,10 +195,9 @@ class Served(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         self.scans = self.dir / "scans"
         self.scans.mkdir()
-        for target, name in ((server, "SCANS"), (scanner, "SCANS")):
-            p = mock.patch.object(target, name, self.scans)
-            p.start()
-            self.addCleanup(p.stop)
+        p = mock.patch.object(scanner, "SCANS", self.scans)
+        p.start()
+        self.addCleanup(p.stop)
         (self.dir / "stored.raw").write_bytes(b"")
         server.Handler.station = scanner.Station(lambda report: None, self.scans)
         server.Handler.scan = None
@@ -204,6 +243,10 @@ class Served(unittest.TestCase):
         self.assertGreaterEqual(len(info["frames"]), 2)
         code, _ = self.j("/api/frame/1/settings", {"brightness": 7}, method="PUT")
         self.assertEqual(code, 200)
+        self.assertEqual(json.loads((self.folder / "edit.json").read_text())["frames"]["1"]["brightness"], 7)
+        # a correction of a frame of the scan that was open before (the page had not heard yet) is not written to this one's
+        self.assertEqual(self.j("/api/frame/1/settings?scan=20261201-000000", {"brightness": 30}, method="PUT")[0], 409)
+        self.assertEqual(self.j("/api/frame/1/settings?scan=my%20scan", {"brightness": 7}, method="PUT")[0], 200)
         self.assertEqual(json.loads((self.folder / "edit.json").read_text())["frames"]["1"]["brightness"], 7)
         self.assertTrue((self.folder / "app-cache").is_dir())
         code, d = self.j("/api/export", {"format": "tiff", "frames": [1]})
@@ -284,7 +327,7 @@ class Served(unittest.TestCase):
         other = self.dir / "other"
         other.mkdir()
         (self.folder / "app-cache").symlink_to(other, target_is_directory=True)
-        scan = server.Scan(self.folder, False)
+        scan = openscan.Scan(self.folder, False)
         scan.load()
         self.assertEqual(list(other.iterdir()), [])
         self.assertIn("app-cache", scan.error)
@@ -381,26 +424,26 @@ class Served(unittest.TestCase):
             p = mock.patch.object(server, name, value)
             p.start()
             self.addCleanup(p.stop)
-        (self.scans / server.PREFS_FILE).write_text('{"step": 5}')
+        (self.scans / scanner.PREFS_FILE).write_text('{"step": 5}')
         (self.scans / scanner.CALIBRATION_FILE).write_text("{}")
         other = self.dir / "other disk" / "scans"
         code, d = self.j("/api/scans/folder", {"path": str(other)})
         self.assertEqual((code, d["full"], d["kept"]), (200, str(other.resolve()), True))
-        self.assertEqual((server.SCANS, scanner.SCANS, server.Handler.station.scans), (other.resolve(),) * 3)
-        self.assertEqual(json.loads((other / server.PREFS_FILE).read_text()), {"step": 5})  # the choices go along
+        self.assertEqual((scanner.SCANS, server.Handler.station.scans), (other.resolve(),) * 2)
+        self.assertEqual(json.loads((other / scanner.PREFS_FILE).read_text()), {"step": 5})  # the choices go along
         self.assertTrue((other / scanner.CALIBRATION_FILE).is_file())
         self.assertEqual(json.loads(settings.read_text()), {"scans": str(other.resolve())})  # kept for the next start
         self.assertEqual(self.j("/api/scans/folder")[1]["full"], str(other.resolve()))
-        (other / server.PREFS_FILE).write_text('{"step": 20}')
+        (other / scanner.PREFS_FILE).write_text('{"step": 20}')
         self.j("/api/scans/folder", {"path": str(self.scans)})  # back: its own choices stay as they were
-        self.assertEqual(json.loads((self.scans / server.PREFS_FILE).read_text()), {"step": 5})
+        self.assertEqual(json.loads((self.scans / scanner.PREFS_FILE).read_text()), {"step": 5})
         self.assertEqual(self.j("/api/scans/folder", {"default": True})[1]["full"], str(default.resolve()))
         self.assertEqual(self.j("/api/scans/folder", {"path": "relative"})[0], 400)
         with mock.patch.object(server.desktop, "choose_folder", return_value=None):
             self.assertEqual(self.j("/api/scans/folder", {}), (200, {"cancelled": True}))
         with mock.patch.object(server.Handler.station, "snapshot", return_value={"busy": "scan"}):
             self.assertEqual(self.j("/api/scans/folder", {"path": str(other)})[0], 409)
-        self.assertEqual(server.SCANS, default.resolve())
+        self.assertEqual(scanner.SCANS, default.resolve())
 
     def test_a_scan_folder_swapped_for_a_link_is_not_deleted_through_the_link(self):
         p = mock.patch.object(server, "SETTINGS_FILE", self.dir / "support" / "settings.json")
@@ -422,7 +465,7 @@ class Served(unittest.TestCase):
         self.j("/api/open", {"path": str(self.folder)})
         self.ready()
         code, c = self.j("/api/cut")
-        self.assertEqual((code, c["custom"], len(c["windows"]), c["lines"], c["pixels"]), (200, False, len(self.found), LINES, W))
+        self.assertEqual((code, c["custom"], len(c["windows"]), c["lines"], c["pixels"]), (200, False, len(self.found), frames.last_line(LINES, 300), W))
         w = c["windows"]
         a = w[0]
         self.assertEqual(self.j("/api/cut", {"windows": [[0, 5, 0, 5]]})[0], 400)
@@ -434,6 +477,7 @@ class Served(unittest.TestCase):
         self.assertEqual((c["custom"], c["windows"]), (True, [[a[0] + 20, a[1] - 20, a[2], a[3]]]))
         code, body = self.call("/api/frame/1/thumb.jpg")
         self.assertEqual(code, 200)
+        self.assertEqual((server.kept({}), server.kept({"v": "1"})), ({}, {"Cache-Control": "max-age=3600"}))  # kept only by an address that says what it is of
         self.assertEqual(self.j("/api/cut", method="DELETE")[0], 200)
         info = self.ready()
         self.assertEqual((len(info["frames"]), info["custom_cut"]), (len(self.found), False))
@@ -468,7 +512,7 @@ class Served(unittest.TestCase):
     def test_calibration_from_a_folder_elsewhere(self):
         self.j("/api/open", {"path": str(self.folder)})
         self.ready()
-        scanner.SimulatedDriver._calibration_lines(self.folder)
+        simulated.SimulatedDriver._calibration_lines(self.folder)
         code, d = self.j("/api/calibration/from-scan", {"path": str(self.folder)})
         self.assertEqual((code, d["source"]), (200, "my scan"))
 
@@ -487,7 +531,7 @@ class Served(unittest.TestCase):
         self.assertNotIn("each", got)  # measured from pass.raw, as for a folder that stores no fill
 
     def test_a_stored_fill_of_the_scanner_is_kept(self):
-        """What scanner.own_fills stores (a word, a table and numbers beside the three channels) still reaches the page."""
+        """What joins.own_fills stores (a word, a table and numbers beside the three channels) still reaches the page."""
         got = self.stored_fill("red", basis="film", well=[[1, 1, 1], [1, 1, 1]])
         self.assertEqual((got["each"], got["basis"], got["well"]), ([1, 1, 1], "film", [[1, 1, 1], [1, 1, 1]]))
 
@@ -497,20 +541,20 @@ if __name__ == "__main__":
 
 
 class FilmNumbers(unittest.TestCase):
-    """server.film_numbers: the number on the film of the frame in each window of a scan made frame by frame."""
+    """openscan.film_numbers: the number on the film of the frame in each window of a scan made frame by frame."""
 
     W2, W3, W5 = [8914, 14026, 944, 4431], [14290, 19402, 945, 4428], [25042, 30130, 946, 4426]
 
     def test_by_the_place_of_each_frame(self):
         listed = [{"number": 2, "window": self.W2}, {"number": 3, "window": self.W3}, {"number": 5, "window": self.W5}]
-        self.assertEqual(server.film_numbers([self.W2, self.W3, self.W5], listed), [2, 3, 5])
+        self.assertEqual(openscan.film_numbers([self.W2, self.W3, self.W5], listed), [2, 3, 5])
         # the windows cut again by hand or by Auto crop: a little smaller, still where the frames lie
         tight = [[w[0] + 120, w[1] - 90, w[2] + 30, w[3] - 30] for w in (self.W2, self.W3, self.W5)]
-        self.assertEqual(server.film_numbers(tight, listed), [2, 3, 5])
+        self.assertEqual(openscan.film_numbers(tight, listed), [2, 3, 5])
         # a frame left out and one drawn where none was scanned: the lowest number not taken
-        self.assertEqual(server.film_numbers([self.W3, [1000, 3000, 900, 4400]], listed), [3, 1])
+        self.assertEqual(openscan.film_numbers([self.W3, [1000, 3000, 900, 4400]], listed), [3, 1])
 
     def test_without_places(self):
-        self.assertEqual(server.film_numbers([self.W2, self.W3], [{"number": 2}, {"number": 5}]), [2, 5])  # as many: in order
-        self.assertEqual(server.film_numbers([self.W2, self.W3], [{"number": 2}]), [1, 2])  # not as many: by the windows
-        self.assertEqual(server.film_numbers([self.W2, self.W3], None), [1, 2])
+        self.assertEqual(openscan.film_numbers([self.W2, self.W3], [{"number": 2}, {"number": 5}]), [2, 5])  # as many: in order
+        self.assertEqual(openscan.film_numbers([self.W2, self.W3], [{"number": 2}]), [1, 2])  # not as many: by the windows
+        self.assertEqual(openscan.film_numbers([self.W2, self.W3], None), [1, 2])

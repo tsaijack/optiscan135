@@ -23,8 +23,8 @@ import json
 import time
 from pathlib import Path
 
-from . import frames, framescan, moves, of135i
-from .driver import Refused, Stopped
+from . import frames, framescan, moves, of135i, runlog
+from .driver import Stopped
 from .driver135i import Driver135i
 
 ROUNDS = ("preview", "frames", "six", "sweeps", "infrared", "cancel")
@@ -47,7 +47,8 @@ def plan(round_: str, position: int) -> list:
 def run(io, round_: str, out: Path, on_part=None, cancelled=None, sleep=time.sleep, clock=time.monotonic) -> dict:
     """One round into `out`: preview/, frames/, the log and strip.json. `on_part(part)`: how much of the round is done,
     0 to 1. `cancelled()` true: the pass under way is ended and the holder brought home. Returns what strip.json holds;
-    raises driver.Refused when nothing was sent and driver.Stopped when the scanner did not answer as expected."""
+    raises driver.Refused when nothing was sent, driver.Stopped when the scanner did not answer as expected, and a USB
+    error, a full disk or whatever else ended the round as it is: "stopped" of strip.json says which in every case."""
     out = Path(out)
     ask = {"now": 0, "parts": 1 if round_ in ("preview", "cancel") else 2, "wished": False, "purpose": False}
     driver = None
@@ -71,7 +72,7 @@ def run(io, round_: str, out: Path, on_part=None, cancelled=None, sleep=time.sle
     driver._adopt()
     driver._folder = lambda: out                      # the log beside the files, not in a folder of its own
     driver.infrared_separate = round_ == "infrared"
-    result = {"model": io.model.name, "round": round_, "before": of135i.read_state(io), "passes": [], "cancelled": ""}
+    result = {"model": io.model.name, "written": runlog.written_by(), "round": round_, "before": of135i.read_state(io), "passes": [], "cancelled": ""}
     before = moves.select, moves.percent
     moves.select, moves.percent = moves.DEFAULT, moves.FAST_PERCENT  # as the application sets them (app/server.py)
     t0, error = clock(), None
@@ -89,11 +90,11 @@ def run(io, round_: str, out: Path, on_part=None, cancelled=None, sleep=time.sle
                 driver.strip_home()
     except Stopped as e:
         if e.cancelled and e.home:
-            result["cancelled"] = "ended at the person's wish" if ask["wished"] else "ended on purpose"
+            result["cancelled"] = "ended at the person's wish" if ask["wished"] else "ended on purpose" if ask["purpose"] else e.reason
             result["lines_read"] = e.lines
         else:
             error = e
-    except Refused as e:
+    except Exception as e:
         error = e
     finally:
         moves.select, moves.percent = before
@@ -105,7 +106,7 @@ def run(io, round_: str, out: Path, on_part=None, cancelled=None, sleep=time.sle
             result["stage_after"], result["why_after"] = of135i.stage(result["after"])
         except Exception as e:  # the scanner gone: the files still say what happened
             result["after"], result["stage_after"] = {"error": str(e)}, None
-        result["stopped"] = str(error) if error else None
+        result["stopped"] = (str(error) or type(error).__name__) if error else None
         if out.is_dir():
             (out / "strip.json").write_text(json.dumps(result, indent=1))
     if error:

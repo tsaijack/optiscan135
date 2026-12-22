@@ -1,5 +1,5 @@
 """The options of the Instagram export (fit, margin), the preview of an export and the progress of an export with its time
-(app/server.py, optiscan/picture/develop.py), on the made-up pass of tests/test_dustexport.py."""
+(app/exports.py, optiscan/picture/develop.py), on the made-up pass of tests/test_dustexport.py."""
 
 import io
 import json
@@ -18,9 +18,11 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import exports  # noqa: E402
+import openscan  # noqa: E402
 import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 from optiscan.picture import detail, develop  # noqa: E402
 from test_dustexport import Bed, MARK  # noqa: E402
 
@@ -106,8 +108,8 @@ class Options(unittest.TestCase):
                 develop.instagram_image(words, "white", **{"margin": 0, **kw})
         for query in ({"fit": "x"}, {"margin": "21"}, {"margin": "abc"}, {"margin": "nan"}, {"margin_colour": "grey"}, {"border": "red"}, {"format": "png"}):
             with self.assertRaises(ValueError, msg=query):
-                server.export_options(query)
-        self.assertEqual(server.export_options({"margin": "7.5", "fit": "none"})["margin"], 7.5)
+                exports.export_options(query)
+        self.assertEqual(exports.export_options({"margin": "7.5", "fit": "none"})["margin"], 7.5)
 
 
 class Served(Bed):
@@ -172,10 +174,10 @@ class Served(Bed):
                            (sharp(100, 200), None)):
             with mock.patch.object(self.scan, "sharpness", return_value=found):
                 o = self.scan.optisave(1)
-                self.assertEqual(o["scale"], 1.0 if why else server.OPTISAVE_LEAST, found)
+                self.assertEqual(o["scale"], 1.0 if why else exports.OPTISAVE_LEAST, found)
                 if why:
                     self.assertIn(why, o["why"])
-        self.assertFalse(server.export_options({"format": "jpeg", "optisave": True})["optisave"])  # for the TIFFs only
+        self.assertFalse(exports.export_options({"format": "jpeg", "optisave": True})["optisave"])  # for the TIFFs only
 
     def test_a_dng_holds_the_scan_as_it_is_a_preview_and_the_settings(self):
         from optiscan import dng
@@ -208,7 +210,7 @@ class Served(Bed):
             img = Image.open(io.BytesIO(body))
             self.assertEqual(img.format, "JPEG")
             self.assertLessEqual(max(img.size), 720)
-            opts = server.export_options({k: v for k, v in (p.split("=") for p in query.split("&") if p)})
+            opts = exports.export_options({k: v for k, v in (p.split("=") for p in query.split("&") if p)})
             self.scan.export([1], "instagram", opts["border"], None, opts["fit"], opts["margin"], opts["margin_colour"])
             with Image.open(self.folder / "export" / "instagram" / "frame-1.jpg") as real:
                 self.assertAlmostEqual(img.size[0] / img.size[1], real.size[0] / real.size[1], delta=0.02, msg=query)
@@ -230,13 +232,13 @@ class Served(Bed):
 
     def test_the_state_says_when_it_began_how_long_it_has_gone_on_and_what_is_left(self):
         seen = []
-        real = server.Scan._dust
+        real = openscan.Scan._dust
 
         def watch(scan, n, *a, **k):
             seen.append(scan.export_progress())
             return real(scan, n, *a, **k)
 
-        with mock.patch.object(server.Scan, "_dust", watch):
+        with mock.patch.object(openscan.Scan, "_dust", watch):
             self.scan.export([1, 2], "jpeg")
         first, second = seen
         for state in seen:

@@ -1,5 +1,5 @@
 """The frames found by the picture (optiscan/framefind.py) as the editor, the scan plan and the prescan take them:
-framefind.frame_windows, meter.measure, scanner.holder_choice and Station.plan, server.found_windows and the holder of a
+framefind.frame_windows, meter.measure, scanner.holder_choice and Station.plan, openscan.found_windows and the holder of a
 Scan. Drawn passes only (no local/)."""
 
 import json
@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(ROOT / "tests"))
 import scanner  # noqa: E402
+import livepicture  # noqa: E402
+import joins  # noqa: E402
+import openscan  # noqa: E402
 import server  # noqa: E402
 from test_framefind import a_pass  # noqa: E402
 
@@ -162,9 +165,9 @@ class Plan(unittest.TestCase):
         self.assertEqual(plan["holder"]["label"], "Strip holder · 6 frames")
 
     def test_the_live_fill_counts_the_frames_of_the_plan(self):
-        rows = scanner.film_rows(3600, 0, 100, 100, [(2000, 3000)])
+        rows = livepicture.film_rows(3600, 0, 100, 100, [(2000, 3000)])
         self.assertEqual(np.flatnonzero(rows).tolist(), list(range(21, 30)))
-        self.assertTrue(scanner.film_rows(3600, 0, 400, 100).any())  # before a preview: the windows of the holder
+        self.assertTrue(livepicture.film_rows(3600, 0, 400, 100).any())  # before a preview: the windows of the holder
 
 
 class Server(unittest.TestCase):
@@ -173,7 +176,7 @@ class Server(unittest.TestCase):
         data = np.frombuffer(samples, dtype="<u2").reshape(-1, frames.WIDTH, 3).copy()
         for w in frames.find_windows(samples, 300)[3:]:
             data[w[0] : w[1]] = 0  # a scan of frames 1 to 3 only: zeros where nothing was scanned
-        windows, about = server.found_windows(samples, data, 300, frames.WIDTH)
+        windows, about = openscan.found_windows(samples, data, 300, frames.WIDTH)
         self.assertEqual(windows, frames.find_windows(samples, 300)[:3])
         self.assertEqual((about["count"], about["label"], len(about["frames"])), (3, "Strip holder · 3 frames", 3))
 
@@ -181,22 +184,22 @@ class Server(unittest.TestCase):
         samples = a_pass(range(6))
         data = np.frombuffer(samples, dtype="<u2").reshape(-1, frames.WIDTH, 3)
         with mock.patch.object(framefind, "frame_windows", wraps=framefind.frame_windows) as seen:
-            server.found_windows(samples, data, 300, frames.WIDTH, "slides", positive=True)
+            openscan.found_windows(samples, data, 300, frames.WIDTH, "slides", positive=True)
         self.assertEqual(seen.call_args.args[3:], ("slides", False))
 
     def test_a_scan_takes_the_holder_of_the_settings_and_caches_apart(self):
         with tempfile.TemporaryDirectory() as tmp:
-            old = server.SCANS
-            server.SCANS = Path(tmp)
+            old = scanner.SCANS
+            scanner.SCANS = Path(tmp)
             try:
                 folder = Path(tmp) / "20261218-100000"
                 folder.mkdir()
                 (folder / "pass.raw").write_bytes(b"")
-                plain = server.Scan(folder, False)
-                (Path(tmp) / server.PREFS_FILE).write_text(json.dumps({"holder": "slides"}))
-                named = server.Scan(folder, False)
+                plain = openscan.Scan(folder, False)
+                (Path(tmp) / scanner.PREFS_FILE).write_text(json.dumps({"holder": "slides"}))
+                named = openscan.Scan(folder, False)
             finally:
-                server.SCANS = old
+                scanner.SCANS = old
         self.assertEqual((plain.holder, named.holder), ("auto", "slides"))
         self.assertEqual(named.ckey, plain.ckey + "-hslides")
         self.assertIn("found", plain.info())
@@ -207,25 +210,25 @@ class Server(unittest.TestCase):
         class Page:
             json = staticmethod(lambda doc, status=200: doc)
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server.threading, "Thread") as thread:
-            old, kept = server.SCANS, server.Handler.scan
-            server.SCANS = Path(tmp)
+            old, kept = scanner.SCANS, server.Handler.scan
+            scanner.SCANS = Path(tmp)
             try:
                 folder = Path(tmp) / "20261218-100000"
                 folder.mkdir()
                 (folder / "pass.raw").write_bytes(b"")
-                server.Handler.scan = server.Scan(folder, False)
+                server.Handler.scan = openscan.Scan(folder, False)
                 same = server.Handler.holder_changed(Page())
-                (Path(tmp) / server.PREFS_FILE).write_text(json.dumps({"holder": "panorama"}))
+                (Path(tmp) / scanner.PREFS_FILE).write_text(json.dumps({"holder": "panorama"}))
                 anew = server.Handler.holder_changed(Page())
                 opened = server.Handler.scan
-                (folder / server.CUT_FILE).write_text(json.dumps({"windows": [[0, 100, 0, 100]]}))
-                server.Handler.scan = server.Scan(folder, False)
-                (Path(tmp) / server.PREFS_FILE).write_text(json.dumps({"holder": "slides"}))
+                (folder / joins.CUT_FILE).write_text(json.dumps({"windows": [[0, 100, 0, 100]]}))
+                server.Handler.scan = openscan.Scan(folder, False)
+                (Path(tmp) / scanner.PREFS_FILE).write_text(json.dumps({"holder": "slides"}))
                 by_hand = server.Handler.holder_changed(Page())
                 server.Handler.scan = None
                 none = server.Handler.holder_changed(Page())
             finally:
-                server.SCANS, server.Handler.scan = old, kept
+                scanner.SCANS, server.Handler.scan = old, kept
         self.assertEqual(same, {"recut": False, "kept": False})
         self.assertEqual(anew, {"recut": True, "kept": False})
         self.assertEqual(opened.holder, "panorama")

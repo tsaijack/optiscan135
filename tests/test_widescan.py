@@ -376,6 +376,15 @@ class RunScanFrames(unittest.TestCase):
             self.assertTrue(meta["frame-%d.json" % n]["averaged"])
         self.assertTrue(meta["passes.json"]["averaged"])
 
+    def test_the_rows_of_a_backward_pass_are_joined_the_other_way(self):
+        """`scan --plan --per-channel`: the exposures of a frame there and back (framescan.frame_sweeps)."""
+        passes = framescan.frame_sweeps([{"first_line": 3338, "lines": 40, "sweep": [2, 3, 4]}])
+        self.assertEqual([bool(p.get("reverse")) for p in passes], [False, True, False])
+        code, files, meta, _ = self.run_it(passes, average=True)
+        self.assertEqual(code, 0)
+        self.assertEqual([meta["frame-%d.json" % n]["row_distance"] for n in (1, 2, 3)], [2, -2, 2])
+        self.assertEqual([meta["frame-%d.json" % n].get("reverse", False) for n in (1, 2, 3)], [False, True, False])
+
     def test_the_picture_is_as_large_as_a_normal_one(self):
         passes = [dict(p, pixels=[942, 4432]) for p in PASSES]
         code, files, meta, head = self.run_it(passes)

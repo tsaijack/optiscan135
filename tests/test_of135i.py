@@ -19,6 +19,7 @@ COLD = {"gpio": 0x00, "037": 0x15, "031": 0xFF, "032": 0x03, "100": 0x00, "101":
 STARTED = {**COLD, "101": 0xD0, "100": 0xF0}
 LOADED = {"gpio": 0x00, "037": 0x15, "031": 0xF7, "032": 0x05, "100": 0xF0, "101": 0xD8}
 AFTER_SCAN = {**LOADED, "037": 0x35, "032": 0x95, "101": 0xF8}
+NEVER = {"001": 0x00, "033": 0x06}
 
 
 class Stage(unittest.TestCase):
@@ -42,6 +43,17 @@ class Stage(unittest.TestCase):
             ({**LOADED, "031": 0xFF, "032": 0x1B, "100": 0x70, "101": 0xF0, "033": 0x8E}, "started, holder out"),
             ({**LOADED, "032": 0x1F, "101": 0xF8, "033": 0x8E}, "started, holder"),                # after `out` as well
             ({**LOADED, "gpio": 0x01, "032": 0x07}, "started, holder in"),  # pushed in before the load was asked for
+            # after a scan, by its resolution, and the eject and the load that follow (tests/test_135i_second.py)
+            ({**AFTER_SCAN, "032": 0x8D}, "after scan"), ({**AFTER_SCAN, "032": 0x15}, "after scan"), ({**AFTER_SCAN, "032": 0x8D, "101": 0xE8}, "scan stopped"),
+            ({**AFTER_SCAN, "032": 0x9F, "101": 0xE8, "033": 0x8E}, "ejected"),
+            ({**AFTER_SCAN, "031": 0xFF, "032": 0x9B, "100": 0x70, "101": 0xE0, "033": 0x8E}, "ejected"),   # the holder taken out
+            ({**LOADED, "032": 0x95, "033": 0x0E, "002": 0x1C}, "loaded"), ({**LOADED, "032": 0x8D, "101": 0xC8, "033": 0x0E, "002": 0x1C}, "loaded"),
+            ({**LOADED, "032": 0x9D, "033": 0x8E}, "not taken in"), ({**LOADED, "032": 0x95, "101": 0xC8, "033": 0x8E}, "not taken in"),
+            ({**LOADED, "032": 0x1F, "101": 0xF8, "033": 0x8E, "07d": 0x00, "07e": 0x75, "07f": 0x30}, "started, holder"),
+            ({**LOADED, "032": 0x1F, "101": 0xF8, "033": 0x8E, "07d": 0x00, "07e": 0x36, "07f": 0xB0}, "ejected"),  # after a scan at 7200
+            # never started since power-on (regs 0x01 and 0x33): a third unit reads d0 there where the others read 40
+            ({**COLD, **NEVER, "037": 0x14, "032": 0xC2, "101": 0xD0}, "cold"),
+            ({**COLD, **NEVER, "037": 0x14, "032": 0xC6, "101": 0x48}, "cold, holder"),
         ):
             self.assertEqual(of135i.stage(state)[0], name, state)
 
@@ -52,6 +64,7 @@ class Stage(unittest.TestCase):
             ({**LOADED, "032": 0x9D}, "on no recording"),
             ({**AFTER_SCAN, "031": 0x75}, "not as the quit leaves"),  # 7f passes: bit 3 is a pin of the unit (UNIT_PINS)
             ({**COLD, "037": 0x21}, "on no recording"),
+            ({**COLD, **NEVER, "100": 0xF0, "101": 0xD8}, "never started"),
         ):
             name, why = of135i.stage(state)
             self.assertEqual(name, "other", state)
@@ -89,7 +102,7 @@ class Gate(unittest.TestCase):
     def test_no_scan_at_a_resolution_not_on_record(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(of135i.Refused):
-                of135i.Run(SimpleNamespace(model=models.OF135I), Path(d), environ=TRIAL).scan(1800)
+                of135i.Run(SimpleNamespace(model=models.OF135I), Path(d), environ=TRIAL).scan(900)
 
 
 class StageIo(CodesIo):
@@ -99,6 +112,7 @@ class StageIo(CodesIo):
     def __init__(self, path, regs):
         super().__init__(path)
         self.regs, self.path, self.state_gpio, self.signals = dict(regs), path, 1, list(interrupts(path))
+        self.waiting = [None]  # what lies unread on the endpoint before the person pushes the holder in
 
     def read_reg(self, reg, brequest=0xA0):
         return self.regs.get("%03x" % reg, 0)
@@ -110,6 +124,8 @@ class StageIo(CodesIo):
         return super().read_gpio(brequest)
 
     def read_interrupt(self, timeout_ms):
+        if self.waiting:
+            return self.waiting.pop(0)
         self.seek(self.signals.pop(0))
         return 0x08
 
@@ -138,7 +154,8 @@ class StepsOnRecordings(unittest.TestCase):
             io.regs.update({"032": 0x03, "101": 0xD0})  # what `stage` reads before the push
 
             def pushed(timeout_ms, read=io.read_interrupt):
-                io.regs.update({"032": 0x07, "101": 0xD8})
+                if not io.waiting:
+                    io.regs.update({"032": 0x07, "101": 0xD8})
                 return read(timeout_ms)
 
             io.read_interrupt = pushed
@@ -176,16 +193,21 @@ class StepsOnRecordings(unittest.TestCase):
 
     def test_the_holder_pushed_in_before_the_load_is_asked_for(self):
         """An owner's scanner, 2026-12-19: the holder went in between the start and the load. The stage is read with
-        the holder at the slot, the signal waits on the endpoint, and the load is the recording's."""
+        the holder at the slot, and the signal waits on the endpoint: the rollers did not take the holder by it in 5 of 13
+        loads, so it is let go, the person is asked to push the holder in again, and the load is the recording's."""
         with tempfile.TemporaryDirectory() as d:
             io = StageIo(OPEN1, COLD)
-            run = of135i.Run(io, Path(d), io.sleep, io.clock, say=lambda text: None, environ=TRIAL)
+            said = []
+            run = of135i.Run(io, Path(d), io.sleep, io.clock, say=said.append, environ=TRIAL)
             run.start()
+            io.waiting = [0x08, None]
             io.regs.update({**STARTED, "gpio": 0x01, "001": 0x22, "002": 0x78, "031": 0xF7, "032": 0x07, "101": 0xD8})
             io.state_gpio = 1
             self.assertEqual(of135i.stage(io.regs)[0], "started, holder in")
             r = run.load(5)
             self.assertIsNone(r["stopped"])
+            self.assertEqual(io.waiting, [])
+            self.assertIn("take the holder out and push it in again", said[-1])
             logs = sorted(Path(d).glob("usb-*.log"), key=lambda p: p.name.split("-")[-1])  # by step: the second may change between them
             logged = outs(trace_io.load(logs[1])) + outs(trace_io.load(logs[0]))
             recorded_items = trace_io.load(OPEN1)
@@ -305,7 +327,7 @@ class Left:
 
 
 class BringOut(unittest.TestCase):
-    """start.BringOut135i on a made-up scanner: on no recording."""
+    """start.BringOut135i on a made-up scanner; against the one recording of it: tests/test_135i_second.py."""
 
     def drive(self, io, d):
         return of135i.Run(io, Path(d), io.sleep, io.clock, say=lambda text: None, environ={models.TRIAL_VARIABLE: "out"}).out_()
@@ -412,6 +434,54 @@ class RollersMiss(unittest.TestCase):
                 self.assertEqual((io.regs[0x02], io.regs[0x32]), (0x08, 0x1D))     # as the owner's logs have it
             r = self.run_(io, d).load(1)
             self.assertEqual((r["stage_after"], io.feeds), ("loaded", 4))          # two that slipped, in and back
+
+    def test_after_a_scan_as_well(self):
+        """The load after a scan and its eject (load.Reload135i), whole or stopped: the rollers miss once."""
+        for low, before, after in ((0x10, 0xF8, 0xD8), (0x00, 0xE8, 0xC8)):
+            with self.subTest(low=low), tempfile.TemporaryDirectory() as d:
+                io = Slot(slips=1, r32=0x9F, r7d=0x00, r7e=0x36, r7f=0xB0)
+                io.low, io.kept = low, 0x98
+                self.assertEqual(of135i.stage(of135i.read_state(io))[0], "ejected")
+                with self.assertRaises(of135i.Stopped) as e:
+                    self.run_(io, d, "load,reload").load(1)
+                self.assertIn("rollers did not take", str(e.exception))
+                self.assertEqual(e.exception.report["stage_after"], "not taken in")
+                send = io.control_out
+                def moves(value, index, data, **allow):                            # bit 3 reads clear behind a load that went through
+                    if value == 0x83 and 0x0F in data[::2] and io.away:
+                        io.kept = 0x90
+                        io.regs[0x32] = io.regs[0x32] & ~0x08
+                    send(value, index, data, **allow)
+                io.control_out = moves
+                r = self.run_(io, d, "load,reload").load(1)
+                self.assertEqual((r["stage_after"], io.feeds), ("loaded", 3))
+                self.assertEqual((io.read_reg(0x32), io.read_reg(0x101)), (0x95, after))
+                self.assertTrue(of135i.loaded_again(of135i.read_state(io)))
+                self.assertEqual(io.regs[0x7E] << 8 | io.regs[0x7F], 14000)
+
+    def test_a_wait_that_runs_out_after_a_load_that_missed(self):
+        """After a scan and its eject: the loader's sensor is selected, nobody pushes; the next load starts from there."""
+        for low in (0x10, 0x00):
+            with self.subTest(low=low), tempfile.TemporaryDirectory() as d:
+                io = Slot(slips=1, r32=0x9F, r7d=0x00, r7e=0x36, r7f=0xB0)
+                io.low, io.kept = low, 0x98
+                with self.assertRaises(of135i.Stopped):
+                    self.run_(io, d, "load,reload").load(1)
+                for _ in range(2):
+                    with self.assertRaises(of135i.Stopped) as e:
+                        self.run_(io, d, "load,reload").load(1, wait=lambda io, seconds, found=None: False)
+                    self.assertIn("no insert signal", str(e.exception))
+                    self.assertEqual((e.exception.report["stage_after"], io.regs[0x32] & 0x02), ("not taken in", 0x02))
+                out = {**of135i.read_state(io), "032": io.regs[0x32] & ~0x04, "101": io.read_reg(0x101) & ~0x08}  # and with the holder taken out
+                self.assertEqual(of135i.stage(out)[0], "not taken in")
+                r = self.run_(io, d, "load,reload").load(1)
+                self.assertEqual(io.feeds, 3)
+                self.assertEqual(r["stopped"], None)
+
+    def test_a_start_puts_the_line_period_back(self):
+        """By it the state after a scan at 7200 dpi and its eject is told from a start's (load.on_scan_clock)."""
+        regs = dict(models.OF135I.profile.base_regs)
+        self.assertEqual((regs[0x7D], regs[0x7E], regs[0x7F]), (0x00, 0x75, 0x30))
 
     def test_a_holder_still_being_pushed_is_waited_for(self):
         with tempfile.TemporaryDirectory() as d:

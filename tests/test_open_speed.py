@@ -1,8 +1,9 @@
-"""A scan opened frame by frame (app/server.py: Scan._build, Densities, film_head, Scan.info before "ready", the cache
+"""A scan opened frame by frame (app/openscan.py: Scan._build, Densities, film_head, Scan.info before "ready", the cache
 written through a file of its own, the automatic turn after "ready"): the frames come one after another and are the
 same pictures and numbers as when all were made before anything was shown."""
 
 import http.client
+import io
 import json
 import sys
 import tempfile
@@ -18,9 +19,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 import orient  # noqa: E402
+import joins  # noqa: E402
+import openscan  # noqa: E402
+import scanner  # noqa: E402
 import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 from optiscan import frames  # noqa: E402
 from optiscan.picture import develop, negative  # noqa: E402
 
@@ -56,14 +60,14 @@ class Head(unittest.TestCase):
     """film_head and one frame at a time give the numbers develop.measure gives of all at once, to the last digit."""
 
     def one_by_one(self, pics, strip, positive):
-        head = server.film_head(pics, strip, positive)
+        head = openscan.film_head(pics, strip, positive)
         return {**head, "frames": [develop.measure([p], head, positive, auto=True)["frames"][0] for p in pics]}
 
     def test_a_negative_measured_on_its_own_pictures(self):
         pics = pictures()
         whole = develop.measure(pics, None, False, auto=True)
         self.assertEqual(json.dumps(self.one_by_one(pics, None, False)), json.dumps(whole))  # the order of the keys too: the meta is this text
-        self.assertEqual(server.film_head(pics, None, False)["frames"], [])
+        self.assertEqual(openscan.film_head(pics, None, False)["frames"], [])
 
     def test_a_negative_with_the_numbers_of_its_film(self):
         film = develop.measure(pictures(4, seed=8), None, False, auto=True)
@@ -76,13 +80,13 @@ class Head(unittest.TestCase):
         strip = {k: film[k] for k in ("low", "high", "balance", "exposure")}
         pics = pictures(2)
         self.assertEqual(json.dumps(self.one_by_one(pics, strip, True)), json.dumps(develop.measure(pics, strip, True, auto=True)))
-        self.assertIsNone(server.film_head(pics, None, True))  # measured on its own pictures: all at once
+        self.assertIsNone(openscan.film_head(pics, None, True))  # measured on its own pictures: all at once
 
     def test_on_threads_the_same(self):
         from concurrent.futures import ThreadPoolExecutor
         pics = pictures()
         with ThreadPoolExecutor(3) as pool:
-            self.assertEqual(json.dumps(server.film_head(pics, None, False, pool.map)), json.dumps(server.film_head(pics, None, False)))
+            self.assertEqual(json.dumps(openscan.film_head(pics, None, False, pool.map)), json.dumps(openscan.film_head(pics, None, False)))
 
 
 class Lazy(unittest.TestCase):
@@ -94,7 +98,7 @@ class Lazy(unittest.TestCase):
             time.sleep(0.1)
             return preview * 2
 
-        d = server.Densities(slow)
+        d = openscan.Densities(slow)
         d.offer(2, np.ones((4, 5, 3), np.float32))
         d.offer(1, np.ones((6, 7, 3), np.float32))
         self.assertEqual((sorted(d), len(d), 1 in d, 3 in d, d.shape(1)), ([1, 2], 2, True, False, (6, 7, 3)))
@@ -114,7 +118,7 @@ class Lazy(unittest.TestCase):
     def test_a_cache_file_is_whole_or_not_there(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "preview-1-p.npy"
-            server.keep_file(path, lambda fh: np.save(fh, np.arange(6)))
+            openscan.keep_file(path, lambda fh: np.save(fh, np.arange(6)))
             self.assertTrue(np.array_equal(np.load(path), np.arange(6)))
 
             def broken(fh):
@@ -122,14 +126,14 @@ class Lazy(unittest.TestCase):
                 raise OSError("disk full")
 
             with self.assertRaises(OSError):
-                server.keep_file(path, broken)
+                openscan.keep_file(path, broken)
             self.assertTrue(np.array_equal(np.load(path), np.arange(6)))  # the file of before, not half of the new one
             self.assertEqual([p.name for p in Path(tmp).iterdir()], ["preview-1-p.npy"])
 
     def test_threads_by_the_size_of_a_frame(self):
-        self.assertEqual(server.workers(1.0), min(4, server.os.cpu_count() or 2))
-        self.assertEqual(server.workers(server.OPEN_MEMORY), 1)
-        self.assertEqual(server.workers(10 * server.OPEN_MEMORY), 1)
+        self.assertEqual(openscan.workers(1.0), min(4, openscan.os.cpu_count() or 2))
+        self.assertEqual(openscan.workers(openscan.OPEN_MEMORY), 1)
+        self.assertEqual(openscan.workers(10 * openscan.OPEN_MEMORY), 1)
 
 
 class Opened(unittest.TestCase):
@@ -140,22 +144,89 @@ class Opened(unittest.TestCase):
         self.folder = self.scans / "film"
         self.folder.mkdir(parents=True)
         (self.folder / "pass.raw").write_bytes(small_pass())
-        (self.folder / server.CUT_FILE).write_text(json.dumps({"windows": WINDOWS}))
-        p = mock.patch.object(server, "SCANS", self.scans)
+        (self.folder / joins.CUT_FILE).write_text(json.dumps({"windows": WINDOWS}))
+        p = mock.patch.object(scanner, "SCANS", self.scans)
         p.start()
         self.addCleanup(p.stop)
 
     def as_before(self, mirror=False):
         """(previews, numbers, densities) made the way a scan was opened before: one frame after another, the numbers of all at once."""
         data = np.frombuffer(small_pass(), dtype="<u2").reshape(-1, W, 3)
-        gains = server.stripes.gains(data, 3600)
+        gains = openscan.stripes.gains(data, 3600)
         previews = [negative.binned(negative.window(data, *w, 3600, mirror, gains), 3) for w in WINDOWS]
-        numbers = server.strip_numbers(data, WINDOWS, 3600, mirror, gains, previews)
+        numbers = openscan.strip_numbers(data, WINDOWS, 3600, mirror, gains, previews)
         return previews, numbers, [develop.density(p, numbers, n) for n, p in enumerate(previews, 1)]
+
+    def opened(self):
+        scan = openscan.Scan(self.folder, False)
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            scan.load()
+        self.assertIsNone(scan.error)
+        return scan
+
+    def test_a_cache_that_cannot_be_read_is_made_again(self):
+        """Files an earlier version wrote in place, or a disk that lost them: a scan opened with any of them broken is
+        the scan opened without a cache."""
+        first = self.opened()
+        numbers, windows = json.dumps(first.numbers), first.windows
+        files = {name: (first.cache / name).read_bytes() for name in (f"meta-{first.ktag()}.json", f"preview-2-{first.tag()}.npy", "gains.npy",
+                                                                     first.strip_path().name)}
+        for name, whole in files.items():
+            for what, data in (("empty", b""), ("cut short", whole[: len(whole) // 2]), ("something else", b"[1, 2, 3]")):
+                with self.subTest(name, what=what):
+                    (first.cache / name).write_bytes(data)
+                    scan = self.opened()
+                    self.assertTrue(scan.ready)
+                    self.assertEqual((json.dumps(scan.numbers), scan.windows), (numbers, windows))
+                    self.assertEqual((first.cache / name).read_bytes(), whole)  # made again, the same
+        meta = first.cache / f"meta-{first.ktag()}.json"
+        kept = json.loads(meta.read_text())
+        for what, change in (("a frame without numbers", {"numbers": {**kept["numbers"], "frames": kept["numbers"]["frames"][:2]}}),
+                             ("numbers of nothing", {"numbers": None}), ("no dpi", {"dpi": None})):
+            with self.subTest(what):
+                doc = {**kept, **change}
+                meta.write_text(json.dumps({k: v for k, v in doc.items() if v is not None or k == "numbers"}))
+                self.assertEqual(json.dumps(self.opened().numbers), numbers)
+
+    def test_edits_that_cannot_be_read_are_put_aside(self):
+        for text in ("", '{"frames": {"1": ', "[]"):
+            with self.subTest(text):
+                (self.folder / "edit.json").write_text(text)
+                scan = self.opened()
+                self.assertEqual(scan.edits, {})
+                aside = list(self.folder.glob("edit-unreadable-*.json"))
+                self.assertEqual([p.read_text() for p in aside], [text])
+                aside[0].unlink()
+                self.assertFalse((self.folder / "edit.json").exists())
+
+    def test_a_scan_that_cannot_be_opened_says_so_instead_of_not_yet(self):
+        class Ask(server.Handler):
+            def __init__(self):  # no socket: the answers are taken
+                self.said = None
+
+            def json(self, obj, code=200):
+                self.said = code, obj
+
+        def answer(method, *path):
+            ask = Ask()
+            (ask.cut_route(method, list(path[1:])) if path[0] == "cut" else ask.not_ready(server.Handler.scan))
+            return ask.said
+
+        scan = openscan.Scan(self.folder, False)
+        with mock.patch.object(server.Handler, "scan", scan):
+            self.assertEqual(answer("GET", "strip")[0], 503)  # not begun: asked again
+            with mock.patch.object(openscan.Scan, "_load", side_effect=MemoryError("no room")), mock.patch("traceback.print_exc"):
+                scan.load()
+            self.assertEqual(answer("GET", "strip"), (500, {"error": "MemoryError: no room"}))
+            self.assertEqual(answer("DELETE", "cut"), (500, {"error": "MemoryError: no room"}))
+            self.assertEqual(scan.info()["error"], "MemoryError: no room")
+            scan.dropped = True  # given up for a newer cut, which takes its place in a moment
+            self.assertEqual(answer("GET", "strip")[0], 503)
+            self.assertIsNone(scan.info()["error"])
 
     def test_the_scan_is_the_same_as_made_all_at_once(self):
         previews, numbers, densities = self.as_before()
-        scan = server.Scan(self.folder, False)
+        scan = openscan.Scan(self.folder, False)
         scan.load()
         self.assertIsNone(scan.error)
         self.assertTrue(scan.ready)
@@ -174,7 +245,7 @@ class Opened(unittest.TestCase):
         self.assertEqual([(f["width"], f["height"]) for f in info["frames"]], [(d.shape[1], d.shape[0]) for d in densities])
         # opened again from the cache: the same pictures, each developed only when it is asked for
         with mock.patch.object(develop, "density", wraps=develop.density) as made:
-            again = server.Scan(self.folder, False)
+            again = openscan.Scan(self.folder, False)
             again.load()
             self.assertTrue(again.ready)
             self.assertEqual(made.call_count, 0)
@@ -210,7 +281,7 @@ class Opened(unittest.TestCase):
             finally:
                 c.close()
 
-        scan = server.Scan(self.folder, False)
+        scan = openscan.Scan(self.folder, False)
         with mock.patch.object(develop, "measure", measure), mock.patch.object(server.Handler, "scan", scan):
             worker = threading.Thread(target=scan.load)
             worker.start()
@@ -249,15 +320,15 @@ class Opened(unittest.TestCase):
 
     def test_a_scan_below_3600_is_measured_all_at_once(self):
         with mock.patch.object(server.frames, "dpi_of", return_value=1800):
-            scan = server.Scan(self.folder, False)
-            with mock.patch.object(server, "film_head", side_effect=AssertionError("asked for")):
+            scan = openscan.Scan(self.folder, False)
+            with mock.patch.object(openscan, "film_head", side_effect=AssertionError("asked for")):
                 scan.load()
         self.assertIsNone(scan.error)
         self.assertEqual([f["number"] for f in scan.info()["frames"]], [1, 2, 3])
 
     # ---- the automatic turn after the scan is shown ----
     def turning(self, turn=90):
-        return (mock.patch.object(server, "AUTO_TURN", True), mock.patch.object(server, "auto_turn_chosen", return_value=True),
+        return (mock.patch.object(openscan, "AUTO_TURN", True), mock.patch.object(openscan, "auto_turn_chosen", return_value=True),
                 mock.patch.object(orient, "available", return_value=True), mock.patch.object(orient, "turn", return_value=(turn, 0.99)))
 
     def test_in_the_background_the_scan_is_ready_before_its_frames_are_turned(self):
@@ -269,8 +340,8 @@ class Opened(unittest.TestCase):
             return 90, 0.99
 
         a, b, c, _ = self.turning()
-        with a, b, c, mock.patch.object(orient, "turn", turn), mock.patch.object(server, "BACKGROUND", True), mock.patch.object(server.Scan, "table_jpg", return_value=b""):
-            scan = server.Scan(self.folder, False)
+        with a, b, c, mock.patch.object(orient, "turn", turn), mock.patch.object(openscan, "BACKGROUND", True), mock.patch.object(openscan.Scan, "table_jpg", return_value=b""):
+            scan = openscan.Scan(self.folder, False)
             scan.load()
             try:
                 self.assertTrue(scan.ready)
@@ -296,7 +367,7 @@ class Opened(unittest.TestCase):
         self.assertEqual([p.name for p in scan.cache.iterdir() if p.name.endswith(".tmp")], [])
 
     def test_a_frame_edited_before_the_scan_was_ready_is_not_turned(self):
-        scan = server.Scan(self.folder, False)
+        scan = openscan.Scan(self.folder, False)
         self.assertEqual(scan.touched, set())  # from the start: a frame is shown, and can be edited, before `ready`
         scan.windows, scan.dpi = [tuple(w) for w in WINDOWS], 3600
         scan.put_frame_settings(2, {"brightness": 2.0}, 0)
@@ -308,7 +379,7 @@ class Opened(unittest.TestCase):
         self.assertIsNone(scan.touched)  # the turn has ended: nothing more to leave alone
 
     def test_a_save_that_has_not_heard_of_the_turn_keeps_it(self):
-        scan = server.Scan(self.folder, False)
+        scan = openscan.Scan(self.folder, False)
         scan.load()
         a, b, c, d = self.turning(270)
         with a, b, c, d:
@@ -331,7 +402,7 @@ class Opened(unittest.TestCase):
     def test_without_background_work_the_frames_are_turned_before_ready(self):
         a, b, c, d = self.turning(180)
         with a, b, c, d:
-            scan = server.Scan(self.folder, False)
+            scan = openscan.Scan(self.folder, False)
             scan.load()
         self.assertEqual([scan.settings(n)["rotation"] for n in (1, 2, 3)], [180, 180, 180])
         self.assertEqual((scan.info()["turning"], scan.info()["turned"]), (False, [1, 2, 3]))
@@ -344,22 +415,21 @@ class Opened(unittest.TestCase):
         old.write_bytes(b"half")
         new.write_bytes(b"half")  # another opening may be writing it now
         os.utime(old, (time.time() - 3600, time.time() - 3600))
-        scan = server.Scan(self.folder, False)
+        scan = openscan.Scan(self.folder, False)
         scan.load()
         self.assertIsNone(scan.error)
         self.assertEqual((old.exists(), new.exists()), (False, True))
 
     def test_the_turn_by_the_button_and_a_scan_handed_on_wait_for_the_turn_at_work(self):
-        text = (ROOT / "app" / "server.py").read_text()
-        self.assertIn("self.settled()", text.split("def turn_upright(")[1].split("if undo:")[0])
-        handed = text.split("def handed_scan(")[1].split("def raw_crop(")[0]
+        self.assertIn("self.settled()", (ROOT / "app" / "openscan.py").read_text().split("def turn_upright(")[1].split("if undo:")[0])
+        handed = (ROOT / "app" / "server.py").read_text().split("def handed_scan(")[1].split("def raw_crop(")[0]
         self.assertIn("shown.settled()", handed)
         self.assertIn("scan.settled()", handed)
         page = (ROOT / "app" / "static" / "main.js").read_text()
         self.assertIn("scan.turning || (early && scan.turned?.length)", page)  # a turn that ended before the page saw "ready"
 
     def test_an_export_waits_for_the_turn_at_work(self):
-        scan = server.Scan(self.folder, False)
+        scan = openscan.Scan(self.folder, False)
         scan.load()
         scan.settled(5)  # nothing at work: at once
         scan.turning = True
@@ -368,7 +438,7 @@ class Opened(unittest.TestCase):
         scan.settled(5)
         self.assertFalse(scan.turning)
         self.assertLess(time.time() - began, 3)
-        self.assertIn("scan.settled()", (ROOT / "app" / "server.py").read_text().split('if parts[1:] == ["export"] and method == "POST":')[1][:200])
+        self.assertIn("scan.settled()", (ROOT / "app" / "server.py").read_text().split("def export(self, scan")[1][:200])
 
 
 class Page(unittest.TestCase):
@@ -380,7 +450,7 @@ class Page(unittest.TestCase):
         self.assertNotIn("setTimeout(r, 700)", main)
         self.assertIn("Promise.all([2, 3].map(level))", main)
         self.assertIn("Promise.all([0, 1].map(level))", main)
-        self.assertIn("?was=", main)
+        self.assertIn("&was=", main)
         self.assertLess(main.index("await entry.whole;"), main.index("for (const m of [n + 1, n - 1])"))  # the neighbours after the whole frame
         scanner_js = (ROOT / "app" / "static" / "scanner.js").read_text()
         self.assertNotIn("setTimeout(r, 400)", scanner_js)

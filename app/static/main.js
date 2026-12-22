@@ -7,14 +7,15 @@ import { createDetail } from "./detail.js";
 import { count, noteOf, paint } from "./histogram.js";
 import { pref, setPref } from "./prefs.js";
 import { action } from "./settings.js";
-import { clampPatch, clean, CURVES, curveTable, displayed, fullText, geometry, hitSector, isIdentity, modeText, mono, slide, normalizeCmy, panPatch, patchAtScale, PATCH_SIZE, RANGES, rangeDelta, scaleOf, sectorSettings, shownRect, sourceUv, zoomPatch } from "./ring.js";
+import { clampPatch, clean, CURVES, curveTable, displayed, fullText, geometry, hitSector, isIdentity, modeText, mono, slide, normalizeCmy, panPatch, patchAtScale, PATCH_SIZE, RANGES, rangeDelta, scaleOf, sectorSettings, shownRect, sourceUv, TILE_ROUND, zoomPatch } from "./ring.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("gl");
 const STEPS = [2.5, 5, 10, 20];
 const DETAIL = ["sharpen", "grain", "microcontrast"];
 const ZOOMS = [0.25, 0.5, 1];  // the scale buttons: screen pixels for a pixel of the full-size frame
-const state = { scan: null, frame: 1, settings: {}, mode: "colour", step: STEPS.includes(pref("step")) ? pref("step") : 10, cells: true, layout: pref("layout") === "ring" ? "ring" : "tiles", view: "whole", range: "all", dprev: "off", preview: "display", hover: -1, lod: -1, plain: false };
+const LAYOUTS = ["large", "tiles", "ring"];  // ring.js geometry()
+const state = { scan: null, frame: 1, settings: {}, mode: "colour", step: STEPS.includes(pref("step")) ? pref("step") : 10, cells: true, layout: LAYOUTS.includes(pref("layout")) ? pref("layout") : "large", view: "whole", range: "all", dprev: "off", preview: "display", hover: -1, lod: -1, plain: false };
 const textures = new Map(); // frame number -> {tex, promise}
 let renderer, detailView, geom, redrawPending = false, saveTimer = 0, version = Date.now();
 const dirty = new Set();
@@ -47,7 +48,12 @@ function setFilm(to) {
   setPref("film", film);
   fetch("/api/film", { method: "POST", body: JSON.stringify({ film }) })
     .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
-    .then((said) => { if (said.anew) location.reload(); })  // a positive has its own numbers: the server opens the scan anew
+    .then((said) => {
+      if (said.anew) { location.reload(); return; }  // a positive has its own numbers: the server opens the scan anew
+      version = Date.now();  // the small pictures are developed as this film from now on
+      for (const f of state.scan?.frames || []) refreshThumb(f.number);
+      window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: state.frame, saved: true } }));
+    })
     .catch(() => { $("message").textContent = "The server did not take the kind of film"; });
   showBw();
   if (!state.scan?.ready) return;
@@ -70,10 +76,33 @@ const frameInfo = () => state.scan.frames[state.frame - 1];
 const sectors = () => state.scan.sectors[state.mode];
 
 // ---------- drawing: only when something changed ----------
+// Another window of the editor is shown: nothing is drawn, and no picture of a frame is asked for (bring).
+const hidden = () => !canvas.clientWidth;
 function requestRedraw() {
   if (redrawPending) return;
   redrawPending = true;
   requestAnimationFrame(() => { redrawPending = false; draw(); });
+}
+
+// The picture on the canvas gives way to the next one in `ms`, not at once; `from`: the next one comes flying from there.
+function pass(ms, from = null) {
+  if (calm?.matches || state.still || !renderer || !geom) return;
+  renderer.keep();
+  state.passing = { at: performance.now(), ms, from };
+  requestRedraw();
+}
+// What the canvas takes from the look the page has (look.css): the colour of the outline of the cell under the
+// pointer, and round or square corners.
+const lookNow = { of: null, accent: [1, 0.84, 0.04], round: TILE_ROUND };
+function pageLook() {
+  const now = document.documentElement.dataset.look || "";
+  if (now !== lookNow.of) {
+    const css = getComputedStyle(document.documentElement), v = css.getPropertyValue("--accent-rgb").split(",").map((c) => +c / 255);
+    lookNow.of = now;
+    if (v.length === 3 && v.every(Number.isFinite)) lookNow.accent = v;
+    lookNow.round = parseFloat(css.getPropertyValue("--radius")) === 0 ? 0 : TILE_ROUND;
+  }
+  return lookNow;
 }
 
 // The canvas output: 0 sRGB, 1 Display P3 (a wide-gamut buffer), 2 the sRGB burn shown in a P3 buffer ("proof").
@@ -153,10 +182,13 @@ function fineFor() {
 function draw() {
   if (!state.scan || !state.scan.ready) return;
   const entry = textures.get(state.frame);
-  if (!entry || !entry.tex) return;
+  if (!entry || !entry.tex || hidden()) return;
   const t0 = performance.now();
   const dpr = canvas.width / canvas.clientWidth;
   const s = look(cur()), info = frameInfo(), scan = state.scan;
+  // another frame, turn, layout, view or step: the new picture comes over the one on the screen, not in its place at once
+  const scene = [scan.name, state.frame, s.rotation, state.layout, state.cells, state.plain, state.view, state.mode, state.step, state.range, state.preview, film].join();
+  if (scene !== state.scene) { if (state.scene) pass(FADE); state.scene = scene; }
   const [dw, dh] = displayed(info, s.rotation);
   geom = layout();
   const cmy = new Float32Array(27), br = new Float32Array(9), con = new Float32Array(9);
@@ -168,21 +200,16 @@ function draw() {
   sectors().forEach((sec, k) => put(k, look(sectorSettings(cur(), sec, state.step, state.range))));
   put(8, s);
   const f = geom.frame, off = new Float32Array(16);
-  // A chosen tile slides to the middle, a step over the board: the board starts moved so that the new middle stands
-  // where the tile was, sets off and arrives gently, and the tiles round the chosen one are shaded on the way and
-  // come up again as it arrives (gl.js lays the board again round itself, so the place it leaves is not empty).
-  let shift = [0, 0], dim = 0;
-  if (state.sliding && geom.tiles) {
-    const t = Math.min(1, (t0 - state.sliding.at) / SLIDE), e = 1 - t * t * t * (t * (6 * t - 15) + 10);
-    const u = Math.min(1, Math.max(0, (t - 0.5) / 0.5));
-    shift = [state.sliding.from[0] * e * dpr, state.sliding.from[1] * e * dpr];
-    dim = 1 - u * u * (3 - 2 * u);
-    if (t < 1) requestRedraw(); else state.sliding = null;
+  // A chosen tile flies to the middle, growing to its size there if it is a small one, and the others give way to their
+  // new corrections meanwhile; any other change of the whole picture (another frame, layout, step) is a short fade.
+  let fly = null, mix = 1;
+  if (state.passing) {
+    const t = Math.min(1, Math.max(0, (t0 - state.passing.at) / state.passing.ms)), e = 1 - t * t * t * (t * (6 * t - 15) + 10);
+    mix = 1 - e;
+    if (state.passing.from && geom.tiles) fly = [state.passing.from[0] * e * dpr, state.passing.from[1] * e * dpr, 1 - (1 - geom.k) * e];
+    if (t < 1) requestRedraw(); else { state.passing = null; fly = null; mix = 1; }
   }
-  // the dots of the corrections' colours travel with their tiles, shaded as they are
-  const tags = $("cell-tags");
-  tags.style.transform = shift[0] || shift[1] ? `translate(${shift[0] / dpr}px, ${shift[1] / dpr}px)` : "";
-  tags.style.opacity = dim ? 1 - 0.7 * dim : "";
+  $("cell-tags").classList.toggle("away", !!fly);  // the dots lie over the canvas: not over the tile that flies
   geom.off.forEach((o, k) => off.set([o[0] * dpr, o[1] * dpr], k * 2));
   const [u0, v0] = sourceUv(s.rotation, 0, 0);
   const [ux, vx] = sourceUv(s.rotation, 1 / f.w, 0), [uy, vy] = sourceUv(s.rotation, 0, 1 / f.h);
@@ -190,8 +217,8 @@ function draw() {
     tex: entry.tex, frame: { x: f.x * dpr, y: f.y * dpr, w: f.w * dpr, h: f.h * dpr },
     dx: [(ux - u0) / dpr, (vx - v0) / dpr], dy: [(uy - u0) / dpr, (vy - v0) / dpr],
     sq: [geom.sc[0] * dpr, geom.sc[1] * dpr, geom.hw * dpr, geom.hh * dpr], r0: geom.r0 * dpr, off, gap: geom.gap * dpr, n: geom.n,
-    lod: state.lod, px: dpr, rot: s.rotation, cells: geom.cells, tiles: !!geom.tiles, tile: [(geom.tw || 0) / 2 * dpr, (geom.th || 0) / 2 * dpr], slide: shift, dim, fine: fineFor(),
-    area: [geom.ahw * dpr, geom.ahh * dpr], period: [(2 * geom.hw + geom.gap) * dpr, (2 * geom.hh + geom.gap) * dpr],
+    lod: state.lod, px: dpr, rot: s.rotation, cells: geom.cells, tiles: !!geom.tiles, tile: [(geom.tw || 0) / 2 * dpr, (geom.th || 0) / 2 * dpr], fine: fineFor(),
+    side: [(geom.sw || 0) / 2 * dpr, (geom.sh || 0) / 2 * dpr], scale: geom.k || 1, round: pageLook().round * dpr, fly, mix, accent: pageLook().accent,
     hover: state.hover, cmy, br, con, rd, curved: uploadCurves(s),
     out: outputMode(), toP3: new Float32Array(scan.colour.to_p3.flat()), lumaS: scan.colour.luma_srgb, lumaP3: scan.colour.luma_p3, sat: s.saturation, exposure: scan.strip.exposure, black: info.black, white: info.white,
     pivot: info.pivot, range: scan.strip.range, purity: scan.strip.purity,
@@ -233,6 +260,7 @@ function resize() {
   if (canvas.width === w && canvas.height === h) return;  // setting the size clears the canvas: only when it changed
   canvas.width = w;
   canvas.height = h;
+  state.passing = null;  // the picture kept for it is of the old size
   requestRedraw();
 }
 
@@ -295,13 +323,35 @@ function loadFrame(n) {
 }
 
 async function show(n) {
+  if (between) return;
   n = Math.min(state.scan.frames.length, Math.max(1, n));
   state.frame = n;
   undo = null;
-  $("message").textContent = textures.get(n)?.tex ? "" : "Loading frame…";
   updateUi();
   window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n } }));
-  const entry = await loadFrame(n);
+  await bring(n);
+}
+// A film fed by hand: a new frame that shows more of the film's base changes how the ones before it look. Said once, in
+// Edit, for the opening of the scan it happened in (Scan.info "base").
+const BASE_TOLD = "optiscan-base-told", baseKey = () => `${state.scan?.name} ${state.scan?.base?.frames?.length}`;
+function baseNote() {
+  // the automatic turn keeps the settings of a frame too: only one the person corrected is named
+  const own = (s) => s && JSON.stringify(clean(s)) !== JSON.stringify(clean({ patch: s.patch, rotation: s.rotation }));
+  const base = state.scan?.base, mine = (base?.edited || []).filter((n) => own(state.settings[n])).map((n) => label(n));
+  const says = base?.note && sessionStorage.getItem(BASE_TOLD) !== baseKey() ? base.note : "";
+  $("base-note").textContent = says && mine.length ? `${says} Look again at your corrections of frame${mine.length > 1 ? "s" : ""} ${mine.join(", ")}.` : says;
+  $("base-note").hidden = !says;
+}
+// The picture of frame n onto the canvas: when the frame is chosen, and when the Edit window is shown again.
+async function bring(n) {
+  if (hidden()) { $("message").textContent = ""; return; }
+  if (!$("base-note").hidden) sessionStorage.setItem(BASE_TOLD, baseKey());
+  $("message").textContent = "";
+  const late = textures.get(n)?.tex ? 0 : setTimeout(() => { if (state.frame === n) $("message").textContent = "Loading frame…"; }, 300);  // said only when it takes long
+  let entry;
+  try { entry = await loadFrame(n); }
+  catch (e) { if (state.frame === n) $("message").textContent = e.message; return; }
+  finally { clearTimeout(late); }
   if (state.frame !== n) return;
   $("message").textContent = "";
   requestRedraw();
@@ -317,13 +367,31 @@ async function show(n) {
 let undo = null;
 function undoLast() {
   const { before } = undo;
-  for (const n of Object.keys(before).map(Number)) if (JSON.stringify(before[n]) !== JSON.stringify(state.settings[n])) { state.settings[n] = before[n]; dirty.add(n); }
+  for (const n of Object.keys(before).map(Number)) if (JSON.stringify(before[n]) !== JSON.stringify(state.settings[n])) { state.settings[n] = { ...before[n], patch: state.settings[n].patch }; dirty.add(n); onlyPlace.delete(n); }  // the place looked at stays
   changed(true);  // saves them and draws the frame the same way as any edit
   undo = null;
   updateUi();
 }
+// Moving and zooming the view is kept with the frame like its corrections, but is not one of them: the step back stays,
+// and the frame's small pictures are not made again.
+const onlyPlace = new Set();
+function moved() {
+  const kept = undo, only = onlyPlace.has(state.frame) || !dirty.has(state.frame);
+  changed();
+  if (only) onlyPlace.add(state.frame);
+  if (kept) { undo = kept; updateUi(); }
+}
+// From the moment the server opens another scan (or cuts this one anew) until its first frames are here, the page still
+// shows the old ones: a correction made then would be written to the new scan's frame of that number. None is taken.
+let between = false;
+function apart(on) {
+  between = on;
+  $("app").classList.toggle("switching", on);
+}
 function changed(flush = false) {
+  if (between) return;
   undo = null;
+  onlyPlace.delete(state.frame);
   state.settings[state.frame] = clean(cur());
   dirty.add(state.frame);
   $("saved").textContent = "Saving…";
@@ -343,12 +411,17 @@ function save() {
 }
 
 async function send() {
-  const todo = [...dirty];
+  const todo = [...dirty], looks = todo.filter((n) => !onlyPlace.delete(n)), open = state.scan;
   dirty.clear();
   try {
     await Promise.all(todo.map(async (n) => {
       const turn = state.settings[n].rotation, was = known[n];
-      const r = await fetch(`/api/frame/${n}/settings${was == null ? "" : `?was=${was}`}`, { method: "PUT", body: JSON.stringify(state.settings[n]) });
+      let r, tries = 0;
+      do {  // 503: the frames are being cut again, or the scan is only just opened
+        if (tries) await new Promise((ok) => setTimeout(ok, 150));
+        r = await fetch(`/api/frame/${n}/settings?scan=${encodeURIComponent(open.name)}${was == null ? "" : `&was=${was}`}`, { method: "PUT", body: JSON.stringify(state.settings[n]) });
+      } while (r.status === 503 && state.scan === open && ++tries < 200);
+      if (r.status === 409) return;  // another scan is open by now: the correction was of a frame no longer there
       if (!r.ok) throw new Error(String(r.status));
       const kept = (await r.json()).rotation;  // not the turn sent: the server had turned the frame, and the page had not heard
       if (kept == null) return;
@@ -364,10 +437,10 @@ async function send() {
     return;
   }
   if (!dirty.size) $("saved").textContent = "Saved";
-  version = Date.now();
-  for (const n of todo) {
+  if (looks.length) version = Date.now();
+  for (const n of looks) {
     refreshThumb(n);
-    window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n } }));
+    window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n, saved: true } }));  // saved: not chosen just now
   }
 }
 
@@ -472,13 +545,20 @@ function buildControls() {
   buildCanvasInput();
   buildKeys();
   window.addEventListener("blur", () => { held = null; });
-  window.addEventListener("resize", () => { resize(); updateNavigator(); detailView.request(); });
+  window.addEventListener("resize", () => {  // tabs.js sends it too, when a window of the editor is shown
+    resize();
+    if (hidden()) { state.scene = ""; return; }  // shown again: no fade from the picture of before
+    updateNavigator();
+    detailView.request();
+    if (state.scan?.ready && !textures.get(state.frame)?.tex) bring(state.frame).catch((e) => { $("message").textContent = String(e); });
+    else requestRedraw();
+  });
 }
 
 // The keys, each an action the settings window lists and the person can move to another key or switch off.
 // The step keys: a short press sets the step; a key held down sets it only while it is held (for a look at a
 // finer or a coarser step, or a click or two with it) and the step from before comes back.
-const SLIDE = 420;  // ms a chosen tile takes to reach the middle
+const FLY = 320, FADE = 160;  // ms a chosen tile takes to reach the middle; ms of any other change of the whole picture
 const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 const HOLD = 350;  // ms: longer than this is holding
 let held = null;   // {step, before, at}
@@ -496,19 +576,20 @@ function stepKey(step, down) {
 }
 function buildKeys() {
   const click = (selector) => () => document.querySelector(selector)?.click();
+  const here = (f) => () => { if (!hidden()) f(); };  // what is seen in Edit only: pressed in another window it would change this one unseen
   const other = (id, now) => () => [...document.querySelectorAll(`#${id} button`)].find((b) => b.dataset.v !== String(now()))?.click();
   action("frame-next", "Next frame", "ArrowRight", () => show(state.frame + 1), { repeat: true });
   action("frame-prev", "Previous frame", "ArrowLeft", () => show(state.frame - 1), { repeat: true });
-  STEPS.forEach((v, i) => action(`step-${v}`, `Step ${v} (held: only while held)`, `Digit${i + 1}`, () => stepKey(v, true), { up: () => stepKey(v, false) }));
-  action("plain", "Plain look, no cells", "Space", () => setPlain(!state.plain));
-  action("fit", "Whole frame", "Digit0", () => setView("whole"));
-  ZOOMS.forEach((z) => action(`zoom-${z * 100}`, `Zoom ${z * 100} %`, z === 1 ? "KeyZ" : "", () => setScale(z)));
-  action("cells", "Cells on or off", "KeyC", click("#cells"));
-  action("layout", "Tiles or ring", "KeyT", other("layout", () => state.layout));
+  STEPS.forEach((v, i) => action(`step-${v}`, `Step ${v} (held: only while held)`, `Digit${i + 1}`, here(() => stepKey(v, true)), { up: () => stepKey(v, false) }));
+  action("plain", "Plain look, no cells", "Space", here(() => setPlain(!state.plain)));
+  action("fit", "Whole frame", "Digit0", here(() => setView("whole")));
+  ZOOMS.forEach((z) => action(`zoom-${z * 100}`, `Zoom ${z * 100} %`, z === 1 ? "KeyZ" : "", here(() => setScale(z))));
+  action("cells", "Cells on or off", "KeyC", here(click("#cells")));
+  action("layout", "Next layout of the cells", "KeyT", here(() => click(`#layout [data-v="${LAYOUTS[(LAYOUTS.indexOf(state.layout) + 1) % LAYOUTS.length]}"]`)()));
   action("bw", "Black and white film on or off", "", () => setFilm(bw ? "colour" : "bw"));
-  action("mode", "Colour or tone steps", "KeyM", other("mode", () => state.mode));
-  for (const r of RANGES) action(`range-${r}`, `Range: ${r}`, "", click(`#range button[data-v="${r}"]`));
-  action("range-all", "Range: all", "", click('#range button[data-v="all"]'));
+  action("mode", "Colour or tone steps", "KeyM", here(other("mode", () => state.mode)));
+  for (const r of RANGES) action(`range-${r}`, `Range: ${r}`, "", here(click(`#range button[data-v="${r}"]`)));
+  action("range-all", "Range: all", "", here(click('#range button[data-v="all"]')));
   action("rotate-left", "Rotate left", "BracketLeft", click("#rot-left"));
   action("rotate-right", "Rotate right", "BracketRight", click("#rot-right"));
   action("reset", "Reset frame", "", click("#reset"));
@@ -527,13 +608,13 @@ function updateGuides(s) {
   wheel.style.display = shown && colour ? "" : "none";
   if (!shown) return;
   const hue = (sec) => (colour ? `hsl(${sec.angle} 85% 55%)` : `hsl(0 0% ${50 + 30 * sec.brightness}%)`);
-  const key = [state.mode, bw, geom.tiles, geom.tw, geom.th, geom.sc, geom.off].join();
+  const key = [state.mode, bw, geom.tiles, geom.sw, geom.sh, geom.sc, geom.off].join();
   if (key !== guidesFor) {
     guidesFor = key;
     if (geom.tiles) {
       const dot = (o, fill) => {
         const el = document.createElement("i");
-        Object.assign(el.style, { background: fill, left: `${geom.sc[0] + o[0] - geom.tw / 2 + 7}px`, top: `${geom.sc[1] + o[1] - geom.th / 2 + 7}px` });
+        Object.assign(el.style, { background: fill, left: `${geom.sc[0] + o[0] - geom.sw / 2 + 8}px`, top: `${geom.sc[1] + o[1] - geom.sh / 2 + 8}px` });
         return el;
       };
       tags.replaceChildren(...secs.map((sec, k) => dot(geom.off[k], hue(sec))));
@@ -566,7 +647,7 @@ function updateNavigator() {
   const s = cur();
   const [dw, dh] = displayed(frameInfo(), s.rotation);
   // the longer side of the frame is `most` pixels: the navigator stays in its corner
-  const most = Math.max(110, Math.min(180, canvas.clientWidth * 0.17));
+  const most = Math.max(96, Math.min(180, canvas.clientWidth * 0.14));
   const nw = (most * dw) / Math.max(dw, dh), nh = (most * dh) / Math.max(dw, dh);
   Object.assign($("navigator").style, { width: `${nw}px`, height: `${nh}px` });
   // the marker is the place the view shows, in navigator pixels. Zoom with cells: the circle, `size` of the
@@ -576,6 +657,7 @@ function updateNavigator() {
   const turned = s.rotation % 180, [fcols, frows] = frameInfo().full;
   let mw = 0, mh = 0, round = false;
   const show = state.plain || state.dprev === "fit" ? false : state.dprev === "100" || state.view === "zoom";
+  $("navigator").classList.toggle("away", !show);
   if (show && geom) {
     if (state.dprev === "100") {
       const c = detailView.crop();
@@ -597,7 +679,7 @@ function buildNavigator() {
   const move = (e) => {
     const r = nav.getBoundingClientRect(), s = cur();
     s.patch = clampPatch(geom, [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, s.patch[2]]);
-    changed();
+    moved();
   };
   nav.addEventListener("pointerdown", (e) => { nav.setPointerCapture(e.pointerId); ensureZoom(); move(e); });
   nav.addEventListener("pointermove", (e) => { if (nav.hasPointerCapture(e.pointerId)) move(e); });
@@ -607,7 +689,7 @@ function buildNavigator() {
     ensureZoom();
     const s = cur(), size = s.patch[2] * Math.exp(-e.deltaY * 0.002);
     s.patch = clampPatch(geom, [s.patch[0], s.patch[1], Math.min(PATCH_SIZE[1], Math.max(PATCH_SIZE[0], size))]);
-    changed();
+    moved();
   }, { passive: false });
 }
 
@@ -632,7 +714,7 @@ function setScale(scale) {
   ensureZoom();
   geom = layout();  // the layout may have changed since the last draw
   cur().patch = patchAtScale(geom, cur().patch, fullWidth(), pixelRatio(), scale);
-  changed();
+  moved();
 }
 function ensureZoom() {
   if (state.view === "zoom") return;
@@ -663,8 +745,7 @@ function buildCanvasInput() {
     const s = cur();
     s.patch = panPatch(geom, s.patch, e.offsetX - down.lx, e.offsetY - down.ly);
     down.lx = e.offsetX; down.ly = e.offsetY;
-    changed();
-    draw();
+    moved();
   });
   canvas.addEventListener("pointerup", (e) => {
     if (!down || e.pointerId !== down.id) return;
@@ -675,7 +756,7 @@ function buildCanvasInput() {
     if (moved || !geom || !state.cells) return;
     const k = hitSector(geom, e.offsetX, e.offsetY);
     if (k < 0) return;
-    state.sliding = geom.tiles && !calm?.matches ? { from: geom.off[k].slice(), at: performance.now() } : null;
+    pass(geom.tiles ? FLY : FADE, geom.tiles ? geom.off[k].slice() : null);
     state.settings[state.frame] = sectorSettings(cur(), sectors()[k], state.step, state.range);
     changed();
   });
@@ -689,8 +770,8 @@ function buildCanvasInput() {
     const factor = Math.exp(dy * (e.ctrlKey ? -0.01 : -0.002));  // the pinch of a trackpad comes as ctrl + wheel
     ensureZoom();
     cur().patch = zoomPatch(geom, cur().patch, dw, dh, e.offsetX, e.offsetY, factor);
-    changed();
-    draw();
+    moved();
+    geom = layout();  // the next step of the wheel may come before the next draw
   }, { passive: false });
   // a double click outside the wedges (those would have been clicked twice) shows the whole frame
   canvas.addEventListener("dblclick", (e) => {
@@ -718,8 +799,9 @@ function buildStrips(from = 0) {
   }
   for (const f of state.scan.frames.slice(from)) {
     const card = document.createElement("div");
-    card.className = "card"; card.dataset.n = f.number; card.title = `Frame ${f.label ?? f.number}`;
-    card.innerHTML = `<img alt="" src="/api/frame/${f.number}/thumb.jpg?v=${version}"><span>${f.label ?? f.number}</span>`;
+    const bare = state.scan.no_infrared?.includes(f.label ?? f.number);  // a frame fed by hand whose infrared pass was not made
+    card.className = "card"; card.dataset.n = f.number; card.title = `Frame ${f.label ?? f.number}${bare ? ". No infrared picture of it: its dust is marked by hand" : ""}`;
+    card.innerHTML = `<img alt="" src="/api/frame/${f.number}/thumb.jpg?v=${version}"><span>${f.label ?? f.number}</span>${bare ? "<i>no infrared</i>" : ""}`;
     card.onclick = () => show(f.number);
     $("filmstrip").append(card);
   }
@@ -730,7 +812,7 @@ async function start() {
   buildControls();
   buildNavigator();
   renderer = createRenderer(canvas);
-  detailView = createDetail({ state, cur, geom: () => geom, canvas, frameInfo, changed });
+  detailView = createDetail({ state, cur, geom: () => geom, canvas, frameInfo, moved });
   resize();
   await openScan();
 }
@@ -738,9 +820,10 @@ async function start() {
 // The scan the server has open, into the page: at the start, and again when the scanner has made another one while
 // the Scan window shows (scanner.js, "optiscan:opened"): the pass stays on the screen and the new scan takes its
 // place, where loading the whole page anew made everything vanish and come back.
-async function openScan() {
+async function openScan(want = 1) {  // want: the frame to show first
   undo = null;  // what was kept belongs to the scan that was open
   const mine = ++opening;
+  if (state.scan) apart(true);
   let scan = await json("/api/scan");
   if (scan.error === "no scan") { $("message").textContent = "No scan is open. Scan, or open one from the list."; return; }
   // The frames the server has since the last look, into the page. Before the scan is ready these are its first frames,
@@ -758,7 +841,7 @@ async function openScan() {
       Object.assign(fine, { frame: 0, rect: null, tex: null, wanted: "" });
     };
     if (!had && state.scan) forget();  // before the first frame of the new scan is asked for: the old one's is not taken for it
-    if (news.length && news[0].number === 1) loadFrame(1).catch(() => {});  // its bytes come while the settings are asked for
+    if (news.some((f) => f.number === want) && !hidden()) loadFrame(want).catch(() => {});  // its bytes come while the settings are asked for
     await Promise.all(news.map(async (f) => { settings[f.number] = clean(await json(`/api/frame/${f.number}/settings`)); }));
     if (mine !== opening) return;
     if (!had) {
@@ -771,12 +854,14 @@ async function openScan() {
       film = filmOf(scan.film, scan.bw);
       bw = film === "bw";
       showBw();
+      apart(false);
     }
     for (const f of news) { state.settings[f.number] = settings[f.number]; known[f.number] = settings[f.number].rotation; }
     state.scan = scan.ready ? scan : { ...scan, ready: true, partial: true };  // ready: the page draws the frames it has
+    baseNote();
     buildStrips(had);
     had = scan.frames.length;
-    if (!first && had) { $("message").textContent = ""; first = show(1); }
+    if (!first && had && (had >= want || scan.ready)) { $("message").textContent = ""; first = show(Math.min(want, had)); }
   };
   while (!scan.ready) {
     if (scan.error) { busy(""); $("message").textContent = scan.error; return; }
@@ -822,16 +907,17 @@ async function takeTurn(n) {
   known[n] = got.rotation;
   version = Date.now();
   refreshThumb(n);
+  window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n, saved: true } }));  // its pictures are other ones, also those the Cut view has loaded ahead
   if (n !== state.frame) return;
   updateUi();
   requestRedraw();
   detailView.request();
-  window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n } }));
 }
 
 // The line at the top that says the page is at work: while a scan is read into the page, and when the page loads anew.
 const busy = (text) => { $("busy").textContent = text; $("busy").hidden = !text; };
-window.addEventListener("optiscan:opened", () => { busy("Loading the scan…"); openScan().catch((e) => { console.error(e); location.reload(); }).finally(() => busy("")); });
+window.addEventListener("optiscan:opened", (e) => { busy("Loading the scan…"); openScan(e.detail?.frame).catch((e) => { console.error(e); location.reload(); }).finally(() => busy("")); });
+window.addEventListener("optiscan:opening", () => { busy("Loading the scan…"); apart(true); });  // the server is about to open another one
 window.addEventListener("beforeunload", () => busy("Loading…"));
 
 showBw();
@@ -841,10 +927,11 @@ start()
   .catch((e) => { console.error(e); $("message").textContent = String(e); });
 
 // ---------- export: the formats, folders and the work are export.js's; the corrections are saved first ----------
+window.optiscanVersion = () => version;  // when the small pictures changed last (export.js shows the same ones)
 window.optiscanSave = async () => {
   clearTimeout(saveTimer);
   await saving;  // a save already sent: the server may not have it yet
-  if (dirty.size) await save();  // the server develops with the saved settings
+  if (dirty.size && !between) await save();  // the server develops with the saved settings
 };
 
 // ---------- the check of the shader against the server's numpy render ----------

@@ -30,7 +30,7 @@ This is the reference for the `optiscan` command and the driver's files, for peo
   than 3600 made smaller (on the scanner 2026-12-11). An ultra pass at 3600
   along is exported at 3600 like the normal one, which is why ultra goes with
   7200
-- `scan --dpi 300|600|900|1200|1800`: a faster pass with fewer lines (17 s at
+- `scan --dpi 300|600|900|1200|1800` (2400 is another model's and is refused): a faster pass with fewer lines (17 s at
   300 dpi and `--exposure 1`), for a quick look at a strip. Written from the
   arithmetic of Plustek's driver; 300 dpi has run, 600 to 1800 have not
 - `pass.raw` (1.1 GB, the data as the scanner sends it) and six 16-bit TIFF
@@ -39,7 +39,8 @@ This is the reference for the `optiscan` command and the driver's files, for peo
   management, and a negative stays a negative; `tools/positive.py` makes
   positives of a stored pass (a first version, tried on one strip)
 
-Not done: a SANE or ICA backend; the 135i; the slide holder (untested).
+Not done: a SANE or ICA backend; the slide holder (untested). All of the above is about the OpticFilm 135; the 135i, the
+8200i and the 8300i have commands of their own, sent only by a build made to try them ("Other models" below).
 
 ## Requirements
 
@@ -166,11 +167,48 @@ Other commands:
 .venv/bin/python -m optiscan calibrate  # after load: front-end calibration only, nothing moves; no scan can follow it
 .venv/bin/python -m optiscan frames local/scans/<time>/pass.raw   # cut a stored pass again, no scanner
 .venv/bin/python -m optiscan meter local/scans/<time>/pass.raw    # frames of a stored pass and the exposure they can take, no scanner
-.venv/bin/python -m unittest discover -s tests   # needs the editor extra: pip install -e '.[editor]'
+.venv/bin/python tests/run.py                    # needs the editor extra: pip install -e '.[editor]'
 ```
 
 If a command stops with a message, read it, look at the scanner, and switch the
 scanner off and on before trying again.
+
+## Other models
+
+`python -m optiscan` looks which scanner is on USB and takes that model's commands. With two scanners plugged in it asks to
+leave one. `status` reads any of them and lists the steps this build may send to it. Everything else is a step with a name
+(`models.STEPS`) and is sent only when the step is in `models.PROVEN`, which is empty for these models, or named in the
+environment, as an owner's trial does: `OPTISCAN_TRIAL=start,load .venv/bin/python -m optiscan start`. What has run on a real
+one and what has not: `docs/plan.md`, item 3 for the 135i, 5.3 for the others. Do not set the variable without a scanner's
+owner at its switch.
+
+- **OpticFilm 135i** (`optiscan/of135i.py`): `stage` (reads only: where the scanner stands and what can start from there),
+  `start`, `load`, `scan` (`--dpi 600|1200|1800|2400|3600|7200`, `--infrared` at 3600, `--keep`), `infrared` (one pass over
+  the holder by the infrared light), `eject`, `quit`, `out` (a holder the scanner was switched on with, an inch at a time),
+  `session`. The scan is the vendor's: half steps, exposure 1. A scan after another one, the holder still inside, needs the
+  step `again` too, a load straight after an eject `reload`, 7200 `ultra`.
+- **OpticFilm 8200i and 8300i** (`optiscan/driver8200i.py`): `stage`, `start`, `scan` (one frame: `--dpi`, `--exposure`,
+  `--infrared` for the frame by the infrared light alone, `--out`). The holder is pushed by hand, so there is no load and no
+  eject. Their steps are `8200i-start`, `8200i-scan`, `8200i-infrared`, `8200i-restart` (a scanner that is started already),
+  `8200i-home` (a carriage left away from home), `8300i-start`, `8300i-scan`, `8300i-infrared`.
+
+Each step leaves a folder with its log, every transfer in the format of `tools/usbtrace`, and a `.json` with the state before
+and after. The second line of a log says what wrote it: the version, the commit ("+" after it when files were changed since) and
+the time.
+
+For a program, `driver.Driver().connect()` turns the object into the driver of the model it finds: `Driver` for a 135,
+`driver135i.Driver135i`, or `editor8200i.Driver8200i` for an 8200i or 8300i; `close()` makes it a plain `Driver` again. A 135i
+has the calls of a 135. What differs is asked, not assumed:
+
+- `limits()`: `{"dpis", "longest_exposure", "whole_pass"}`; {} for a scanner fed by hand. A 135: 1800, 3600, 7200, exposure 12, a
+  whole pass; a 135i: 1800 and 3600, exposure 8, frames only.
+- `scan_frames` and `strip_frames` of a 135i return `notes`, a sentence for each exposure they had to change, and leave the
+  exposure planned in the pass as `asked`.
+- `stage()["holder"]` of a 135i: whether a holder is inside or at the slot, None when it cannot be told.
+- `button()` gives a byte of `driver.BUTTONS`; Eject is any of `driver.EJECT_BYTES` (44, and 48 on one 135i).
+- A scanner fed by hand (`by_hand`) has `prepare(say)` in place of start and load, `offers()` (resolutions, the longest
+  exposure and the seconds at each, what is on no recording), `frame(dpi, exposure, infrared=, live=, say=)`, `way_out` (what
+  the person does about a carriage left away), and its own `buttons`.
 
 ## Contents
 
@@ -198,9 +236,16 @@ scanner off and on before trying again.
 - `optiscan/frames.py`, `optiscan/tiff.py`: the windows of the holder cut out of a
   pass and written as 16-bit TIFF
 - `optiscan/dng.py`: a frame as a DNG, the scanner's samples with the editor's settings inside
-- `optiscan/picture/infrared.py`, `tools/irdust.py`: a mask of dust from an infrared pass (for the 135i; made-up
-  data only so far)
+- `optiscan/picture/infrared.py`, `tools/irdust.py`: a mask of dust from an infrared pass (for the 135i, the 8200i and the
+  8300i)
 - `optiscan/__main__.py`: the commands
+- `optiscan/driver.py`: the 135's sequences with their state checks, for programs
+- `optiscan/models.py`: the models by USB id, what is known of each, and which steps a build may send to it
+- `optiscan/of135i.py`, `optiscan/driver135i.py`: the 135i's commands, and the driver the editor calls for it;
+  `optiscan/toggle.py` its scan with infrared lines, `optiscan/strip135i.py` the passes over a strip for the scanner tester
+- `optiscan/of8200i.py`, `optiscan/driver8200i.py`, `optiscan/editor8200i.py`: a scan of the 8200i and 8300i as lists, the driver
+  that sends them, and the calls of the editor
+- `optiscan/runlog.py`: the log of a step
 - `tests/`: every sequence compared with the vendor traces (`trace_io.py` plays a
   recording back in place of the scanner); guard tests
 - `tools/vendor_config.py`: decodes the vendor's per-model config file
@@ -216,6 +261,7 @@ scanner off and on before trying again.
   sRGB TIFF and a small preview (needs numpy and Pillow)
 - `captures/`: register dumps and USB traces of the vendor application (start with
   and without a holder, two scans, a restart after the holder was pulled out)
+- `recordings/`: logs from owners of a 135i and an 8200i, published with their agreement, no pictures
 - `docs/protocol.md`: what is known about the protocol, with the source of each fact
 - `docs/editor.md`: what the parts of the editor do that the page does not say (the live strip, frames put
   upright, export with OptiSave and DNG)

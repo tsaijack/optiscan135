@@ -1,4 +1,4 @@
-"""The dust repair in the editor's export (app/server.py Scan.export, app/dust.py): a frame without marks is written as
+"""The dust repair in the editor's export (app/exports.py Exports.export, app/dust.py): a frame without marks is written as
 it always was, a marked frame is repaired once and the patch laid into every format, and the marks keep to their frame
 through an edit, a turn, the other side of the film and a new cut. On a made-up 300 dpi pass, with a fill that is not
 the model."""
@@ -19,11 +19,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dust  # noqa: E402
-import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+import openscan  # noqa: E402
+import scanner  # noqa: E402
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 from optiscan import frames, session  # noqa: E402
-from optiscan.picture import develop  # noqa: E402
+from optiscan.picture import chain, develop  # noqa: E402
 from test_develop import read_tiff  # noqa: E402
 
 W = frames.WIDTH
@@ -82,7 +83,7 @@ class Bed(unittest.TestCase):
         self.folder.mkdir(parents=True)
         (self.folder / "pass.raw").write_bytes(dusty_pass())
         self.lama = mock.Mock(side_effect=AssertionError("the model was asked for"))
-        for target, name, value in ((server, "SCANS", self.scans), (dust, "SIDE", 128), (dust, "INNER", 16), (dust, "lama", self.lama), (dust, "_open", None),
+        for target, name, value in ((scanner, "SCANS", self.scans), (dust, "SIDE", 128), (dust, "INNER", 16), (dust, "lama", self.lama), (dust, "_open", None),
                                     (develop, "srgb_profile", mock.Mock(return_value=PROFILE))):
             p = mock.patch.object(target, name, value)
             p.start()
@@ -91,7 +92,7 @@ class Bed(unittest.TestCase):
         self.scan = self.open()
 
     def open(self, mirror=False):
-        scan = server.Scan(self.folder, mirror)
+        scan = openscan.Scan(self.folder, mirror)
         scan.load()
         self.assertIsNone(scan.error)
         dust.marks_of(scan).fill = self.fill
@@ -269,6 +270,19 @@ class Repaired(Bed):
             for c in made.call_args_list:
                 self.assertIs(given(c)["grain"], level)
         self.assertEqual(self.scan.export_dust, {"repaired": [1], "unrepaired": []})
+
+    def test_the_grain_of_a_slide_is_measured_in_the_contrast_it_is_shown_in(self):
+        """look() counts a slide's contrast from the film's own; done twice (or clamped again) the grain was measured in a
+        picture much flatter than the one that is sharpened."""
+        s, names = self.scan, inspect.signature(develop.render_float)
+        for contrast in (1.8, 0.6):
+            settings = chain.slide(chain.clean({"contrast": contrast, "sharpen": 40}))
+            with self.subTest(contrast), mock.patch.object(s, "film", "positive"), \
+                    mock.patch.object(develop, "render_float", wraps=develop.render_float) as made:
+                s.grain_level(1, settings)
+                given = names.bind(*made.call_args.args, **made.call_args.kwargs).arguments["settings"]
+                self.assertIsInstance(given, chain.Clean)
+                self.assertEqual((given["contrast"], given["sharpen"]), (contrast / chain.CONTRAST, 0.0))
 
 
 class Changed(Bed):
@@ -602,7 +616,7 @@ class Page(unittest.TestCase):
         self.assertIn('if (now !== "dust") return;', tabs[wait:load])  # not for a page left meanwhile
         main = self.read("main.js")
         save = main[main.index("window.optiscanSave = "):]
-        self.assertLess(save.index("await saving;"), save.index("if (dirty.size) await save();"))  # the save on its way, then what is left
+        self.assertLess(save.index("await saving;"), save.index("if (dirty.size && !between) await save();"))  # the save on its way, then what is left
         self.assertIn("saving = Promise.allSettled([saving, sent]);", main)
 
     def test_the_dust_page_says_what_it_shows_and_when_marks_do_not_fit(self):

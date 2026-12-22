@@ -61,6 +61,8 @@ ls local/models/lama_fp32.onnx local/models/orientation_model_*.onnx >/dev/null
 # the licences of everything the application carries (Help > Open Source Licences)
 mkdir -p local/appbuild
 $PY packaging/notices.py local/appbuild/THIRD-PARTY-NOTICES.txt
+# the commit it is built from, "+" after it when files were changed since, for the logs and reports of the program (optiscan/runlog.py)
+git describe --always --exclude '*' --abbrev=7 --dirty=+ > local/appbuild/commit.txt 2>/dev/null || true
 $PY -m PyInstaller --noconfirm --clean --windowed \
   --name "OptiScan 135" \
   --icon "$PWD/packaging/macos/OptiScan.icns" \
@@ -73,7 +75,7 @@ $PY -m PyInstaller --noconfirm --clean --windowed \
   --hidden-import onnxruntime --collect-binaries onnxruntime \
   --collect-submodules optiscan \
   --exclude-module tkinter --exclude-module curses --exclude-module _curses \
-  --add-data "$PWD/local/appbuild/THIRD-PARTY-NOTICES.txt:." "${EXTRA[@]}" \
+  --add-data "$PWD/local/appbuild/THIRD-PARTY-NOTICES.txt:." --add-data "$PWD/local/appbuild/commit.txt:." "${EXTRA[@]}" \
   --distpath $OUT --workpath $WORK --specpath $WORK \
   packaging/optiscan_app.py
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$OUT/OptiScan 135.app/Contents/Info.plist"

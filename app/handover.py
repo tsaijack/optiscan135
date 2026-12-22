@@ -1,6 +1,6 @@
 """Frames handed to another program (NegPy's OptiScan backend) as linear negatives: 16-bit TIFF, nothing developed.
 
-What another program gets is what the DNG export of the editor holds (app/server.py, Scan._dng): the scanner's
+What another program gets is what the DNG export of the editor holds (app/exports.py, Exports._dng): the scanner's
 samples inside the frame's window, the colours brought to the same line, the streaks and bad columns of the sensor
 taken out, mirrored for the side of the film. No colour, no tone, no dust repair, no turn: the other program
 develops the negative itself.
@@ -11,7 +11,6 @@ A frame of a preview (300 dpi, a pass that has not been opened as a scan) is cut
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -19,32 +18,28 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from optiscan import frames, meter, tiff  # noqa: E402
+from optiscan import frames, meter, models, tiff  # noqa: E402
 from optiscan.picture import negative  # noqa: E402
+import jsonfile  # noqa: E402  (app/jsonfile.py)
 
 PLAN_SCALE = frames.DPI // meter.PRESCAN_DPI  # lines of a whole pass at 3600 per line of the preview (scanner.PLAN_SCALE)
 
 
 def side(folder: Path) -> bool | None:
     """The side of the film of the scan in `folder` (scan.json "mirror"); None when it does not tell."""
-    try:
-        mirror = json.loads((folder / "scan.json").read_text()).get("mirror")
-    except (OSError, ValueError, AttributeError):
-        return None
+    mirror = jsonfile.read(folder / "scan.json").get("mirror")
     return mirror if isinstance(mirror, bool) else None
 
 
 def by_hand(folder: Path) -> bool:
-    """Whether the scan in `folder` was made by an OpticFilm 8200i (scan.json "model")."""
-    try:
-        return json.loads((folder / "scan.json").read_text()).get("model") == "8200i"
-    except (OSError, ValueError, AttributeError):
-        return False
+    """Whether the scan in `folder` was made by a scanner whose holder is pushed by hand, an OpticFilm 8200i or 8300i
+    (scan.json "model", models.Model.key)."""
+    return jsonfile.read(folder / "scan.json").get("model") in models.BY_HAND
 
 
 def last_side(scans: Path, hand: bool = False) -> bool:
     """The side of the film of the newest scan in `scans` that tells it: what the person chose last in the editor.
-    `hand`: of the scans of an 8200i, else of the other scanners': the film lies the other way in each. False when no
+    `hand`: of the scans of an 8200i or an 8300i, else of the other scanners': the film lies the other way in each. False when no
     scan tells."""
     try:
         folders = sorted((d for d in scans.iterdir() if d.is_dir()), key=lambda d: d.name, reverse=True)
@@ -63,7 +58,7 @@ def to_words(picture: np.ndarray) -> np.ndarray:
 
 
 def frame_of_scan(scan, number: int) -> tuple[np.ndarray, int]:
-    """(rows x columns x 3 words, dpi) of the frame `number` on the film in an opened, ready app/server.py Scan.
+    """(rows x columns x 3 words, dpi) of the frame `number` on the film in an opened, ready app/openscan.py Scan.
     KeyError when the scan holds no such frame."""
     try:
         index = scan.labels.index(number)

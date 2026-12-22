@@ -57,6 +57,8 @@ export async function selfCheck(count = 260) {
   const details = [];
   let points = 0, worst = 0, off = 0;
   try {
+    state.still = true;  // no fades between the states: a pixel is read right after the draw
+    state.passing = null;
     dbg.setCells(true);
     const combos = [];  // mode x view x mip level, and the cells off in both views
     for (const mode of MODES) for (const view of VIEWS) for (const lod of [0, 1]) combos.push({ mode, view, lod, cells: true });
@@ -65,8 +67,8 @@ export async function selfCheck(count = 260) {
     // the patch in the corners of the frame (the wedges reach past it and show it mirrored)
     for (const [mode, cells, at] of [["colour", true, [0, 0]], ["tone", true, [1, 1]], ["colour", true, [1, 0]], ["colour", false, [0, 1]]]) combos.push({ mode, view: "zoom", lod: 0, cells, at });
     // the tiles: both sets of sectors, the whole frame and the patch, and the patch in a corner
-    for (const mode of MODES) for (const view of VIEWS) combos.push({ mode, view, lod: 0, cells: true, layout: "tiles" });
-    combos.push({ mode: "tone", view: "zoom", lod: 0, cells: true, layout: "tiles", at: [1, 0] }, { mode: "colour", view: "zoom", lod: 1, cells: true, layout: "tiles", range: "mids", rich: true });
+    for (const layout of ["tiles", "large"]) for (const mode of MODES) for (const view of VIEWS) combos.push({ mode, view, lod: 0, cells: true, layout });
+    combos.push({ mode: "tone", view: "zoom", lod: 0, cells: true, layout: "large", at: [1, 0] }, { mode: "colour", view: "zoom", lod: 1, cells: true, layout: "tiles", range: "mids", rich: true });
     // Space: the plain look, from either view (it fits the whole frame, no cells)
     for (const view of VIEWS) combos.push({ mode: "colour", view, lod: 0, cells: true, plain: true });
     // saturated settings, so that colours outside sRGB are met and the gamut fit is exercised; and the sRGB proof
@@ -125,6 +127,7 @@ export async function selfCheck(count = 260) {
     dbg.setLod(saved.lod);
     state.hover = saved.hover;
     dbg.draw();
+    state.still = false;
   }
   return { points, worst, off_by_more_than_1: off, details };
 }

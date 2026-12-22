@@ -97,7 +97,7 @@ class PassesOverOneFrame(unittest.TestCase):
 class Commands(unittest.TestCase):
     def asked(self, *argv):
         class Io:
-            open = classmethod(lambda cls: cls())
+            open = classmethod(lambda cls, *models: cls())
             close = lambda self: None
 
         calls = []

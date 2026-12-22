@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "app"))
 import dust  # noqa: E402
-import server  # noqa: E402
+import openscan  # noqa: E402
 
 
 def main() -> None:
@@ -29,7 +29,7 @@ def main() -> None:
         mirror = bool(json.loads((args.scan / "scan.json").read_text()).get("mirror"))
     except (OSError, ValueError):
         mirror = False
-    scan = server.Scan(args.scan.resolve(), mirror)
+    scan = openscan.Scan(args.scan.resolve(), mirror)
     scan.load()
     if scan.error:
         raise SystemExit(scan.error)

@@ -198,8 +198,9 @@ class ColdStart(Sequence):
 
 # ---- the OpticFilm 135i ----
 # Power-on state of a 135i without a holder, as the vendor's driver read it before its first write in two recordings
-# (2026-12-17 and 2026-12-18, the same scanner): gpio 00, reg 0x37 = 15, reg 0x101 = 40. Regs 0x01 and 0x03, which
-# the 135's check reads, are on no recording of a 135i.
+# (2026-12-17 and 2026-12-18, the same scanner): gpio 00, reg 0x37 = 15, reg 0x101 = 40. With a holder in the slot 48
+# (the second unit, 2026-12-17). A third unit reads 14 and d0 with none (2026-12-20). Regs 0x01 and 0x03, which
+# the 135's check reads, are on no recording of a 135i; read by us, 0x01 = 00 (of135i.NEVER_STARTED).
 COLD_135I = {0x37: 0x15, REG_STATUS: 0x40}
 PAUSE_135I_AFTER_GPIO = 0.052     # between the gpio read and the two register reads
 PAUSE_135I_BEFORE_WRITES = 0.849  # the vendor's gap between those reads and the first write (0.846 to 0.849 s)
@@ -242,8 +243,8 @@ def start_kind_135i(gpio: int, reg37: int, reg101: int, reg31: int | None = None
     if same_unit(0x37, reg37, COLD_135I[0x37]) and reg101 == COLD_135I[REG_STATUS]:
         return "cold"
     if reg101 == COLD_135I[REG_STATUS] | LOADER:
-        raise ValueError("a holder is at the slot of a scanner just switched on: no recording of a 135i starts "
-                         "that way; pull the holder out, start, then push it in")
+        raise ValueError("a holder is at the slot of a scanner just switched on: `out` brings it an inch out and "
+                         "starts the scanner; or pull the holder out, start, then push it in")
     if reg101 == WARM_135I[True]:
         return "warm, holder"
     if reg101 in WARM_135I_NO_HOLDER:
@@ -268,7 +269,7 @@ class ColdStart135i(ColdStart):
     was not switched off, which the 135 must never get (docs/protocol.md, "Safety"); on the 135i it is what every
     opening of the program does.
 
-    With a holder at the slot of a scanner just switched on nothing is recorded, and it is refused.
+    With a holder at the slot of a scanner just switched on it is refused: that start is BringOut135i.
 
     Both have run on an owner's scanner (2026-12-20 and 21), but not from WARM_135I_HOLDER_ASLEEP."""
 
@@ -356,12 +357,14 @@ class ColdStart135i(ColdStart):
 
 
 class BringOut135i(ColdStart135i):
-    """A holder left inside a 135i, an inch out (FEED_STEPS): for a scan or a load that stopped on its way, after the
-    scanner was switched off and on (reg 0x101 = 48: an owner's scanner, 2026-12-20). On no recording; it brought a
-    holder out once (2026-12-21), and stopped after the move only because reg 0x32 read 1f. It is
-    put together from recorded parts: the writes of the start from power-on, then the start-up move of a start with the
-    holder at the slot. The vendor's driver makes that move whenever its loader sensor sees a holder (decompiled,
-    `CScanApi::Register`), and a 135's holder comes out the same way (`python -m optiscan eject`).
+    """The start of a 135i that was switched on with a holder in it (reg 0x101 = 48), at the slot or left deep inside
+    by a scan or a load that stopped on its way: the holder comes an inch out (FEED_STEPS). The writes of the start from
+    power-on, then the start-up move of a start with the holder at the slot. VueScan's log of one such start has the
+    same in the same order, the holder at the slot (the second owner's unit, 2026-12-17, "open" at 35.2 s;
+    tests/test_135i_second.py says what differs); it reads f8 and reg 0x32 = 1f afterwards, as a warm start leaves
+    them, and goes on with the warm load. Ours brought a holder out on an owner's scanner once (2026-12-21), and stopped
+    after the move only because reg 0x32 read 1f. The vendor's driver makes that move whenever its loader sensor sees
+    a holder (decompiled, `CScanApi::Register`), and a 135's holder comes out the same way (`python -m optiscan eject`).
 
     `again`: one inch more from the state this leaves (of135i.stage: "brought out"): the move alone."""
 

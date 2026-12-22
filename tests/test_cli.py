@@ -77,7 +77,7 @@ class Flags(unittest.TestCase):
 
     def asked(self, *argv):
         class Io:
-            open = classmethod(lambda cls: cls())
+            open = classmethod(lambda cls, *models: cls())
             close = lambda self: None
 
         calls = []
@@ -143,7 +143,7 @@ class SecondScan(unittest.TestCase):
 
     def asked(self, *argv):
         class Io:
-            open = classmethod(lambda cls: cls())
+            open = classmethod(lambda cls, *models: cls())
             close = lambda self: None
 
         calls = []
@@ -263,7 +263,7 @@ class PlanAtSensorSpeed1(unittest.TestCase):
 
     def asked(self, plan, *argv):
         class Io:
-            open = classmethod(lambda cls: cls())
+            open = classmethod(lambda cls, *models: cls())
             close = lambda self: None
 
         calls = []

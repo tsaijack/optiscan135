@@ -14,7 +14,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import scanner  # noqa: E402
+import joins  # noqa: E402
 from optiscan import driver, framescan, session, widescan  # noqa: E402
 from test_driver import FRAME_PASSES, WideFramesModel  # noqa: E402
 from test_scanner import Base, wait  # noqa: E402
@@ -124,7 +124,7 @@ class WholeFrames(unittest.TestCase):
     def test_the_frame_with_a_pass_missing_is_dropped(self):
         with tempfile.TemporaryDirectory() as directory:
             out = self.folder(directory, [1, 2, 3, 4])  # stopped in the second pass of frame 2
-            passes, chosen = scanner.whole_frames(out, self.PASSES, self.CHOSEN)
+            passes, chosen = joins.whole_frames(out, self.PASSES, self.CHOSEN)
             self.assertEqual(chosen, [{"number": 4}])
             self.assertEqual([(p["frame"], p["pass_of_frame"]) for p in passes], [(1, 0), (1, 1)])
             self.assertTrue(passes[1]["reverse"])
@@ -137,7 +137,7 @@ class WholeFrames(unittest.TestCase):
     def test_frames_spread_over_the_chain_keep_their_order(self):
         with tempfile.TemporaryDirectory() as directory:
             out = self.folder(directory, [1, 2, 3, 4, 5])  # stopped in the pass of frame 3
-            passes, chosen = scanner.whole_frames(out, self.PASSES, self.CHOSEN)
+            passes, chosen = joins.whole_frames(out, self.PASSES, self.CHOSEN)
             self.assertEqual(chosen, [{"number": 4}, {"number": 5}])
             self.assertEqual([(p["frame"], p["pass_of_frame"]) for p in passes], [(2, 0), (1, 0), (1, 1), (2, 1)])
             self.assertEqual([(out / f"frame-{n}.raw").read_bytes() for n in (1, 2, 3, 4)], [bytes([n]) for n in (2, 3, 4, 5)])
@@ -147,21 +147,21 @@ class WholeFrames(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             out = self.folder(directory, [1, 2, 3])
             before = sorted(f.name for f in out.iterdir())
-            self.assertIsNone(scanner.whole_frames(out, self.PASSES, self.CHOSEN))
+            self.assertIsNone(joins.whole_frames(out, self.PASSES, self.CHOSEN))
             self.assertEqual(sorted(f.name for f in out.iterdir()), before)
 
     def test_a_run_that_was_not_cut_short_is_left_alone(self):
         with tempfile.TemporaryDirectory() as directory:
             out = self.folder(directory, [1, 2, 3, 4, 5])
             (out / "passes.json").write_text(json.dumps({"dpi": 3600, "passes": self.PASSES}))
-            self.assertIsNone(scanner.whole_frames(out, self.PASSES, self.CHOSEN))
-            self.assertIsNone(scanner.whole_frames(out / "none", self.PASSES, self.CHOSEN))
+            self.assertIsNone(joins.whole_frames(out, self.PASSES, self.CHOSEN))
+            self.assertIsNone(joins.whole_frames(out / "none", self.PASSES, self.CHOSEN))
 
     def test_the_numbers_as_the_page_says_them(self):
-        self.assertEqual(scanner.frames_text([1, 2, 3, 4]), "Frames 1-4")
-        self.assertEqual(scanner.frames_text([5, 6], False), "5 and 6")
-        self.assertEqual(scanner.frames_text([3]), "Frame 3")
-        self.assertEqual(scanner.frames_text([1, 2, 4, 5, 6, 9]), "Frames 1, 2, 4-6 and 9")
+        self.assertEqual(joins.frames_text([1, 2, 3, 4]), "Frames 1-4")
+        self.assertEqual(joins.frames_text([5, 6], False), "5 and 6")
+        self.assertEqual(joins.frames_text([3]), "Frame 3")
+        self.assertEqual(joins.frames_text([1, 2, 4, 5, 6, 9]), "Frames 1, 2, 4-6 and 9")
 
 
 class Chain(Base):
@@ -319,7 +319,7 @@ class Carried(unittest.TestCase):
             (base / "dust-marks" / "marks.json").write_text(json.dumps(
                 {"frames": {"1": {"marks": ["two"]}, "2": {"marks": ["four"]}, "3": {"marks": ["five"]}, "9": {"marks": ["none"]}},
                  "aside": [{"frame": 1, "marks": ["old"]}]}))
-            scanner.carry_settings(base, out, [2, 4, 5], [1, 2, 3, 4, 5], {4})
+            joins.carry_settings(base, out, [2, 4, 5], [1, 2, 3, 4, 5], {4})
             self.assertEqual(json.loads((out / "dust-marks" / "marks.json").read_text()),
                              {"frames": {"2": {"marks": ["two"]}, "5": {"marks": ["five"]}}})
 
@@ -333,7 +333,7 @@ class Carried(unittest.TestCase):
             (base / "dust-marks" / "marks.json").write_text(json.dumps(
                 {"frames": {"1": {"window": w1, "marks": ["one"]}, "2": {"window": w3, "marks": ["three"]}}}))
             (out / "cut.json").write_text(json.dumps({"windows": [w1, w2, w3]}))
-            scanner.carry_settings(base, out, [1, 2, 3], [1, 2, 3], {3})  # frame 3 scanned again
+            joins.carry_settings(base, out, [1, 2, 3], [1, 2, 3], {3})  # frame 3 scanned again
             self.assertEqual(json.loads((out / "dust-marks" / "marks.json").read_text()),
                              {"frames": {"1": {"window": w1, "marks": ["one"]}}})
 
@@ -342,23 +342,23 @@ class Carried(unittest.TestCase):
             base, out = Path(directory) / "a", Path(directory) / "b"
             base.mkdir(); out.mkdir()
             (base / "edit.json").write_text(json.dumps({"frames": {"1": {"exposure": 1}}}))
-            scanner.carry_settings(base, out, [2], [1, 2])
+            joins.carry_settings(base, out, [2], [1, 2])
             self.assertEqual(json.loads((out / "edit.json").read_text()), {"frames": {"2": {"exposure": 1}}})
             self.assertFalse((out / "dust-marks").exists())
             (base / "dust-marks").mkdir()
             (base / "dust-marks" / "marks.json").write_text("not json")
-            scanner.carry_settings(base, out, [2], [1, 2])
+            joins.carry_settings(base, out, [2], [1, 2])
             self.assertFalse((out / "dust-marks").exists())
 
     def test_cut_windows_only_when_they_are_the_scan_s_frames(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             before = {"frames": [{"number": 2, "window": [1, 2, 3, 4]}, {"number": 5, "window": [5, 6, 7, 8]}]}
-            self.assertEqual(scanner.cut_windows(base, before), {})
+            self.assertEqual(joins.cut_windows(base, before), {})
             (base / "cut.json").write_text(json.dumps({"windows": [[10, 20, 30, 40], [50, 60, 70, 80]]}))
-            self.assertEqual(scanner.cut_windows(base, before), {2: [10, 20, 30, 40], 5: [50, 60, 70, 80]})
+            self.assertEqual(joins.cut_windows(base, before), {2: [10, 20, 30, 40], 5: [50, 60, 70, 80]})
             (base / "cut.json").write_text(json.dumps({"windows": [[10, 20, 30, 40]]}))  # a frame taken out on the Cut table
-            self.assertEqual(scanner.cut_windows(base, before), {})
+            self.assertEqual(joins.cut_windows(base, before), {})
 
 
 if __name__ == "__main__":

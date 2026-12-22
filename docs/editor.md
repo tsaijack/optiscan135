@@ -37,22 +37,114 @@ Written 2026-12-22, tried on the model of the scanner and in the simulation only
   scanner is at rest: the pass is stopped, the frames read whole are put together (for as long as it takes), the holder
   comes out (`Station.release`).
 
+## Scan: a frame joined while the next one is scanned (off)
+
+Written 2026-12-22, not run with a scanner. "Join frames during the scan" (Settings, General, "Being tried";
+`joinahead` in editor.json) is off until it is switched on. The passes of a frame are then put together while the
+scanner reads the next one (`app/ahead.py`), and what is left at the end of a scan is the frame that was read last.
+
+- For the 135, scans of frames at 3600 and 1800 dpi. Not for a preview, ultra resolution or a pass with infrared.
+- It is done by a process of its own at a low priority, by the same functions, in the folder `ahead` of the scan. The
+  file is the same to the byte (`tests/test_ahead.py`), and nothing else is sent to the scanner.
+- The sensor's files stay until the frame is taken over. When anything goes wrong (the process dies, a frame takes too
+  long, the still lines at the end of the run are not those the frame was made with) the frames are made after the
+  scan as always, and the log of the Scan panel says so. A scan cut short throws the folder away.
+- Measured on a Mac without a scanner: a frame of three passes takes 13 s beside a writer at the pace of the quickest
+  scan (15.8 MB/s); the longest single write to the disk was then 51 ms, alone 2.4 ms. Whether the scanner minds such
+  a wait is what a trial has to show.
+
+## Scan: a scanner fed by hand (OpticFilm 8200i, 8300i)
+
+Written 2026-12-20 to 22, on the simulated scanner and owners' recorded passes; the editor has not been reported on from a
+real one. Only a trial build sends anything to these scanners ([linux-windows.md](linux-windows.md),
+`packaging/macos/build.sh`; the steps: [plan.md](plan.md), 5.3).
+
+- **Connect** (`Driver8200i.prepare`): a scanner just switched on is started; an 8200i that another program or an earlier run
+  left started is started again; an 8200i whose carriage is away from home gets it back. Each only where the build may send
+  that step; else the page asks to switch the scanner off for 30 s, on, then Connect, and so it always does for an 8300i whose
+  carriage is away: no recording has its way home. An 8300i that reads as ready is scanned as it is.
+- **Resolutions**: 1200, 1800, 3600 and 7200 on an 8200i, 1200, 3600 and 7200 on an 8300i, the preview at 600. 2400 is on an 8200i's
+  recording and is refused: a stored pass has 3600 dpi across, and the pictures are made of whole numbers of its pixels.
+- **Exposure**: up to 8, at 7200 up to 4.6 on an 8200i and 4.3 on an 8300i. The lines of a pass take, at exposure 1:
+
+  | dpi | 1200 | 1800 | 3600 | 7200 |
+  |---|---|---|---|---|
+  | 8200i | 6.4 s | 9.6 s | 19.3 s | 77.1 s |
+  | 8300i | 4.5 s | | 13.6 s | 54.4 s |
+
+  The calibration, the moves and the way home take some 9 s more.
+- **On no recording**, and named so by the driver (`not_recorded`): exposures other than 1 and 2 on an 8200i, 1 and 4 on an 8300i;
+  infrared at 1200 on an 8200i; 600 and 7200 on an 8300i.
+  A resolution or exposure on no recording is told once per resolution as a note and is in the frame's entry of `scan.json`.
+- **One scan per resolution of a film**: going from 1200 to 3600 and back adds to the earlier scan at 1200; New strip begins
+  new ones. The scanner cannot tell two films apart: without New strip a changed film is added to the earlier scan.
+- **A frame is kept when a later pass fails** or is stopped (an OptiScan pass, the infrared pass): the message says what is
+  missing, `scan.json` has the passes made and `infrared: missing`. Only a failure of the first pass leaves nothing.
+- **The picture while it is scanned**: the rows of a colour pass at 300 dpi, raw samples, as they come (`scanner.HandPicture`,
+  `GET /api/scanner/hand`), lying as in the stored scan; then the scan opens at the frame just added. An infrared pass is not
+  shown. A frame without its infrared picture is marked "no infrared" on its card in Edit and in the hint of Scan quality.
+- **On the page** the resolutions, the longest exposures and the times come from the scanner connected (`offers`); a resolution on
+  no recording says "not tried on this scanner yet" in its tip. The scanner's own buttons press Preview and Scan frame, an 8300i's
+  do nothing yet: which is which is not known. Scan quality says "Converter fill as scanned".
+- A new frame can move the film's base, and with it the look of the frames before it: Edit says so once, at the foot of its column.
+- A pass that breaks off with the carriage home leaves the scanner ready: the frame is scanned again at once. Else the driver's
+  way out is told (`way_out`), and after "switch off and on" the next Connect opens the scanner anew. A carriage that did not
+  come home is not sent for a second time by Connect: the scanner is to be switched off for 30 s first.
+- Ctrl-C, Stop or a read that fails while the chip brings the carriage home stops nothing: the way home is waited out.
+- An 8200i whose lamp another program left on is started again before a scan. The picture of a pass is not kept in the log
+  folders (`<scans>/<model>-logs`), only the log and the calibration lines.
+- **No streaks taken out**: the columns of such a scan are lines of the carriage, not pixels of the sensor. The correction for a
+  135 put 0.3 % (up to 1.8 %) of the shapes of one frame into the others, and the file of bad columns does not fit either.
+- Frames scanned at 7200 before 2026-12-22 have jagged edges, a comb of 4 lines between even and odd columns
+  (`docs/protocol.md`, "The columns at 7200 dpi"). Newer ones have not; stored scans are not rewritten.
+
+## Scan: an OpticFilm 135i
+
+The page is a 135's. What is the scanner's own, by its driver (`optiscan/driver135i.py`; on a made-up scanner only but for what
+[plan.md](plan.md), item 3, lists as run):
+
+- Connect starts the scanner first and then asks for the holder. A holder that stood at the slot when the scanner was
+  switched on comes an inch out: it is taken out and pushed in again. One left deep inside takes several presses of Eject.
+- After Eject the next holder is loaded by itself only in a build with the step `reload`; else Connect is pressed first.
+- Frames at 3600 and 1800, exposure 8 at the longest. A whole pass, 7200 dpi and Calibrate are refused before anything is
+  planned; the calibration of the sensor is made from an open scan. What the driver had to change of the exposures asked for
+  is told as a note and kept in `scan.json`.
+- Infrared is a pass of its own for each frame, at 1800 when nothing is chosen. The preview takes the white lines it needs: when
+  Infrared is switched on between Preview and Scan, the scan goes on without it and says so, and the next Preview puts it right.
+  The vendor's way (Toggle) is a step of the command line and the Scanner Tester, not of the editor.
+- Stop during a pass on its way home is answered at the home sensor: the page says "Stopping: the holder comes home first", and the
+  button "Stopping…" until the scanner is done (an 8200i's and 8300i's too).
+- With the holder left inside, Eject is the button of the next step, an inch a press. 7200 and Calibrate are not on the page.
+- Settings, General, Infrared shows only the ways the scanner can take it; "Choose…" there means that the way chosen earlier is not
+  one of them, and scans go without infrared until another is chosen.
+- Scan quality says "Pixel not measured on this model": only the converter's fill is known.
+- A second run of passes from the home sensor needs the step `again` in the build; without it the page asks for Eject and Connect
+  between them.
+
 ## The colours of a film: one set of numbers whatever the scan
 
 The look of a frame (densest place, film base, the balance of the colours, the exposure; `develop.measure`) is
 the film's, not the frame's. A scan made of a preview (scan.json "of") takes them from that preview, measured as
-the preview opens in the editor (its cut, its streaks taken out; `server.strip_numbers`), whatever the scan holds:
+the preview opens in the editor (its cut, its streaks taken out; `openscan.strip_numbers`), whatever the scan holds:
 one frame or all, 300, 3600 or 7200 dpi, one pass or more. Only the black, the white and the pivot of each frame
 are measured on the frame's own picture. A scan with no preview measures its own.
 
 - A pass at 3600 dpi or more is measured on its previews (binned 3: 1200 per inch, 2400 for a wide pass), one at
-  300 dpi at 300 dpi (`server.measure_binning`). The margin left out and the step between samples
+  300 dpi at 300 dpi (`openscan.measure_binning`). The margin left out and the step between samples
   (`negative.inner`) are in proportion to the frame's size: 40 pixels and every fourth at 1200 dpi. Until
   2026-12-13 they were fixed in pixels, and a 300 dpi scan binned to 100 dpi was measured on 64 samples a frame:
   crushed blacks, blown whites, acid reds.
 - Rows and columns whose mean green is below `frames.THRESHOLD` (the holder, the zeros of lines no pass went over
   when a window lies off its frame) are left out of the measure (`negative.film_only`): they once made a frame
   scanned alone flat grey.
+- **A film scanned by hand** grows by a frame at a time, and its frames have no preview of the whole strip. Its two ends are kept
+  in scan.json (`base`; `joins.film_base`) and stand while frames come: a frame moves them only when its base is clearer by
+  more than 5 % or its densest place denser by more than 10 %, and the exposure is kept until the light of all frames lies
+  more than 1.5 times off. The bases of one strip's frames differ by 3 % (0.968 to 1.013, the scan of 2026-12-09). The film is
+  taken to hold at least a density of 0.87, 1.00, 1.06 above its base in red, green, blue: read off a 135's strip (0.88,
+  1.00, 1.06) and a 135i's (0.85, 1.05, 1.19), both colour negatives, and used for black and white unchecked. Find again
+  measures anew. Tried on that scan's six frames laid as an 8200i's, the last first: the first frame's picture moved by 0.5
+  of 255 when the second came and not after; before 2026-12-22 by 24.5, then by up to 2.2.
 - The cutting table's positive is kept per side of the film and made again when the numbers change at two
   significant digits (`Scan.table_key`); the Edit strip draws each frame with its own black, white and pivot.
 - Tried on the stored scans of 2026-12-12/13 (frame 6 of one film): six frames at 300 dpi, the frame alone at
@@ -96,13 +188,40 @@ and their mean probability is at least `SURE`.
 - Tried on the stored scans, 2026-12-12: 24 frames (the same six pictures in four scans, two of them turned a
   quarter left, two a quarter right), all upright, every answer near 0.92. One film is not enough to set `SURE`.
 
+## Cut: the page stays as it is
+
+- Another frame, or the same one turned: the large picture of before stays until the first picture of the new one is
+  loaded (960 pixels, about 100 ms the first time; the frames on either side are loaded ahead and are there at the
+  click), then the sharp part, then the whole preview. Until 2026-12-22 there was an empty black view in between.
+- A frame added, taken away, split or merged is taken in place: the page is not loaded anew, the chosen frame, the tab
+  and the zoom stay. A frame dragged with the mouse becomes the chosen one.
+- Auto crop, Find again and Trim the edges ask first when they would drop frames set by hand. A scan made frame by frame
+  writes its own `cut.json`; that one is not taken for the person's (`Scan.cut_info`, `custom`).
+- The numbers on the boxes are those on the film, as everywhere else on the page.
+
+## Edit: the correction cells
+
+- Three layouts (view bar, key T goes through them; `ring.js` `geometry`): **Large** (the default since 2026-12-22): the
+  picture as it is now, large in the middle, a correction in each small picture beside it, on the side of its colour;
+  **Tiles**: all of one size; **Ring**: one picture cut into wedges. Nothing is drawn beyond the cells: until 2026-12-22
+  the board of tiles was laid again in grey at its sides so that a sliding tile left no empty place, and it looked crooked.
+- A click on a small picture brings it into the middle in 0.32 s, over the picture that was there; another frame, layout,
+  step, zoom or view comes in over the old picture in 0.16 s. Nothing moves with "Reduce motion" of the system.
+- The small picture of the whole frame at the upper right is there only when a part of the frame is shown.
+- While another window is shown Edit draws nothing and asks for no picture: choosing a frame in Cut cost 24 MB of density
+  and the drawing of them before 2026-12-22.
+- Moving and zooming the view does not end the one step back of Reset frame and Copy to all frames.
+- The keys of the cells, the zoom and the steps work in Edit only; in another window they changed it unseen.
+- The shader is checked against `optiscan/picture/chain.py` in all three layouts (`/?check`, or `await selfCheck()`).
+
 ## Export
 
 - A strip of the frames on the left, the frame clicked large on the right. A click only shows a frame; its box
   says whether it is exported. Arrow keys go through the frames, Space ticks the one shown.
 - The large picture comes in steps: the small picture of the strip at once, a render of 720 pixels, one as large
   as its place on the screen; a click loads the frame at full size and shows it pixel for pixel (without the
-  detail settings, as every preview). `GET /api/export/preview?size=` (0: full size).
+  detail settings, as every preview). `GET /api/export/preview?size=` (0: full size). The same frame in the same format
+  made again (the window shown again) does not go soft first; a tick changes the line under the picture only.
 - The panel is three steps: the frames, the formats (each with its folder and options), Export.
 - **OptiSave** (TIFF): a frame is written no larger than its detail needs. `Scan.optisave` takes the frame's
   measured sharpness (`optiscan/picture/sharpness.py`, the sharper of the two axes), keeps 15 % above it, never
@@ -117,6 +236,37 @@ and their mean probability is at least `SURE`.
   converter, and the editor cannot open one yet.
 - The Dust window stands before Export again, for trials of the repair.
 
+## Dust: the window
+
+- `dust.html` is a page of its own in a frame of the editor. Since 2026-12-22 it stays loaded: shown again it has the
+  frame, the marks and the view as they were (`dustShown`, asked by `tabs.js`); it opens a frame anew only when another
+  one is chosen or this one is developed otherwise since, and loads anew only for another scan. Before, every visit
+  fetched the developed frame again (12 MB, 2 s).
+- A repair goes on while another window is shown, and its bar is found again.
+- `infrared.raw` of a scan stays when frames are added to it without infrared. The lines of those frames are 65535, clear
+  film: no marks come from them.
+
+## What the browser keeps
+
+The addresses of the small pictures (`thumb.jpg`, `strip.jpg`) carry `v`, which changes with what the picture is made
+from; with it the server lets the browser keep them for an hour (`server.kept`), without it they are asked for anew.
+
+## Report a Problem, and the log
+
+- The zip (`support.report`) holds report.txt (the program, the system, what the scanner said last, what is in the zip and how
+  many files stayed out), the log of this run and the one before, and of `135i-logs`, `8200i-logs` and `8300i-logs` in the scans
+  folder the logs, reports and calibration lines, the newest 40 MB and 16 MB of them before packing. No picture goes in;
+  the home folder and the account's name are taken out. Nothing is sent: the person attaches the file.
+- Pressed, it first shows what the zip will hold; the zip is written after "Make the report" only.
+- The log has every scanner job asked for with its options, one refused because the scanner is busy, and the errors of the page
+  (`POST /api/page-error`; the page sends at most 6 a minute, the server takes 20; the Dust window's own are not sent).
+
+## Without a scanner
+
+`python app/server.py --simulate <pass.raw>` plays a stored pass of a 135. `--simulate-model 135i`, `8200i` or `8300i` plays it as
+that model (`app/simulated.py`): with its stages and resolutions, a frame at a time where the holder is pushed by hand, and
+the infrared light.
+
 ## The look and the settings
 
 - Every colour of the page is a variable of `app/static/look.css`. Two looks: `mac` (the one a page has when nothing
@@ -125,4 +275,8 @@ and their mean probability is at least `SURE`.
   middle grey without a tint in both. The choice is "Look" in the settings window and two items of the Mac app's
   Settings menu; it is kept in editor.json (`look`) and the server writes it into `<html data-look>` of the page.
 - A line over the top bar (`#busy`) says when the page or a scan is loading. After a change of the cut the other
-  windows read the frames again in place; the page still loads anew when another scan is opened from the list.
+  windows read the frames again in place; so they do when a scan ends or the side of the film is changed, unless Cut or
+  Dust is on the screen. The page still loads anew when another scan is opened from the list.
+- While the server opens the other scan the page still shows the frames of the old one, dimmed, and takes no correction
+  (`apart` in main.js, from "optiscan:opening" until the first new frame): it would be written to the new scan's frame of
+  the same number. A save names the scan it was made on (`?scan=`), and the server refuses one of another scan (409).

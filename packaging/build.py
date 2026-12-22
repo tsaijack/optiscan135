@@ -1,6 +1,6 @@
 """Builds the desktop application on Linux or Windows with PyInstaller, and packs it for a release.
 
-    python packaging/build.py [--fetch-models] [--smoke]
+    python packaging/build.py [--fetch-models] [--smoke] [--trial start,load]
 
 The Mac application is built by packaging/macos/build.sh. Here: a folder "OptiScan 135" in local/appbuild/dist with
 the program, the page, libusb (from the Python package libusb-package), the licences and the models, packed as
@@ -8,6 +8,11 @@ OptiScan-135-<version>-linux-x86_64.tar.gz or OptiScan-135-<version>-windows-x64
 LaMa and orientation models from Hugging Face into local/models (each checked by its sha256) when they are not there;
 without them the application has no dust repair and no turning upright. --smoke starts the built program without a
 window (OPTISCAN_SMOKE) and fails when it does not answer. Used by .github/workflows/release.yml.
+
+--trial (or TRIAL in the environment, as packaging/macos/build.sh has it) makes a trial build for owners of a scanner
+the driver is not proven on (optiscan/models.py: PROVEN): it names the steps the program may send to such a scanner, as
+OPTISCAN_TRIAL does for a run. It is built beside the usual one, into dist-trial, and its archive has "trial" in its
+name. Only on the author's word, for a build that goes to an owner; no workflow makes one.
 """
 from __future__ import annotations
 
@@ -26,7 +31,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "local" / "models"
 BUILD = ROOT / "local" / "appbuild"
-DIST = BUILD / "dist"
 NAME = "OptiScan 135"
 WINDOWS = sys.platform == "win32"
 
@@ -71,7 +75,32 @@ def version() -> str:
     return optiscan.__version__
 
 
-def build() -> Path:
+def commit() -> str:
+    """The commit that is built, "+" after it when files were changed since; "" when git does not say."""
+    try:
+        return subprocess.run(["git", "describe", "--always", "--exclude", "*", "--abbrev=7", "--dirty=+"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
+
+
+def trial_steps(named: str) -> str:
+    """The steps of a trial build as they go into trial.txt, "" for a usual build. A name that models.STEPS does not
+    have ends the build: the program would leave it out without a word, and the owner would test nothing."""
+    sys.path.insert(0, str(ROOT))
+    from optiscan import models
+
+    steps = [name.strip() for name in named.split(",") if name.strip()]
+    unknown = [name for name in steps if name not in models.STEPS]
+    if unknown:
+        raise SystemExit(f"--trial: no step is called {', '.join(unknown)}; there are {', '.join(models.STEPS)}")
+    return ",".join(steps)
+
+
+def dist(trial: str = "") -> Path:
+    return BUILD / ("dist-trial" if trial else "dist")
+
+
+def build(trial: str = "") -> Path:
     import libusb_package
 
     libusb = Path(libusb_package.get_library_path())
@@ -79,24 +108,29 @@ def build() -> Path:
     BUILD.mkdir(parents=True, exist_ok=True)
     notices = BUILD / "THIRD-PARTY-NOTICES.txt"
     subprocess.run([sys.executable, str(ROOT / "packaging" / "notices.py"), str(notices)], check=True)
+    (BUILD / "commit.txt").write_text(commit() + "\n")  # what the logs and reports of the program say (optiscan/runlog.py)
     args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", NAME,
             "--icon", str(ROOT / "packaging" / "icons" / ("optiscan.ico" if WINDOWS else "optiscan.png")),
             "--paths", str(ROOT), "--paths", str(ROOT / "app"), "--paths", str(ROOT / "tools"),
             "--hidden-import", "merge", "--hidden-import", "backtest",
             "--add-data", f"{ROOT / 'app' / 'static'}{sep}static",
             "--add-binary", f"{libusb}{sep}.",
-            "--add-data", f"{notices}{sep}.",
+            "--add-data", f"{notices}{sep}.", "--add-data", f"{BUILD / 'commit.txt'}{sep}.",
             "--hidden-import", "onnxruntime", "--collect-binaries", "onnxruntime",
             "--collect-submodules", "optiscan", "--collect-submodules", "webview",
             "--exclude-module", "tkinter", "--exclude-module", "curses", "--exclude-module", "_curses",
-            "--distpath", str(DIST), "--workpath", str(BUILD / "work"), "--specpath", str(BUILD)]
+            "--distpath", str(dist(trial)), "--workpath", str(BUILD / ("work-trial" if trial else "work")), "--specpath", str(BUILD)]
+    if trial:
+        (BUILD / "trial.txt").write_text(trial + "\n")  # read by packaging/optiscan_app.py, trial()
+        args += ["--add-data", f"{BUILD / 'trial.txt'}{sep}."]
+        print(f"trial build: steps {trial}", flush=True)
     if not WINDOWS:
         args += ["--hidden-import", "qtpy", "--collect-submodules", "qtpy"]
     for model in sorted(MODELS.glob("*.onnx")):
         args += ["--add-data", f"{model}{sep}models"]
     args.append(str(ROOT / "packaging" / "optiscan_app.py"))
     subprocess.run(args, check=True)
-    return DIST / NAME
+    return dist(trial) / NAME
 
 
 def executable(folder: Path) -> Path:
@@ -114,17 +148,17 @@ def smoke(folder: Path) -> None:
         raise SystemExit("the built program did not answer")
 
 
-def pack(folder: Path) -> Path:
-    v = version()
+def pack(folder: Path, trial: str = "") -> Path:
+    v = version() + ("-trial" if trial else "")
     machine = platform.machine().lower().replace("amd64", "x86_64")
     if WINDOWS:
-        out = DIST / f"OptiScan-135-{v}-windows-x64.zip"
+        out = folder.parent / f"OptiScan-135-{v}-windows-x64.zip"
         shutil.copy2(ROOT / "packaging" / "windows" / "README.txt", folder / "README.txt")
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             for path in sorted(folder.rglob("*")):
                 z.write(path, Path(NAME) / path.relative_to(folder))
     else:
-        out = DIST / f"OptiScan-135-{v}-linux-{machine}.tar.gz"
+        out = folder.parent / f"OptiScan-135-{v}-linux-{machine}.tar.gz"
         for name in ("README.txt", "60-optiscan.rules", "install.sh", "optiscan-135.desktop"):
             shutil.copy2(ROOT / "packaging" / "linux" / name, folder / name)
         shutil.copy2(ROOT / "packaging" / "icons" / "optiscan.png", folder / "optiscan.png")
@@ -138,15 +172,18 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--fetch-models", action="store_true", help="download the models into local/models when missing")
     parser.add_argument("--smoke", action="store_true", help="start the built program without a window and check it answers")
+    parser.add_argument("--trial", metavar="STEPS", default=os.environ.get("TRIAL", ""),
+                        help="a trial build: the steps it may send to a scanner the driver is not proven on (default: TRIAL)")
     args = parser.parse_args(argv)
     if sys.platform == "darwin":
         raise SystemExit("On macOS use packaging/macos/build.sh")
+    trial = trial_steps(args.trial)
     if args.fetch_models:
         fetch_models()
-    folder = build()
+    folder = build(trial)
     if args.smoke:
         smoke(folder)
-    pack(folder)
+    pack(folder, trial)
     return 0
 
 

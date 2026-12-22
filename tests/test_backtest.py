@@ -227,7 +227,7 @@ class Pause(unittest.TestCase):
 class Command(unittest.TestCase):
     def asked(self, *argv):
         class Io:
-            open = classmethod(lambda cls: cls())
+            open = classmethod(lambda cls, *models: cls())
             close = lambda self: None
 
         calls, names = [], ("_vendor_app_running", "UsbIo", "run_backtest", "run_quit")

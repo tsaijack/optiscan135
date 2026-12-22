@@ -1,5 +1,5 @@
 """The scan-quality numbers of the editor: sharpness of a frame (optiscan/picture/sharpness.py) and how full
-the converter was (optiscan/picture/fill.py, and the live version in app/scanner.py) on made-up pictures."""
+the converter was (optiscan/picture/fill.py, and the live version in app/livepicture.py) on made-up pictures."""
 
 import sys
 import time
@@ -12,6 +12,7 @@ except ImportError:  # the project's .venv may have no numpy
     np = None
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+    import livepicture
     import scanner
     from optiscan import scan
     from optiscan.picture import fill, sharpness
@@ -178,7 +179,7 @@ class Fill(unittest.TestCase):
 @unittest.skipIf(np is None, "numpy is not installed")
 class Live(unittest.TestCase):
     def test_rows_inside_the_windows_only(self):
-        keep = scanner.film_rows(300, 0, 300, 3)  # rows 0..299 = lines 0..897 of a pass at 300 dpi
+        keep = livepicture.film_rows(300, 0, 300, 3)  # rows 0..299 = lines 0..897 of a pass at 300 dpi
         self.assertFalse(keep[0] or keep[50])  # the open light before the first window
         self.assertTrue(keep[150])             # line 450, inside the first window (about 295 to 722)
 

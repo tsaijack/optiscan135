@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dust  # noqa: E402
+import openscan  # noqa: E402
 import server  # noqa: E402
 import test_dustexport as bed  # noqa: E402  (the made-up pass and the scan opened on it)
 
@@ -55,7 +56,7 @@ class OpenedAgain(bed.Bed):
         other = self.scans / "other"
         other.mkdir()
         (other / "pass.raw").write_bytes(bed.dusty_pass())
-        scan = server.Scan(other, False)
+        scan = openscan.Scan(other, False)
         scan.load()
         dust.marks_of(scan)
         self.scan = self.open()

@@ -3,7 +3,7 @@
 // every scan already carries. Needs /api/calibration, /api/calibration/from-scan, /api/scanner/calibrate and the
 // scanner snapshot that scanner.js passes on as the window event "optiscan:snapshot".
 const $ = (id) => document.getElementById(id);
-let state = null, snap = null, scanName = null, target = null;  // target: what /api/open and from-scan take for the open scan
+let state = null, snap = null, scanName = null, target = null, scanHand = false;  // target: what /api/open and from-scan take for the open scan; scanHand: it was made by a scanner fed by hand
 
 async function load() {
   try { state = await (await fetch("/api/calibration")).json(); } catch (e) { return; }
@@ -15,21 +15,24 @@ function show() {
   const box = $("cal-state");
   // the text and its button are built anew only when what they say changes: a snapshot comes every half second, and a
   // button replaced under the pointer loses the click
-  const key = JSON.stringify([state?.date, state?.applied, state?.columns?.length, scanName]);
-  if (key !== shown) { shown = key; draw(box); }
+  const hand = !!snap?.by_hand, key = JSON.stringify([state?.date, state?.applied, state?.columns?.length, scanName, hand]);
+  if (key !== shown) { shown = key; draw(box, hand); }
   const busy = !!snap?.busy;
+  $("cal-run").hidden = hand || snap?.limits?.whole_pass === false;  // a scanner that makes no pass over an empty holder
   $("cal-run").disabled = busy || !snap?.connected;
-  $("cal-scan").disabled = busy || !scanName;
+  $("cal-scan").hidden = hand;
+  $("cal-scan").disabled = busy || !scanName || scanHand;  // a frame of a scanner fed by hand carries no such lines
 }
-function draw(box) {
+function draw(box, hand) {
   box.replaceChildren();
   const line = (text) => { const d = document.createElement("div"); d.textContent = text; box.append(d); return d; };
+  if (hand) { line("This scanner is calibrated before every pass: there is nothing to do here."); return; }
   if (!state || !state.date) {
     line("Not calibrated");
   } else {
     const s = state.summary || {};
     const noise = ["red", "green", "blue"].map((c) => (s[c] ? s[c].dark_noise.toFixed(0) : "?")).join(" / ");
-    line(`Calibrated ${state.date.replace("T", " ").slice(0, 16)}`);
+    line(`Calibrated ${state.date.replace("T", " ").slice(0, 16)}${state.model && state.model !== "135" ? `, an OpticFilm ${state.model}` : ""}`);
     line(`Read noise R/G/B ${noise} counts`);
     const n = state.columns.length;
     line(n ? `${n} bad ${n === 1 ? "pixel" : "pixels"} left out` : "No bad sensor pixels");
@@ -67,5 +70,5 @@ window.addEventListener("optiscan:snapshot", (e) => {
   if (before?.busy === "calibrate" && !snap.busy) load();  // a new calibration was stored
   else show();
 });
-fetch("/api/scan").then((x) => x.json()).then((info) => { scanName = info.name || null; target = info.elsewhere ? { path: info.path } : { name: info.name }; show(); }).catch(() => {});
+fetch("/api/scan").then((x) => x.json()).then((info) => { scanName = info.name || null; scanHand = !!info.by_hand; target = info.elsewhere ? { path: info.path } : { name: info.name }; show(); }).catch(() => {});
 load();

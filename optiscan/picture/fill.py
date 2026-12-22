@@ -27,13 +27,21 @@ channel's peak at or below meter.HEADROOM, the measured share scaled to the
 other exposures with the same formula. A peak that clipped is only a lower
 bound, which is why a clipped pass is never recommended its own exposure
 again: its peak sits at the top of the scale, above the headroom.
+
+All of this is the 135's arithmetic with the 135's numbers unless a `Scale` is
+given: the table's level, the gains' level, the open light and the well of the
+pixel are the model's and the pass's (scale_of). What nobody measured on that
+model is not filled in with the 135's: the result names it in `not_measured`,
+and `well` is None then.
 """
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
 
-from .. import meter, scan
+from .. import meter, models, scan
 
 CHANNELS = meter.CHANNELS
 HEADROOM = meter.HEADROOM
@@ -44,36 +52,60 @@ SHIFT = 4            # live histogram: sample >> SHIFT, 4096 bins
 BINS = 65536 >> SHIFT
 
 
-def factor(exposure: int) -> float:
-    """What a sample of film must be multiplied by (over scan.FLAT[1]) to
+class Scale(NamedTuple):
+    """What the samples of a pass are reckoned with. The defaults are the 135's."""
+    level: tuple = scan.FLAT[1]                               # what open light reads in the pass (the shading table)
+    line_gain: tuple = (scan.FLAT[0][0], scan._HALF_SCALE[0])  # meter.line_gain up to exposure 2 and above it
+    open_unit: tuple | None = meter.OPEN_UNIT                 # raw level of open light; None: not measured
+    well: float | None = meter.WELL                           # counts at which a pixel runs full; None: not measured
+
+
+OF135 = Scale()
+
+
+def scale_of(model=models.OF135, table_level=None, white_line=None, pixels=None) -> Scale:
+    """The numbers for a pass `model` made. On a 135i its frame passes bring open light to half of full scale at every
+    exposure (framescan.FramePasses) and the table brings it to 81920, 83968, 87552 (scan.flat, or `table_level` where
+    the pass says it): by the 135's numbers red of a frame at exposure 3.9 read 0.72 of the converter where it was
+    0.90 (owner's frames, 2026-12-21). Its open light is what the pass's own white line shows (`white_line`, its path;
+    meter.open_light), and its well is the profile's only once somebody measured one."""
+    if model.product_id == models.OF135.product_id:
+        return OF135
+    light = meter.open_light(white_line, pixels) if white_line else None
+    return Scale(tuple(table_level or scan.flat(model)[1]), (scan._HALF_SCALE[0],) * 2,
+                 tuple(v / HEADROOM for v in light) if light else None, meter.well_of(model))
+
+
+def factor(exposure: float, scale: Scale = OF135) -> float:
+    """What a sample of film must be multiplied by (over the table's level) to
     be a share of the converter's range at `exposure`."""
-    return exposure * meter.line_gain(exposure) / meter.FULL_SCALE
+    return exposure * scale.line_gain[exposure > 2] / meter.FULL_SCALE
 
 
-def share(sample, channel: int, exposure: int | None, basis: str):
+def share(sample, channel: int, exposure: float | None, basis: str, scale: Scale = OF135):
     """Sample (or array of them) -> share of the converter's full scale."""
     if basis == "film":
-        return sample / scan.FLAT[1][channel] * factor(exposure)
+        return sample / scale.level[channel] * factor(exposure, scale)
     if basis == "converter":
         return sample / 65536
     return sample / 65535
 
 
-def _scaled(value: float, channel: int, exposure: int, to: int, basis: str) -> float:
+def _scaled(value: float, channel: int, exposure: float, to: float, basis: str, scale: Scale) -> float:
     """The share `value` measured at `exposure`, as it would be at `to`."""
     if basis == "level":
         return value
-    return value * factor(to) / factor(exposure)
+    return value * factor(to, scale) / factor(exposure, scale)
 
 
-def _clip_sample(channel: int, exposure: int | None, basis: str) -> float:
+def _clip_sample(channel: int, exposure: float | None, basis: str, scale: Scale = OF135) -> float:
     """Lowest sample that counts as clipped."""
     if basis == "film":
-        return min(TOP, scan.FLAT[1][channel] / factor(exposure))  # share of the converter 1 or more
+        return min(TOP, scale.level[channel] / factor(exposure, scale))  # share of the converter 1 or more
     return TOP
 
 
-def describe(peak, typical, clipped, exposure: int | None, basis: str, allowed=None, floor=None, zero=None) -> dict:
+def describe(peak, typical, clipped, exposure: float | None, basis: str, allowed=None, floor=None, zero=None, scale: Scale = OF135) -> dict:
     """The result from per-channel samples: `peak`, `typical` (samples, three
     values each) and `clipped` (shares of samples)."""
     allowed = tuple(allowed or scan.EXPOSURES)
@@ -81,11 +113,11 @@ def describe(peak, typical, clipped, exposure: int | None, basis: str, allowed=N
         basis = "level"
     out = {"channels": [], "exposure": exposure, "recommended": None, "basis": basis, "headroom": HEADROOM}
     for c in range(3):
-        out["channels"].append({"name": CHANNELS[c], "peak": round(float(share(peak[c], c, exposure, basis)), 4),
-                                "typical": round(float(share(typical[c], c, exposure, basis)), 4),
+        out["channels"].append({"name": CHANNELS[c], "peak": round(float(share(peak[c], c, exposure, basis, scale)), 4),
+                                "typical": round(float(share(typical[c], c, exposure, basis, scale)), 4),
                                 "clipped": round(float(clipped[c]), 5)})
         if floor is not None:
-            out["channels"][-1]["floor"] = round(float(share(floor[c], c, exposure, basis)), 4)
+            out["channels"][-1]["floor"] = round(float(share(floor[c], c, exposure, basis, scale)), 4)
         if zero is not None:
             out["channels"][-1]["zero"] = round(float(zero[c]), 5)
     worst = max(ch["peak"] for ch in out["channels"])
@@ -94,17 +126,21 @@ def describe(peak, typical, clipped, exposure: int | None, basis: str, allowed=N
         out["note"] = ("exposure not known: plain sample level / 65535, no recommendation" if exposure is None else
                        "levels not the default ones: plain sample level / 65535, no recommendation")
         return out
-    out["line_gain"] = [scan.FLAT[0][0], scan._HALF_SCALE[0]]  # meter.line_gain up to exposure 2 and above it, for the page's own scaling
+    out["line_gain"] = list(scale.line_gain)  # up to exposure 2 and above it, for the page's own scaling
     # How full the pixel is against how full the converter is, per colour, at each of those two gain levels: above 1
     # the pixel's well ends first (meter.channel_limits), and the share of the converter says too little.
-    out["well"] = [[round(meter.OPEN_UNIT[c] * meter.FULL_SCALE / (meter.WELL * g), 4) for c in range(3)] for g in out["line_gain"]]
-    out["at"] = {n: round(max(_scaled(ch["peak"], 0, exposure, n, basis) for ch in out["channels"]), 4) for n in allowed}
+    missing = [name for name, value in (("open light", scale.open_unit), ("well", scale.well)) if value is None]
+    out["well"] = None if missing else [[round(scale.open_unit[c] * meter.FULL_SCALE / (scale.well * g), 4) for c in range(3)]
+                                        for g in out["line_gain"]]
+    if missing:
+        out["not_measured"] = missing
+    out["at"] = {n: round(max(_scaled(ch["peak"], 0, exposure, n, basis, scale) for ch in out["channels"]), 4) for n in allowed}
     fit = [n for n in allowed if out["at"][n] <= HEADROOM]
     out["recommended"] = max(fit) if fit else min(allowed)
     return out
 
 
-def measure(pictures, exposure: int | None, basis: str = "film", allowed=None) -> dict:
+def measure(pictures, exposure: float | None, basis: str = "film", allowed=None, scale: Scale = OF135) -> dict:
     """The result for pictures (arrays of shape (rows, columns, 3), one per
     frame, as negative.window and negative.binned give them): peak and median
     over all of them, an edge of MARGIN left out, every second sample read
@@ -114,12 +150,12 @@ def measure(pictures, exposure: int | None, basis: str = "film", allowed=None) -
     only where all of them were."""
     parts = [p[MARGIN:-MARGIN:2, MARGIN:-MARGIN:2].reshape(-1, 3) for p in pictures if min(p.shape[:2]) > 2 * MARGIN]
     if not parts:
-        return describe((0, 0, 0), (0, 0, 0), (0, 0, 0), exposure, basis, allowed)
+        return describe((0, 0, 0), (0, 0, 0), (0, 0, 0), exposure, basis, allowed, scale=scale)
     s = np.concatenate(parts)
     peak, typical, floor = np.percentile(s, [PEAK, TYPICAL, FLOOR], axis=0)
     shown = basis if exposure is not None else "level"
-    clipped = [float((s[:, c] >= _clip_sample(c, exposure, shown)).mean()) for c in range(3)]
-    return describe(peak, typical, clipped, exposure, basis, allowed, floor, [float((s[:, c] <= 0).mean()) for c in range(3)])
+    clipped = [float((s[:, c] >= _clip_sample(c, exposure, shown, scale)).mean()) for c in range(3)]
+    return describe(peak, typical, clipped, exposure, basis, allowed, floor, [float((s[:, c] <= 0).mean()) for c in range(3)], scale)
 
 
 RAW_MARGIN = 40      # sensor pixels left out at each side of a frame's window
@@ -137,35 +173,36 @@ def window_samples(data: np.ndarray, window) -> np.ndarray:
     return np.asarray(data[x0 + inset : x1 - inset : step, y0 + RAW_MARGIN : y1 - RAW_MARGIN : RAW_STEP]).reshape(-1, 3)
 
 
-def measure_samples(s: np.ndarray, exposure: int | None, basis: str = "film", allowed=None) -> dict:
+def measure_samples(s: np.ndarray, exposure: float | None, basis: str = "film", allowed=None, scale: Scale = OF135) -> dict:
     """The result for samples (n, 3) of the pass, as `measure` gives it for pictures."""
     if not len(s):
-        return describe((0, 0, 0), (0, 0, 0), (0, 0, 0), exposure, basis, allowed)
+        return describe((0, 0, 0), (0, 0, 0), (0, 0, 0), exposure, basis, allowed, scale=scale)
     peak, typical, floor = np.percentile(s, [PEAK, TYPICAL, FLOOR], axis=0)
     shown = basis if exposure is not None else "level"
-    clipped = [float((s[:, c] >= _clip_sample(c, exposure, shown)).mean()) for c in range(3)]
-    return describe(peak, typical, clipped, exposure, basis, allowed, floor, [float((s[:, c] <= 0).mean()) for c in range(3)])
+    clipped = [float((s[:, c] >= _clip_sample(c, exposure, shown, scale)).mean()) for c in range(3)]
+    return describe(peak, typical, clipped, exposure, basis, allowed, floor, [float((s[:, c] <= 0).mean()) for c in range(3)], scale)
 
 
 class Histogram:
     """The same numbers from rows that arrive one block at a time (the live
     strip of a pass): a histogram per colour, `add` the rows, `result` any
     time. Cheap: a bincount per block, 4096 bins, so a percentile is read to
-    16 counts."""
+    16 counts. `scale`: the numbers of the model that makes the pass."""
 
-    def __init__(self):
+    def __init__(self, scale: Scale = OF135):
+        self.scale = scale
         self.counts = np.zeros((3, BINS), dtype=np.int64)
         self.clipped = [0, 0, 0]
         self.zero = [0, 0, 0]
         self.total = 0
 
-    def add(self, rows: np.ndarray, exposure: int | None = None, basis: str = "film") -> None:
+    def add(self, rows: np.ndarray, exposure: float | None = None, basis: str = "film") -> None:
         """rows: (n, pixels, 3), uint16. `exposure` and `basis` only decide
         where a sample counts as clipped, so they must be those of `result`."""
         s = rows.reshape(-1, 3)
         for c in range(3):
             self.counts[c] += np.bincount(s[:, c] >> SHIFT, minlength=BINS)
-            self.clipped[c] += int((s[:, c] >= _clip_sample(c, exposure, basis if exposure is not None else "level")).sum())
+            self.clipped[c] += int((s[:, c] >= _clip_sample(c, exposure, basis if exposure is not None else "level", self.scale)).sum())
             self.zero[c] += int((s[:, c] == 0).sum())
         self.total += len(s)
 
@@ -174,10 +211,11 @@ class Histogram:
         at = int(np.searchsorted(cum, q / 100 * cum[-1]))
         return float((min(at, BINS - 1) + 0.5) * (1 << SHIFT))
 
-    def result(self, exposure: int | None, basis: str = "film", allowed=None) -> dict | None:
+    def result(self, exposure: float | None, basis: str = "film", allowed=None) -> dict | None:
         if not self.total:
             return None
         peak = [self.percentile(c, PEAK) for c in range(3)]
         typical = [self.percentile(c, TYPICAL) for c in range(3)]
         floor = [self.percentile(c, FLOOR) for c in range(3)]
-        return describe(peak, typical, [n / self.total for n in self.clipped], exposure, basis, allowed, floor, [n / self.total for n in self.zero])
+        return describe(peak, typical, [n / self.total for n in self.clipped], exposure, basis, allowed, floor,
+                        [n / self.total for n in self.zero], self.scale)

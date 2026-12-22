@@ -1,0 +1,104 @@
+"""All the tests in several processes at once: `python tests/run.py [-j N] [test_page.py ...]`.
+
+The same tests as `python -m unittest discover -s tests`, which goes on working and takes about three times as long:
+much of the time is waiting for simulated passes. Every process loads all the files, as the one process does, and
+takes the next few tests of a class when it is done with the last ones; a class with a setUpClass stays whole. The run
+fails when a test fails, when a file does not load, when a process dies, and when fewer tests ran than there are."""
+
+import argparse
+import faulthandler
+import io
+import os
+import sys
+import time
+import unittest
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
+from multiprocessing import get_context
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+AT_ONCE = 6     # tests of a class one process takes before it looks for the next
+STUCK = 300.0   # seconds after which a part says where it hangs and ends the run
+FIRST = ("FrameByFrame", "RoundsOfTheTester", "AFilmThroughTheStation")  # the longest classes: begun last they would be waited for
+_tests = {}     # of this process: id -> test
+
+
+def each(suite):
+    for t in suite:
+        yield from each(t) if isinstance(t, unittest.TestSuite) else (t,)
+
+
+def load(files) -> dict:
+    """Every test of `files` (none: of all), by id, in the order unittest runs them."""
+    for path in (str(HERE.parent), str(HERE)):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    found = {}
+    for name in files or ["test_*.py"]:
+        for t in each(unittest.TestLoader().discover(str(HERE), pattern=name)):
+            found[t.id()] = t
+    return found
+
+
+def begin(files) -> None:
+    _tests.update(load(files))
+
+
+def part(ids: list) -> tuple:
+    """(tests run, tests skipped, all is well, what the failures say) of these tests."""
+    faulthandler.dump_traceback_later(STUCK, exit=True)
+    said = io.StringIO()
+    result = unittest.TextTestRunner(said, verbosity=0, buffer=True).run(unittest.TestSuite(_tests[i] for i in ids))
+    faulthandler.cancel_dump_traceback_later()
+    return result.testsRun, len(result.skipped), result.wasSuccessful(), "" if result.wasSuccessful() else said.getvalue()
+
+
+def parts(tests: dict) -> list:
+    """The tests as lists of ids, each for one process at a time, the longest classes first."""
+    classes = {}
+    for i, t in tests.items():
+        classes.setdefault(type(t), []).append(i)
+    out = []
+    for cls in sorted(classes, key=lambda c: FIRST.index(c.__name__) if c.__name__ in FIRST else len(FIRST)):
+        ids = classes[cls]
+        whole = cls.setUpClass.__func__ is not unittest.TestCase.setUpClass.__func__
+        step = len(ids) if whole else AT_ONCE
+        out += [ids[k : k + step] for k in range(0, len(ids), step)]
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("files", nargs="*", help="test files by name (default: all)")
+    ap.add_argument("-j", "--jobs", type=int, default=max(2, min(6, os.cpu_count() or 2)), help="processes (default %(default)s)")
+    args = ap.parse_args(argv)
+    for name in args.files:
+        if not any(HERE.glob(name)):  # a slip in a name would pass as "OK" beside files that are there
+            ap.error(f"no test file {name} in {HERE}")
+    began, tests = time.monotonic(), load(args.files)
+    ran = skipped = 0
+    left, bad = {}, []
+    with ProcessPoolExecutor(args.jobs, mp_context=get_context("spawn"), initializer=begin, initargs=(args.files,)) as pool:
+        for ids in parts(tests):
+            left[pool.submit(part, ids)] = ids
+        for f in as_completed(list(left)):
+            try:
+                n, s, well, said = f.result()
+            except BrokenProcessPool:
+                break
+            ids = left.pop(f)
+            ran, skipped = ran + n, skipped + s
+            if not well:
+                bad.append(ids)
+                print(said, flush=True)
+    if left:
+        print("A process of the tests died or hung; these were not finished:\n  " + "\n  ".join(i for ids in left.values() for i in ids))
+    well = not bad and not left and ran == len(tests) > 0
+    print("%d of %d tests ran in %d processes, %d skipped, %.0f s: %s"
+          % (ran, len(tests), args.jobs, skipped, time.monotonic() - began, "OK" if well else "FAILED"))
+    return 0 if well else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

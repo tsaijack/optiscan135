@@ -12,12 +12,13 @@ const SHOW_CLIPPED = 0.001; // a clipped share above this is shown red
 let scanning = false;
 const pct = (v) => `${Math.round(100 * v)} %`;
 
-let frameNow = 0, frameFills = {};
+let frameNow = 0, frameFills = {}, hand = false, bare = new Set();  // hand: a scan of a scanner fed by hand; bare: its frames without the infrared picture that was asked for
 const frameNoise = {};
 const stops = (a, b) => (a > 0 && b > 0 ? Math.log2(a / b).toFixed(1) : "–");
 
 // The bars of a frame show how full the sensor is: the share of the converter's scale or of the pixel's well,
 // whichever is fuller (at the gain of the long exposures red, green and blue fill the pixel before the converter).
+const unknown = (f) => !!f.not_measured?.includes("well");  // a model whose pixel nobody measured: the converter alone is shown
 const sensor = (f, e) => (f.well && f.basis === "film" ? f.well[e > 2 ? 1 : 0].map((w) => Math.max(1, w)) : [1, 1, 1]);
 function onSensor(f, each) {  // each: the exposure of every colour
   return f.channels.map((ch, i) => {
@@ -34,7 +35,9 @@ function hint(n, f) {
   });
   const then = (f.passes?.length > 1 ? `\nScanned with OptiScan, passes at ${f.passes.join(", ")}: `
     + (f.each ? `each colour is shown in its own pass (red at ${f.each[0]}, green at ${f.each[1]}, blue at ${f.each[2]}).` : "the bars are the first pass.") : "")
-    + "\nThe bars show how full the sensor is: the pixel or the converter, whichever fills first.";
+    + (unknown(f) ? "\nThe bars show how full the converter is. How much light the pixel itself holds is not measured on this model."
+      : hand ? "\nThe bars show how full the converter is." : "\nThe bars show how full the sensor is: the pixel or the converter, whichever fills first.")
+    + (bare.has(window.optiscanLabel?.(n) ?? n) ? "\nNo infrared picture of this frame: its dust is marked by hand." : "");
   return `Frame ${window.optiscanLabel?.(n) ?? n}, as scanned at exposure ${f.exposure ?? "?"}\n${lines.join("\n")}\nNoise is that of the scanner and the grain of the film together.${then}`;
 }
 function show() {
@@ -44,7 +47,8 @@ function show() {
   head.className = "note";
   const none = !Object.keys(frameFills).length;
   head.textContent = scanning ? "Measured after the pass" : none ? "No scan open"
-    : "Sensor fill as scanned";
+    : Object.values(frameFills).some(unknown) ? "Pixel not measured on this model"
+    : hand ? "Converter fill as scanned" : "Sensor fill as scanned";
   box.append(head);
   box.classList.toggle("waiting", scanning);
   for (const [n, measured] of Object.entries(frameFills)) {
@@ -68,6 +72,12 @@ function show() {
     set.onclick = () => document.querySelector(`#strip-box .win[data-n="${n}"]`)?.click();  // chooses the frame for the whole page
     box.append(set);
   }
+  for (let i = 1; none && i <= 6; i++) {  // nothing measured yet: the places of six frames, faint
+    const set = document.createElement("div");
+    set.className = "q-set empty";
+    set.innerHTML = `<span class="q-set-n">${i}</span><div class="q-set-bars">${'<div class="q-bar mini"></div>'.repeat(3)}</div><span class="q-num">–</span>`;
+    box.append(set);
+  }
 }
 
 // ---------- the opened scan ----------
@@ -75,6 +85,8 @@ async function loadFill() {
   try {
     const info = await (await fetch("/api/scan")).json();
     if (info.ready) {
+      hand = !!info.by_hand;
+      bare = new Set(info.no_infrared || []);
       frameFills = Object.fromEntries((info.frames || []).filter((f) => f.fill).map((f) => [f.number, f.fill]));
       show();
       measureNoise();
@@ -146,4 +158,4 @@ async function measureNoise() {
     } catch (e) { return; }
   }
 }
-window.addEventListener("optiscan:frame", (e) => { if (e.detail?.frame) { frameNow = e.detail.frame; show(); sharpness(e.detail.frame); } });
+window.addEventListener("optiscan:frame", (e) => { if (e.detail?.frame && !e.detail.saved) { frameNow = e.detail.frame; show(); sharpness(e.detail.frame); } });

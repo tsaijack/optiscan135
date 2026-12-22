@@ -6,7 +6,7 @@ The frames are developed as the editor exports them now (the saved settings of
 the scan with their detail work, mirrored and turned the same way) and kept in
 <scan>/dust-marks/: frame-N.npy (16 bit), frame-N.jpg for the page, and
 frame-N.json with the key of what the frame was developed from
-(server.Scan.frame_key); with another key the frame is developed again.
+(openscan.Scan.frame_key); with another key the frame is developed again.
 Everything marked goes to <scan>/dust-marks/marks.json after every change:
 
     {"frames": {"1": {"size": [w, h], "mirror": true, "rotation": 0, "window": [x0, x1, y0, y1],
@@ -110,7 +110,7 @@ from PIL import Image, ImageDraw
 
 import mend  # local addition
 import scanner
-from optiscan import frames, tiff
+from optiscan import atomic, frames, tiff
 from optiscan.picture import develop, infrared, irmarks, negative
 
 KINDS = {"dust": 255, "scratch": 128}
@@ -406,7 +406,7 @@ def held(lock, halt=None, wait=None):
 
 class Marks:
     def __init__(self, scan, earlier: "Marks | None" = None):
-        """`scan`: a scan the editor has open and loaded (server.Scan). `earlier`: the Marks of a scan the editor made
+        """`scan`: a scan the editor has open and loaded (openscan.Scan). `earlier`: the Marks of a scan the editor made
         of the same folder before (marks_of): the record, the locks and the job are theirs, one for the folder, so
         what a repair that still runs on the earlier scan saves is the record the page works on."""
         self.scan = scan
@@ -508,7 +508,7 @@ class Marks:
                 "window": [int(v) for v in self.scan.windows[n - 1]]}
 
     def kept_key(self, n: int) -> str | None:
-        """The key frame-N.npy was developed under (server.Scan.frame_key), from frame-N.json beside it."""
+        """The key frame-N.npy was developed under (openscan.Scan.frame_key), from frame-N.json beside it."""
         try:
             return json.loads((self.out / f"frame-{n}.json").read_text())["key"]
         except (OSError, ValueError, KeyError, TypeError):
@@ -562,12 +562,10 @@ class Marks:
                         data, self.scan.windows[n - 1], self.scan.dpi, self.scan.mirror, self.scan.gains, self.scan.numbers, n, s, grain,
                         **({"progress": lambda done, total: halt()} if halt else {})))
                 about.unlink(missing_ok=True)  # a crash from here on leaves a frame without a key: developed again
-                tmp = path.with_name(path.name + ".tmp")
-                with open(tmp, "wb") as f:
+                with atomic.writing(path) as f:
                     np.save(f, words)
-                tmp.replace(path)
                 (self.out / f"frame-{n}.jpg").unlink(missing_ok=True)
-                scanner.write_atomic(about, json.dumps({"key": key}))
+                atomic.write(about, json.dumps({"key": key}))
                 self.adopt(n, key, words)
         try:
             self.fit(n, s)
@@ -576,7 +574,7 @@ class Marks:
         return words
 
     def adopt(self, n: int, key: str, words: np.ndarray) -> None:
-        """The repair carried from an earlier scan of the film (scanner.carry_repair, carried-* files) becomes the
+        """The repair carried from an earlier scan of the film (joins.carry_repair, carried-* files) becomes the
         repair of frame n, just developed as `words` under `key`: only when the frame it was made of is the very same
         picture, value for value, and the marks are the ones it was made of. Then its patch is kept under the key of
         this frame, and the pictures of the Check view with the record of the repair too. Otherwise nothing is taken
@@ -601,10 +599,8 @@ class Marks:
                     return  # a patch of other marks
                 patch = {k: kept[k] for k in ("rows", "cols", "words")}
             path = c / f"patch-{n}.npz"
-            tmp = path.with_name(path.name + ".tmp")
-            with open(tmp, "wb") as f:
+            with atomic.writing(path) as f:
                 np.savez(f, key=np.array(sign(key)), **patch)
-            tmp.replace(path)
             with self.lock:
                 done = self.entry(n).get("repaired")
                 if isinstance(done, dict) and done.get("frame") == old and files[3].exists():
@@ -638,15 +634,13 @@ class Marks:
         with self.making(n):
             if self.kept_key(n) != key or not path.exists():
                 words = self.words(n, s, wanted)
-                tmp = path.with_name(path.name + ".tmp")
-                Image.fromarray(develop.to_8bit(words)).save(tmp, "JPEG", quality=93, subsampling=0)
-                tmp.replace(path)
+                atomic.write(path, develop.page_picture(develop.to_8bit(words), quality=93, subsampling=0))
             return path.read_bytes()
 
     # ---- what was marked ----
     def save(self) -> None:
         self.out.mkdir(exist_ok=True)
-        scanner.write_atomic(self.file, json.dumps(self.data, indent=1))
+        atomic.write(self.file, json.dumps(self.data, indent=1))
 
     def entry(self, n: int) -> dict:
         return self.data["frames"].get(str(n), {})
@@ -872,7 +866,7 @@ class Marks:
                 np.savez_compressed(f, depth=np.ascontiguousarray(develop.orient(depth, now["mirror"], now["rotation"])))
             tmp.replace(path.with_suffix(".npz"))
             kept = {"key": key, "grow": irmarks.GROW, "most_grow": irmarks.MOST_GROW, "shown": list(irmarks.SHOWN), "marks": infrared_marks(got.pop("places"), window, dpi, self.scan.width, now["mirror"], now["rotation"]), **got}
-            scanner.write_atomic(about, json.dumps(kept))
+            atomic.write(about, json.dumps(kept))
             return kept
 
     def infrared_untouched(self, n: int) -> bool:
@@ -1125,10 +1119,8 @@ class Marks:
         def keep() -> None:
             try:
                 self.out.mkdir(exist_ok=True)
-                tmp = path.with_name(path.name + ".tmp")
-                with open(tmp, "wb") as f:
+                with atomic.writing(path) as f:
                     np.savez(f, about=np.array(about), **used)
-                tmp.replace(path)
             except OSError:  # no memory then: the next repair asks the fill for every piece
                 pass
 
@@ -1191,10 +1183,8 @@ class Marks:
             words = np.round(np.clip(picture[rows, cols], 0, 1) * 65535).astype("<u2")
             del picture
             self.out.mkdir(exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            with open(tmp, "wb") as f:  # an open file: np.savez would put ".npz" after another name
+            with atomic.writing(path) as f:
                 np.savez(f, key=np.array(key), rows=rows.astype(np.int32), cols=cols.astype(np.int32), words=words)
-            tmp.replace(path)
             return {"rows": rows, "cols": cols, "words": words, "marks": len(marks), "made": True}
 
     def mend(self, n: int, s: dict, words: np.ndarray, space: str | None, frame, progress=None) -> bool:
@@ -1228,9 +1218,7 @@ class Marks:
             else:  # what the piece put in, as the page will see it in the repaired frame: shown there until that one comes
                 boxes, parts = (box, part) if isinstance(part, list) else ([box], [part])  # mend.py: several places to a run
                 for i, one in enumerate(parts, len(self.job["boxes"]) + 1):
-                    out = io.BytesIO()
-                    Image.fromarray(develop.to_8bit(np.round(np.clip(one, 0, 1) * 65535).astype("<u2"))).save(out, "PNG", compress_level=1)
-                    self.shared["crops"][i] = out.getvalue()
+                    self.shared["crops"][i] = develop.page_picture(develop.to_8bit(np.round(np.clip(one, 0, 1) * 65535).astype("<u2")), "PNG", compress_level=1)
                 self.job["boxes"] = self.job["boxes"] + boxes
                 self.job["piece_s"] = round((now - began[0]) / k, 2)
             self.job["pieces"], self.job["of"], self.job["at"] = k, of, now
@@ -1251,7 +1239,7 @@ class Marks:
         h, w = words.shape[:2]
         tiff.write(self.out / f"repaired-{n}.tif", w, h, (np.ascontiguousarray(row).tobytes() for row in words),
                    develop.pitch_dpi(self.scan.dpi, self.scan.width), None, develop.tiff_profile("srgb"))
-        Image.fromarray(develop.to_8bit(words)).save(self.out / f"repaired-{n}.jpg", quality=93, subsampling=0)
+        atomic.write(self.out / f"repaired-{n}.jpg", develop.page_picture(develop.to_8bit(words), quality=93, subsampling=0))
         with self.lock:
             same()
             entry = self.data["frames"].setdefault(str(n), {})

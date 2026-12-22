@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import time
 
-from . import models, motor_tables, moves
+from . import models, motor_tables, moves, session
 from .sequence import (
     BUFEMPTY, FEEDFSH, HOME_SENSOR, LAMP, LOADER, LOADER_INTERRUPT, MOTORENB, PAUSE_AFTER_STOP,
     PWRBIT, REG31, REG32_135I_KEPT, REG_STATUS, SCANFSH, STATUS_IDLE, TABLE_ADDRESSES, Aborted, Sequence, differences, same_unit,
@@ -285,12 +285,39 @@ AFTER_WARM_START_135I = (0x22, 0x18, 0x00, 0x00, REG31, REG32_135I_WARM, REG100,
 REG02_135I_MOVED_HOME = 0x1C
 REG02_135I_STOPPED = 0x08  # after a load that did not take the holder: the motor stop took the power bit off the 18
 _VENDOR_RAMP = ((0xAE, 0x00), (0xAF, 0xFF))
+# Reg 0x32 after a scan of the session, the home sensor selected: at 1200 to 3600, at 600, at 7200 (session.shape,
+# `reg32`; bits 3, 4 and 7 are the scan-mode table's). And after the eject that follows: bits 3 and 4 are set once the
+# motor has run with the loader's sensor, so that 7200 leaves the 1f of a session without a scan.
+REG32_135I_SCANS = (0x95, 0x8D, 0x15)
+REG32_135I_EJECTED = 0x9F
+REG32_135I_RELOADED = REG32_135I_SCANS[:2]  # what the load after that eject leaves
+# The state the eject after a scan leaves, the holder pushed in again: read on an owner's scanner after our own ejects
+# (2026-12-20 and 2026-12-21); regs 0x32, 0x100 and 0x101 in five recordings. Reg 0x101 = e8 after a scan stopped in its pass.
+AFTER_EJECT_135I = (0x22, 0x18, 0x00, 0x00, REG31, REG32_135I_EJECTED, REG100, STATUS_IDLE | FEEDFSH)
+
+
+def after_eject_problem_135i(state: tuple, again: bool = False) -> str | None:
+    """Reason not to load a 135i anew in a session that has made a scan, or None if `state` (the values of
+    AFTER_START_REGS) is what the eject leaves with the holder pushed in. `again`: what a load from there leaves whose
+    rollers did not take the holder, the loader's sensor selected again (LoaderSensor135i)."""
+    if state[-1] & MOTORENB:
+        return "the motor is running (reg 0x101 bit 0)"
+    i = AFTER_START_REGS.index(0x31)
+    if same_unit(0x31, state[i], REG31):
+        state = (*state[:i], REG31, *state[i + 1:])
+    also = {0x101: (STATUS_IDLE & ~SCANFSH | FEEDFSH,)}
+    if again:
+        also = {0x02: (REG02_135I_STOPPED,), 0x32: tuple(v | HOME_SENSOR[1] for v in REG32_135I_RELOADED),
+                0x101: (*also[0x101], STATUS_IDLE, STATUS_IDLE & ~SCANFSH)}
+    differ = differences(AFTER_START_REGS, state, AFTER_EJECT_135I, also)
+    return "the scanner is not as the eject after a scan and a holder pushed in leave it: " + differ if differ else None
 
 
 def after_start_problem_135i(state: tuple, warm: bool = False, again: bool = False) -> str | None:
     """Reason not to load a 135i, or None if `state` (the values of AFTER_START_REGS) is what its start leaves
-    with the holder pushed in afterwards; `warm`: the start with the start-up move (start.ColdStart135i). `again`:
-    what a load that did not take the holder leaves, with the loader's sensor selected again (LoaderSensor135i)."""
+    with the holder pushed in afterwards; `warm`: the start with the start-up move (start.ColdStart135i), or the eject
+    of a session with no scan yet. `again`: what a load that did not take the holder leaves, with the loader's sensor
+    selected again (LoaderSensor135i)."""
     if state[-1] & MOTORENB:
         return "the motor is running (reg 0x101 bit 0)"
     i = AFTER_START_REGS.index(0x31)
@@ -317,14 +344,16 @@ NOT_TAKEN = ("load, forward: the rollers did not take the holder (reg 0x101 = f8
 class LoaderSensor135i(Sequence):
     """The loader's sensor selected again (reg 0x32 bit 1) after a load of a 135i that did not take the holder and
     left the home sensor selected: the one write every start and quit make with the motor off. Then the scanner tells
-    when the holder is pushed in, and Load135i can be made `again`. Written 2026-12-21, never run."""
+    when the holder is pushed in, and the load can be made `again`. Written 2026-12-21, never run. After a load in a
+    session that has made a scan reg 0x32 reads 9d or as that scan left it, and reg 0x101 has no "scan finished" bit
+    when the scan was stopped."""
 
     def steps(self) -> dict:
         self.where = "the loader's sensor"
-        self.expect(REG_STATUS, STATUS_IDLE)
-        idle = REG32_135I & ~HOME_SENSOR[1]
-        self.set_bit(HOME_SENSOR, True, (idle, idle | REG32_135I_KEPT))
-        self.expect(REG_STATUS, STATUS_IDLE, STATUS_IDLE & ~LOADER)  # with a holder at the slot, or with none
+        idle = self.expect(REG_STATUS, STATUS_IDLE, STATUS_IDLE & ~SCANFSH)
+        first = REG32_135I & ~HOME_SENSOR[1]
+        self.set_bit(HOME_SENSOR, True, (first, first | REG32_135I_KEPT, REG32_135I_EJECTED & ~HOME_SENSOR[1], *REG32_135I_RELOADED))
+        self.expect(REG_STATUS, idle, idle & ~LOADER)  # with a holder at the slot, or with none
         return {}
 
 
@@ -342,8 +371,9 @@ class Load135i(Load):
     `warm`: after the start of a scanner the program had closed on with the holder at the slot (the start-up
     move made; three recordings): reg 0x101 reads f8 and reg 0x32 1f before the moves, the registers of the way
     in are the long line of the way back, and after the four writes that follow the load the program only reads
-    regs 0x31, 0x100 and 0x101. In three other recordings the program wrote a whole register table with the way
-    in and switched the lamp on (as the 135's "lamp on with the load"); that form is not written.
+    regs 0x31, 0x100 and 0x101. The eject of a session with no scan yet leaves the same state, and this load serves.
+    In seven other recordings from that state the program wrote a whole register table with the way in and switched
+    the lamp on (as the 135's "lamp on with the load"); that form is not needed and not written.
 
     `moved`: after a start with no holder that made the move home (reg 0x02 = 1c): the way in is the long line.
 
@@ -357,7 +387,8 @@ class Load135i(Load):
 
     def _taken_in(self, status: int) -> None:
         """The home sensor goes out 0.65 s into the move when the rollers have the holder. In the four loads of 18
-        that failed on an owner's scanner (2026-12-21) it stayed on to the end: the holder had not moved."""
+        that failed on an owner's scanner (2026-12-21) it stayed on to the end: the holder had not moved. So in one of
+        VueScan's (the second owner's, 2026-12-17, "open" at 37.5 s)."""
         if status == STATUS_IDLE | FEEDFSH:
             self.stop()
             raise Aborted(NOT_TAKEN)
@@ -378,11 +409,13 @@ class Load135i(Load):
         return {"forward_seconds": self.forward_seconds, "back_seconds": self.back_seconds,
                 "sensor_back_seconds": self.sensor_back_seconds, "status": self.status}
 
+    line_period, channel_ticks = 0x7530, 0  # regs 0x7d-0x7f and 0x90-0x92: as the start's register table has them
+
     def _move_registers(self, reg02: int, steps: int) -> None:
         self.write(
-            (0x1C, 0x00), (0x02, reg02), *_steps(steps), (0x7D, 0x00), (0x7E, 0x75), (0x7F, 0x30),
+            (0x1C, 0x00), (0x02, reg02), *_steps(steps), *zip((0x7D, 0x7E, 0x7F), self.line_period.to_bytes(3, "big")),
             (0x8A, 0x00), (0x8B, 0x00), (0x8C, 0x00), (0x8D, 0x00), (0x8E, 0x00), (0x8F, 0x00),
-            (0x90, 0x00), (0x91, 0x00), (0x92, 0x00), *_VENDOR_RAMP,
+            *zip((0x90, 0x91, 0x92), self.channel_ticks.to_bytes(3, "big")), *_VENDOR_RAMP,
         )
 
     def _registers(self) -> None:
@@ -415,12 +448,92 @@ class Load135i(Load):
         self.set_bit(LOADER_INTERRUPT, True, (idle, idle | REG32_135I_KEPT))
 
 
+def on_scan_clock(period: int | None) -> bool:
+    """Whether regs 0x7d-0x7f of a 135i hold the line period of a scan (0036b0 at exposure 1) and not the start's
+    (007530), which the loads of a session with no scan write again. False where they were not read. The vendor's
+    program reads them back before every pass; no recording reads them here."""
+    return bool(period) and period != Load135i.line_period
+
+
+class Reload135i(Load135i):
+    """The holder pushed in again after the eject of a session that has made a scan, without a start in between, as
+    the vendor's program and VueScan made it on the second owner's scanner (four recordings, 2026-12-17 and 2026-12-19;
+    tests/test_135i_second.py): the `warm` load, but the moves are made on the clock the scan has set, so with its fast
+    table, its line period and its regs 0x90-0x92, and reg 0x32 goes from 9f to 9d. After a scan that was stopped
+    in its pass reg 0x101 has no "scan finished" bit all along (e8 c9 c1 e1 e0 c1 c9 c8; two of the four). In 1.61 s,
+    back 1.15 s. It leaves reg 0x32 as the scan did (95, or 8d after 600 dpi) and reg 0x101 = d8 or c8: the next
+    calibration is a later scan's (calibrate.FrontEnd.loaded_again). Never sent to a scanner.
+
+    `again`: once more after such a load whose rollers did not take the holder, as Load135i's: on no recording."""
+
+    def __init__(self, io, sleep=time.sleep, clock=time.monotonic, again: bool = False):
+        super().__init__(io, sleep, clock, warm=True, again=again)
+        self.shape, self.cut = session.shape(self.model), False
+        self.channel_ticks = self.shape.channel_ticks
+
+    def expect(self, reg: int, *known: int) -> int:
+        if reg == REG_STATUS and self.cut:
+            known = tuple(k & ~SCANFSH for k in known)
+        return super().expect(reg, *known)
+
+    def run_motor(self, time_limit: float, watch=None) -> tuple[int, float]:
+        status, seconds = super().run_motor(time_limit, watch)
+        return status | (SCANFSH if self.cut else 0), seconds  # judged as after a whole scan
+
+    def steps(self) -> dict:
+        before = STATUS_IDLE | FEEDFSH, *((STATUS_IDLE,) if self.again else ())
+        status = self.expect(REG_STATUS, *before, *(v & ~SCANFSH for v in before))
+        self.cut = not status & SCANFSH
+        self.set_bit(HOME_SENSOR, False, (REG32_135I_EJECTED, *(v | HOME_SENSOR[1] for v in REG32_135I_RELOADED if self.again)))
+        self.where = "load"
+        self.expect(0x100, REG100)
+        self.expect(REG_STATUS, status | SCANFSH if self.cut else status)
+        self._forward()
+        self._back()
+        self._lights()
+        return {"forward_seconds": self.forward_seconds, "back_seconds": self.back_seconds,
+                "sensor_back_seconds": self.sensor_back_seconds, "status": self.status}
+
+    line_period = 14000  # ticks of the scan clock (scan.LPERIOD); channel_ticks comes with the shape
+
+    def _upload_tables(self) -> None:
+        table = motor_tables.pack(self.shape.fast_table)
+        for address in TABLE_ADDRESSES:
+            self.upload(address, table)
+
+
+def form_135i(state: tuple, period: int | None = None) -> dict:
+    """Which load a 135i is sent that reads `state` (the values of AFTER_START_REGS) with the holder just pushed in, by
+    what a recording loads from: the arguments of `load_135i`. ValueError with the reason where none does. `period`:
+    regs 0x7d-0x7f, by which the state after a scan at 7200 dpi and its eject is told from that of a session with no
+    scan (`on_scan_clock`): the rest reads the same."""
+    reg02, reg32 = state[AFTER_START_REGS.index(0x02)], state[AFTER_START_REGS.index(0x32)]
+    again = reg02 == REG02_135I_STOPPED
+    if reg32 & 0x80:  # a scan's bit: the session has made one
+        reason, form = after_eject_problem_135i(state, again), {"reload": True, "again": again}
+    else:
+        if on_scan_clock(period):
+            raise ValueError("a scan at 7200 dpi was made in this session, and no recording loads a holder after one: quit, then start")
+        warm = reg32 == REG32_135I_WARM and bool(state[-1] & FEEDFSH) and not again
+        reason, form = after_start_problem_135i(state, warm, again), {"warm": warm, "again": again, "moved": reg02 == REG02_135I_MOVED_HOME}
+    if reason:
+        raise ValueError(reason)
+    return form
+
+
+def load_135i(io, sleep=time.sleep, clock=time.monotonic, warm: bool = False, moved: bool = False, again: bool = False,
+              reload: bool = False) -> Load135i:
+    """The load of a 135i in the form asked for (`form_135i`), to be run."""
+    return Reload135i(io, sleep, clock, again) if reload else Load135i(io, sleep, clock, warm, moved, again)
+
+
 def load(io, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False, after_eject: bool = False,
          warm: bool = False) -> dict:
+    """`after_eject` on a 135i: after a scan and its eject (Reload135i)."""
     if getattr(io, "model", models.OF135) is models.OF135I:
-        if lamp_on or after_eject:
-            raise Aborted("before any write: a 135i is loaded only as recorded, after its start")
-        return Load135i(io, sleep, clock, warm).run()
+        if lamp_on:
+            raise Aborted("before any write: the load of a 135i with the lamp on is not written")
+        return load_135i(io, sleep, clock, warm, reload=after_eject).run()
     return Load(io, sleep, clock, lamp_on, after_eject).run()
 
 

@@ -36,19 +36,38 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from . import motor_tables
+from . import motor_tables, shading
 from .tables import AFE_REGS, BASE_REGS, EXT_REGS
 
 VENDOR_ID = 0x07B3
 
 
 class Profile(NamedTuple):
-    """What the vendor's sequences send differently to each model."""
+    """What is different for each model in the sequences: the values it is sent and the steps the vendor's program
+    makes with it. The modules ask the profile and not which model it is; what a scan is sent besides (line, tables,
+    clock) is session.Shape. The defaults are the 135's."""
     base_regs: tuple    # the start-up table, in the order it is written
     ext_regs: tuple     # registers above 0xff, written after it
     afe_regs: tuple     # the front end at start-up
     reg13: int          # written to reg 0x13 when a buffer access ends (the config's SDRAMRefreshTime)
     start_table: tuple  # step periods of a fast move with the start-up clock
+    # the levels of the vendor's file, of full scale 0x10000, per channel
+    line_gain: tuple = (0x14000, 0x14000, 0x14000)  # LINEGAIN: what the gain codes bring the white line to
+    pixel_gain: tuple = shading.PIXELGAIN           # PIXELGAIN: what the shading table brings it to
+    # what this package does with the model
+    vendor_only: bool = False         # its calibration is the vendor's only: nothing else is in an owner's recordings
+    pass_dpis: tuple = (300, 3600, 7200)  # of the passes of a scan frame by frame (7200: both rows of the sensor, widescan.py)
+    preview_exposure: float = 1       # the shortest of a preview pass (framescan.py, PREVIEW_LATE and after)
+    # steps of the vendor's program
+    setup_reads: tuple = (1, 0.022, 2)  # before a scan is set up: reads of the status, the pause, reads after it
+    stopped_at_once: bool = False     # a block of lines may be over at the first look, and then has no pause after it
+    period_read_back: bool = False    # the line period is read back before the pass starts
+    pins_vary: bool = False           # reg 0x31 may read with the bits that differ from unit to unit
+    waits_for_holder: bool = True     # the end of a pass is sent when the holder is back; False: while it is on its way
+    # what its pictures are reckoned with
+    seconds_per_line: float = 0.0056  # of a pass at 3600 dpi and exposure 1
+    well: int = 50000                 # counts at unit gain at which a pixel runs full; measured on the 135 only
+    across: tuple = (942, 4432)       # the pixels of a line between which the film lies in the strip holder (frames.ACROSS)
 
 
 class Model(NamedTuple):
@@ -62,14 +81,26 @@ class Model(NamedTuple):
     def profile(self) -> Profile:
         return PROFILES[self.product_id]
 
+    @property
+    def key(self) -> str:
+        """The model in the files of a scan (scan.json "model") and on the command line."""
+        return KEYS[self.product_id]
+
+
+KEYS = {0x1422: "135", 0x1436: "135i", 0x1825: "8200i", 0x181F: "8300i"}
+BY_HAND = ("8200i", "8300i")  # the holder is pushed by hand and scanned a frame at a time; their scans are kept so
 
 OF135 = Model("OpticFilm 135", 0x1422, True, "ScanInfoVID_07B3_PID_1422.plist")
 OF135I = Model("OpticFilm 135i", 0x1436, False, "ScanInfoVID_07B3_PID_1436.plist", infrared=True)
 MODELS = {m.product_id: m for m in (OF135, OF135I)}
 # Another machine with the same kind of chip (optiscan/of8200i.py): the sequences of the models above must never be sent to
-# it. usbio.UsbIo opens it only when asked for TRIAL_MODELS, which only its own driver does (optiscan/driver8200i.py).
+# it. usbio.UsbIo opens it only when asked for TRIAL_MODELS too, as the command line and the editor do; its own driver
+# (optiscan/driver8200i.py) sends to it, a step at a time (`step_allowed`).
 OF8200I = Model("OpticFilm 8200i Ai", 0x1825, False, "", infrared=True)
-TRIAL_MODELS = {OF8200I.product_id: OF8200I}
+# The 8200i's sister: the same chip, the same order of a scan, a sensor timing, a clock and motor curves of its own
+# (optiscan/of8200i.py, `PROFILES`; read from one owner's logs, docs/protocol.md, "The OpticFilm 8300i").
+OF8300I = Model("OpticFilm 8300i", 0x181F, False, "", infrared=True)
+TRIAL_MODELS = {m.product_id: m for m in (OF8200I, OF8300I)}
 
 NOT_WRITABLE = (
     "this is an %s: only `status` works with it. Nothing in this driver was ever "
@@ -82,8 +113,13 @@ NOT_WRITABLE = (
 # environment (OPTISCAN_TRIAL=start,load): one new kind of risk a build. Nothing is proven on a 135i yet.
 # "preview" and "frames" are not the vendor's: the 135's passes of a strip (optiscan/framescan.py) on that model
 # "out": a holder left inside, an inch out (start.BringOut135i); "infrared": the vendor's scan with infrared lines in turn (optiscan/toggle.py)
-STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "out", "preview", "frames",
-         "8200i-start", "8200i-scan", "8200i-infrared")  # names of their own: a 135i's trial must not open them
+# "again": passes from the state a pass leaves, without a new load; "reload": the load after an eject, without the
+# scanner switched off; "ultra": 7200 dpi, both rows of the sensor.
+# The 8200i's and the 8300i's have names of their own, so that a trial of one model opens nothing on another.
+# "restart": the start sent to a scanner that was started before; "home": the carriage brought home by the start-up block
+STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "out", "preview", "frames", "again", "reload", "ultra",
+         "8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home",
+         "8300i-start", "8300i-scan", "8300i-infrared")
 PROVEN: dict = {0x1436: frozenset()}
 TRIAL_VARIABLE = "OPTISCAN_TRIAL"
 STEP_REFUSED = (
@@ -100,11 +136,18 @@ def trial_steps(environ=None) -> frozenset:
     return frozenset(name.strip() for name in named.split(",") if name.strip()) & frozenset(STEPS)
 
 
+def step_model(step: str) -> str:
+    """The key of the model `step` is a sequence of: the one its name begins with, else the 135i."""
+    return next((key for key in BY_HAND if step.startswith(key + "-")), KEYS[OF135I.product_id])
+
+
 def step_allowed(model: "Model", step: str | None, environ=None) -> bool:
-    """Whether the sequence `step` may write to a scanner of `model`."""
+    """Whether the sequence `step` may write to a scanner of `model`: one of its own, whatever a trial build names."""
     if model.writable:
         return True
-    return step is not None and (step in PROVEN.get(model.product_id, ()) or step in trial_steps(environ))
+    if step is None or step_model(step) != KEYS.get(model.product_id):
+        return False
+    return step in PROVEN.get(model.product_id, ()) or step in trial_steps(environ)
 
 
 def by_product(product_id: int) -> Model:
@@ -113,6 +156,7 @@ def by_product(product_id: int) -> Model:
 
 def has_infrared(name: str | None) -> bool:
     """Whether the model of this name (as `status` gives it) has the infrared light."""
+    name = (name or "").removesuffix(" (simulated)")  # app/simulated.py: the scanner played by files says so in its name
     return any(m.infrared for m in {**MODELS, **TRIAL_MODELS}.values() if m.name == name)
 
 
@@ -204,5 +248,19 @@ PROFILES = {
         tuple((reg, {**OF135I_START, 0x37: OF135I_REG37}.get(reg, value)) for reg, value in BASE_REGS),
         EXT_REGS, AFE_REGS, 0x0D,
         motor_tables.curve_table(500, fast=True, curve=OF135I_CURVE, back_ratio=OF135I_BACK_RATIO),
+        line_gain=(0xD600, 0xD600, 0xD600),  # below full scale
+        pixel_gain=shading.PIXELGAIN_135I,
+        vendor_only=True,
+        pass_dpis=(300, 3600),  # one row of the sensor only
+        # Its line period is 3.72 ms where the 135's is 5.6: at exposure 1 a preview of 300 dpi would want the holder
+        # faster than its curve goes, and 1.5 makes every step period what the 135's is at exposure 1.
+        preview_exposure=1.5,
+        setup_reads=(2, 0.009, 3),  # both recordings of a scan
+        stopped_at_once=True,
+        period_read_back=True,
+        pins_vary=True,
+        waits_for_holder=False,
+        seconds_per_line=0.003735,  # 5364 lines at exposure 2 in 40.07 s, 5388 at 1 in 20.13 s (an owner's, 2026-12-21)
+        across=(978, 4420),         # two units: 976 to 984 and 4401 to 4440
     ),
 }

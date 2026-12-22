@@ -1,4 +1,4 @@
-"""The cut table without the waits (app/server.py: a scan opened again after its cut changed reads back the previews of
+"""The cut table without the waits (app/openscan.py: a scan opened again after its cut changed reads back the previews of
 the windows that stayed, begins with the frame that was moved, gives up an opening nobody waits for and clears the
 cache of cuts no longer in use; full-size crops with no lock held, kept, and given up when a newer one is asked for;
 app/static/cut.js, cutview.js, detail.js): the pictures and numbers are those of a scan made from nothing."""
@@ -20,9 +20,12 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
+import joins  # noqa: E402
+import openscan  # noqa: E402
+import scanner  # noqa: E402
 import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 from optiscan import frames  # noqa: E402
 from optiscan.picture import colour, develop, negative  # noqa: E402
 
@@ -56,7 +59,7 @@ class Table(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.scans = Path(self.tmp.name) / "scans"
         self.folder = self.film("film", WINDOWS)
-        p = mock.patch.object(server, "SCANS", self.scans)
+        p = mock.patch.object(scanner, "SCANS", self.scans)
         p.start()
         self.addCleanup(p.stop)
 
@@ -64,11 +67,11 @@ class Table(unittest.TestCase):
         folder = self.scans / name
         folder.mkdir(parents=True)
         (folder / "pass.raw").write_bytes(small_pass())
-        (folder / server.CUT_FILE).write_text(json.dumps({"windows": windows}))
+        (folder / joins.CUT_FILE).write_text(json.dumps({"windows": windows}))
         return folder
 
     def opened(self, folder=None, prior=None, first=()):
-        scan = server.Scan(folder or self.folder, False, prior=prior)
+        scan = openscan.Scan(folder or self.folder, False, prior=prior)
         scan.first = list(first)
         scan.load()
         self.assertIsNone(scan.error)
@@ -122,7 +125,7 @@ class Recut(Table):
             return real(pics, strip, positive, stock, auto)
 
         scan.put_cut([WINDOWS[0], WINDOWS[1], [820, 1194, 1000, 1900]], [1, 2, 3])  # the third one shorter: known by its shape
-        with mock.patch.object(develop, "measure", measure), mock.patch.object(server, "workers", lambda each: 1):
+        with mock.patch.object(develop, "measure", measure), mock.patch.object(openscan, "workers", lambda each: 1):
             again = self.opened(prior=scan, first=[3])
         shapes = [again.density.shape(n) for n in (1, 2, 3)]
         self.assertNotEqual(shapes[2], shapes[0])
@@ -142,9 +145,9 @@ class Recut(Table):
 
         measure.held = None
         scan.put_cut(MOVED, [1, 2, 3])
-        again = server.Scan(self.folder, False, prior=scan)
+        again = openscan.Scan(self.folder, False, prior=scan)
         again.first = [2]
-        with mock.patch.object(develop, "measure", measure), mock.patch.object(server, "workers", lambda each: 1):
+        with mock.patch.object(develop, "measure", measure), mock.patch.object(openscan, "workers", lambda each: 1):
             worker = threading.Thread(target=again.load)
             worker.start()
             try:
@@ -169,8 +172,8 @@ class Recut(Table):
         self.assertEqual(sorted(scan._donors(3600, LINES)), [tuple(w) for w in WINDOWS])
         self.assertEqual(scan._donors(1800, LINES), {})
         self.assertEqual(scan._donors(3600, LINES + 1), {})
-        self.assertEqual(server.Scan(self.folder, True)._donors(3600, LINES), {})  # the other side of the film
-        other = server.Scan(self.folder, False)
+        self.assertEqual(openscan.Scan(self.folder, True)._donors(3600, LINES), {})  # the other side of the film
+        other = openscan.Scan(self.folder, False)
         other.ckey_columns = "-c0123abcd"  # another calibration: other bad columns drawn over
         self.assertEqual(other._donors(3600, LINES), {})
         later = time.time() + 100
@@ -205,7 +208,7 @@ class Cache(Table):
         for name in stay + ["gains.npy"] + tables:
             self.assertIn(name, names)
         self.assertEqual([n for n in names if again.ckey_cut in n],
-                         sorted([f"meta-{again.ktag()}.json", f"strip-{again.ktag()}.jpg"] + [f"preview-{n}-{again.tag()}.npy" for n in (1, 2, 3)]))
+                         sorted([f"meta-{again.ktag()}.json", again.strip_path().name] + [f"preview-{n}-{again.tag()}.npy" for n in (1, 2, 3)]))
         self.assertTrue((self.folder / "preview-1-p-w01234567.npy").exists())
         self.assertEqual([n for n in names if n.endswith(".tmp")], [])
         # the cache does not grow with the changes: the same count after another one
@@ -214,7 +217,7 @@ class Cache(Table):
         self.assertEqual(len(list(third.cache.iterdir())), count)
         # back to the frames as found: no cut in use, the files of the last one go when that scan is made
         third.reset_cut()
-        with mock.patch.object(server, "found_windows", return_value=([tuple(w) for w in WINDOWS], None)):
+        with mock.patch.object(openscan, "found_windows", return_value=([tuple(w) for w in WINDOWS], None)):
             found = self.opened(prior=third)
         self.assertIsNone(found.ckey_cut)
         self.assertEqual([p.name for p in found.cache.iterdir() if "-w" in p.name and p.name != "other-p-w01234567.bin"], [])
@@ -222,7 +225,7 @@ class Cache(Table):
     def test_a_scan_replaced_after_it_was_made_leaves_the_files_of_the_newer_cut(self):
         scan = self.opened()
         scan.put_cut(MOVED, [1, 2, 3])
-        newer = server.Scan(self.folder, False, prior=scan)
+        newer = openscan.Scan(self.folder, False, prior=scan)
         late = newer.with_pass(lambda samples, data: newer._build(None, {}, samples, data))[2]
         scan.dropped = True  # as Handler.recut marks it; its own cache is written behind (Scan._keep in its thread)
         newer._keep(late)
@@ -233,7 +236,7 @@ class Cache(Table):
 
     def test_a_cut_that_reads_its_own_previews_back_leaves_no_file_half_named(self):
         scan = self.opened()
-        (scan.cache / f"strip-{scan.ktag()}.jpg").unlink()  # the previews and the meta are there
+        scan.strip_path().unlink()  # the previews and the meta are there
         again = self.opened()
         self.assertEqual(again.strip_jpg, scan.strip_jpg)
         (scan.cache / f"preview-2-{scan.tag()}.npy").unlink()  # one preview gone: the others are their own donors
@@ -277,7 +280,7 @@ class Cache(Table):
                 self.assertTrue(old.dropped)
             self.assertFalse(last.dropped)
             self.assertIsNone(last.error)
-            self.assertEqual(last.windows, [tuple(w) for w in server.Scan.cut_of(self.folder)])
+            self.assertEqual(last.windows, [tuple(w) for w in openscan.Scan.cut_of(self.folder)])
 
     def test_what_is_a_file_of_a_cut(self):
         yes = ["preview-12-m-w0123abcd.npy", "preview-1-p-c89abcdef-w0123abcd-hslides.npy", "meta-m-w0123abcd-pos.json", "strip-p-w0123abcd.jpg",
@@ -285,14 +288,14 @@ class Cache(Table):
         no = ["gains.npy", "auto-crop.json", "meta-m.json", "preview-1-m.npy", "table2-m-0123abcd.jpg", "table2-raw-m.jpg", "table2-raw-m.top",
               "sharpness-3.json", "strip-m-hslides.jpg", "frame-1-w0123abcd.npy", "dust-w0123abcd.json"]
         for name in yes:
-            self.assertEqual(server.PRUNED.match(name).group(1), "0123abcd", name)
+            self.assertEqual(openscan.PRUNED.match(name).group(1), "0123abcd", name)
         for name in no:
-            self.assertIsNone(server.PRUNED.match(name), name)
+            self.assertIsNone(openscan.PRUNED.match(name), name)
 
     def test_a_scan_replaced_while_it_is_opened_stops_and_writes_nothing(self):
         scan = self.opened()
         scan.put_cut(MOVED, [1, 2, 3])
-        gone = server.Scan(self.folder, False, prior=scan)
+        gone = openscan.Scan(self.folder, False, prior=scan)
         gone.dropped = True
         gone.load()
         self.assertFalse(gone.ready)
@@ -353,7 +356,7 @@ class Cache(Table):
             self.assertFalse(slow.ready)  # given up, not finished behind the newer one
             self.assertEqual(json.loads(ask("GET", "/api/cut")[1])["windows"], last)
             # a picture nobody waits for any more is answered as such
-            with mock.patch.object(server.Scan, "detail_crop", side_effect=server.Superseded("cut")):
+            with mock.patch.object(openscan.Scan, "detail_crop", side_effect=openscan.Superseded("cut")):
                 self.assertEqual(ask("GET", "/api/frame/1/detail.jpg?x=0.5&y=0.5&w=64&h=64&for=cut")[0], 409)
             self.assertEqual(ask("GET", "/api/frame/1/detail.jpg?x=0.5&y=0.5&w=64&h=64&for=cut")[0], 200)
 
@@ -361,14 +364,14 @@ class Cache(Table):
 class Crops(Table):
     def as_before(self, scan, n, settings, cx, cy, w, h):
         """detail_crop as it was: one render under the lock, burned as one piece."""
-        s = scan.look(server.chain.clean(settings))
+        s = scan.look(openscan.chain.clean(settings))
         W_, H_ = scan.final_size(n, s["rotation"])
         w, h = max(1, min(w, W_)), max(1, min(h, H_))
         x0, y0 = min(max(round(cx * W_ - w / 2), 0), W_ - w), min(max(round(cy * H_ - h / 2), 0), H_ - h)
         rows, cols = develop.frame_size(scan.windows[n - 1], scan.dpi, scan.width)
         r0, r1, c0, c1 = develop.pre_box((rows, cols), scan.mirror, s["rotation"], (x0, x0 + w, y0, y0 + h))
         v = scan.with_pass(lambda samples, data: develop.render_float(data, scan.windows[n - 1], scan.dpi, scan.gains, scan.numbers, n, s, (r0, r1, c0, c1)))
-        return server.jpeg(colour.to_srgb(develop.orient(v, scan.mirror, s["rotation"])), 92)
+        return openscan.jpeg(colour.to_srgb(develop.orient(v, scan.mirror, s["rotation"])), 92)
 
     def test_a_crop_is_the_same_picture_and_is_kept(self):
         scan = self.opened()
@@ -393,7 +396,7 @@ class Crops(Table):
         scan = self.opened()
         s = scan.settings(1)
         one = len(scan.detail_crop(1, s, 0.3, 0.5, 200, 100))
-        with mock.patch.object(server, "CROPS_KEPT", int(one * 2.5)):
+        with mock.patch.object(openscan, "CROPS_KEPT", int(one * 2.5)):
             for x in (0.4, 0.5, 0.6, 0.7):
                 scan.detail_crop(1, s, x, 0.5, 200, 100)
             self.assertLessEqual(sum(len(b) for b in scan.crops.values()), one * 2.5)
@@ -440,8 +443,8 @@ class Crops(Table):
         other = scan.latest("loupe")
         first()  # another view does not count
         second = scan.latest("cut")
-        self.assertRaises(server.Superseded, first)
-        self.assertRaises(server.Superseded, first, 10, 100)
+        self.assertRaises(openscan.Superseded, first)
+        self.assertRaises(openscan.Superseded, first, 10, 100)
         second(), other()
         free = scan.latest(None)
         scan.latest(None)
@@ -456,7 +459,7 @@ class Crops(Table):
             return real(*args, progress=progress, **more)
 
         with mock.patch.object(develop, "render_float", render):
-            self.assertRaises(server.Superseded, scan.detail_crop, 1, s, 0.5, 0.5, 200, 100, "cut")
+            self.assertRaises(openscan.Superseded, scan.detail_crop, 1, s, 0.5, 0.5, 200, 100, "cut")
         self.assertEqual(scan.crops, {})
         self.assertEqual(scan.detail_crop(1, s, 0.5, 0.5, 200, 100, "cut"), self.as_before(scan, 1, s, 0.5, 0.5, 200, 100))
 
@@ -467,7 +470,7 @@ class Crops(Table):
         def fit():
             try:
                 out.append(scan.detail_fit(1, s, 100, "edit"))
-            except server.Superseded:
+            except openscan.Superseded:
                 out.append("superseded")
 
         with mock.patch.object(develop, "developed", wraps=develop.developed) as rendered:
@@ -497,7 +500,7 @@ class Crops(Table):
             return real(*args, **more)
 
         with mock.patch.object(develop, "developed", developed):
-            self.assertRaises(server.Superseded, scan.detail_fit, 1, {**s, "brightness": 0.3}, 100, "edit")
+            self.assertRaises(openscan.Superseded, scan.detail_fit, 1, {**s, "brightness": 0.3}, 100, "edit")
         self.assertEqual(scan.fit_cache, {})
         self.assertEqual(scan.detail_fit(1, s, 100), whole)
 
@@ -527,6 +530,8 @@ class Page(unittest.TestCase):
         self.assertIn("scan.ready ? scan.frames : scan.made", js)
         self.assertIn("scan.progress?.stage", js)
         self.assertLess(js.index('window.dispatchEvent(new Event("optiscan:cut"))'), js.index("const whole = await untilReady("))
+        self.assertIn("if (scan.error) return { failed: scan.error };", js)  # a scan that could not be opened is not waited for for ever
+        self.assertIn("if (whole.failed)", js)
 
     def test_the_detail_view_of_edit_asks_only_for_the_newest_picture(self):
         js = (STATIC / "detail.js").read_text()

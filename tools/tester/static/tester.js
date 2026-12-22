@@ -16,6 +16,7 @@ function el(tag, props = {}, ...children) {
 const button = (text, act, main = false) => el("button", { type: "button", class: main ? "main" : "", onclick: act }, text);
 const size = (bytes) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 const result = (id) => state.results[id] || {};
+const sentence = (text) => text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\.$/, "")}.` : "";
 const windows = () => state.system === "windows";
 const settled = (id) => ["done", "skipped"].includes(result(id).status);
 
@@ -179,24 +180,24 @@ function driveStep(step) {
   const r = result(step.id), runs = r.runs || [], seen = r.stage, name = (c) => state.command_names[c];
   const warn = el("p", { class: "dim" }, "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button.");
   if (state.busy === "drive") {
-    const c = state.command, scan = c.startsWith("scan") || c.startsWith("strip") || c === "infrared";
+    const c = state.command, load = ["load", "reload"].includes(c);
     return [el("div", { class: "live" }, el("b", {}, `${name(c)}…`),
-      c === "load" ? "Push the holder gently into the slot until the scanner pulls it in." : scan ? el("progress", { id: "progress", max: 1, value: state.progress, "aria-label": "Progress" }) : null),
-      c === "stage" ? null : warn, state.stoppable ? el("div", { class: "row" }, button(c === "load" ? "Cancel the wait" : "Stop the scan", () => act("stop"))) : null];
+      state.asks ? el("p", {}, sentence(state.asks)) : load ? "Push the holder gently into the slot until the scanner pulls it in." : null, state.scans ? el("progress", { id: "progress", max: 1, value: state.progress, "aria-label": "Progress" }) : null),
+      c === "stage" ? null : warn, state.stoppable ? el("div", { class: "row" }, button(load ? "Cancel the wait" : "Stop the scan", () => act("stop"))) : null];
   }
   const send = (c, main) => button(name(c), () => act("drive", { step: step.id, command: c }), main);
   const now = seen ? el("p", {}, el("b", {}, "The scanner now: "), seen.stage ? state.stages[seen.stage] : "could not be read", seen.why ? ` (${seen.why})` : "",
     el("br"), el("small", { class: "dim" }, Object.entries(seen.registers || {}).map(([k, v]) => `${k}=${v}`).join(" "))) : null;
   if (step.commands.length === 1 && step.commands[0] === "stage") return [now || todo(step), el("div", { class: "row" }, seen ? button("Next step", () => show(nextOpen()), true) : null, send("stage", !seen))];
-  const fitting = seen && seen.stage ? step.commands.filter((c) => state.starts[c].includes(seen.stage)) : [];
-  const last = runs.at(-1);
-  const said = { done: "done", stopped: "stopped half-way", refused: "nothing sent", ended: "ended early by you" };
+  const last = runs.at(-1), smooth = !last || last.result === "done";
+  const due = smooth && r.status === "check" ? null : state.due[step.id];   // what the main button is; a step gone through waits for the answer
+  const said = { done: "done", stopped: "stopped half-way", refused: "nothing sent", ended: "ended early" };
   const table = runs.length ? el("table", {}, el("tbody", {}, ...runs.map((x) => el("tr", {}, el("td", {}, name(x.command)),
     el("td", {}, `${said[x.result]}${x.lines ? `, ${x.lines} of ${x.of_lines} lines` : ""}, ${Math.round(x.seconds)} s`, x.text ? el("br") : null, x.text ? el("small", { class: "dim" }, x.text) : null))))) : null;
-  const notice = !last || ["done", "ended"].includes(last.result) ? null : el("div", { class: "notice" }, last.result === "stopped"
-    ? el("p", {}, el("b", {}, `${name(last.command)} stopped half-way. `), "The scanner did not answer as in the recordings, so nothing more was sent. If the motor still runs or the holder is stuck, switch the scanner off. Please write below what you saw and heard.")
-    : el("p", {}, el("b", {}, "Nothing was sent to the scanner. "), `${name(last.command)} does not start from where the scanner stands. Read the state again, or start this step afresh: switch the scanner off, wait half a minute and switch it on.`));
-  const buttons = el("div", { class: "row" }, ...step.commands.map((c) => send(c, c === fitting[0] && r.status !== "check")), send("stage", !fitting.length && r.status !== "check"), button("Skip", () => act("skip", { step: step.id }, goNext)));
+  const happened = { stopped: [`${name(last?.command)} stopped half-way. `, "If the motor still runs, switch the scanner off. Please write below what you saw and heard."],
+    refused: ["Nothing was sent to the scanner. ", sentence(last?.text)], ended: [`${name(last?.command)} ended early. `, last?.no_room ? "The disk of this computer is full." : ""] }[last?.result];
+  const notice = smooth || !happened ? null : el("div", { class: "notice" }, el("p", {}, el("b", {}, happened[0]), happened[1]), last.next ? el("p", {}, last.next) : null);
+  const buttons = el("div", { class: "row" }, ...step.commands.map((c) => send(c, c === due)), send("stage", due === ""), button("Skip", () => act("skip", { step: step.id }, goNext)));
   const ends = runs.filter((x) => x.command === step.commands.at(-1) && x.result === "done").length;
   const rounds = step.rounds > 1 ? el("p", { id: "rounds" }, ends < step.rounds ? `Round ${ends + 1} of ${step.rounds}.` : `All ${step.rounds} rounds are done.`) : null;
   const body = [todo(step), rounds, now, table, notice, buttons];
@@ -209,7 +210,7 @@ function driveStep(step) {
         const odd = document.querySelector("input[name=odd]:checked");
         if (!odd) { problem = "Answer whether the scanner behaved as usual."; return draw(); }
         act("answer", { step: step.id, odd: odd.value === "yes", note: note.value }, goNext);
-      }, r.status === "check")));
+      }, r.status === "check" && due === null)));   // one main button: the way on comes first
   }
   return body;
 }
@@ -242,7 +243,7 @@ function draw(force = false) {
   $("error").hidden = !said;
   $("error").textContent = said;
   // redrawn only when something other than a running number changed: a half-written note must stay
-  const now = JSON.stringify([shown, state.busy, state.phase, state.command, state.results, state.scanner, state.program, state.archive, state.pictures, state.label, state.checks, state.ready, state.leftovers, state.notes, state.earlier, seen]);
+  const now = JSON.stringify([shown, state.busy, state.phase, state.command, state.asks, state.results, state.scanner, state.program, state.archive, state.pictures, state.label, state.checks, state.ready, state.leftovers, state.notes, state.earlier, seen]);
   if (!force && now === drawn) {
     if ($("left")) $("left").textContent = state.left;
     if ($("recorded")) $("recorded").textContent = `${size(state.recorded)} so far`;

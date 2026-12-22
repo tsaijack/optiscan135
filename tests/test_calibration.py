@@ -19,9 +19,12 @@ import loading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import scanner  # noqa: E402
+import simulated  # noqa: E402
+import openscan  # noqa: E402
+import projects  # noqa: E402
 import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 from optiscan import frames, session  # noqa: E402
 from optiscan.picture import chain, defects, negative  # noqa: E402
 
@@ -49,7 +52,7 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def station(self):
-        return scanner.Station(lambda report: scanner.SimulatedDriver(self.dir / "stored.raw", report, 0.2, 0.05), self.scans)
+        return scanner.Station(lambda report: simulated.SimulatedDriver(self.dir / "stored.raw", report, 0.2, 0.05), self.scans)
 
     def loaded(self):
         station = self.station()
@@ -82,8 +85,8 @@ class Calibrate(Base):
         station = self.loaded()
         station.calibrate()
         wait(station)
-        with mock.patch.object(server, "SCANS", self.scans):
-            self.assertEqual(server.scan_list(), [])
+        with mock.patch.object(scanner, "SCANS", self.scans):
+            self.assertEqual(projects.scan_list(scanner.SCANS), ([], None))
 
     def test_a_new_calibration_replaces_the_file(self):
         station = self.loaded()
@@ -105,7 +108,7 @@ class Calibrate(Base):
         self.assertFalse((self.scans / scanner.CALIBRATION_FILE).exists())
 
     def test_cancel_stops_the_pass_and_stores_nothing(self):
-        station = scanner.Station(lambda report: scanner.SimulatedDriver(self.dir / "stored.raw", report, 30, 0.05), self.scans)
+        station = scanner.Station(lambda report: simulated.SimulatedDriver(self.dir / "stored.raw", report, 30, 0.05), self.scans)
         for button in (station.connect, station.start, station.load):
             button()
             wait(station)
@@ -124,7 +127,7 @@ class Served(Base):
 
     def setUp(self):
         super().setUp()
-        patches = [mock.patch.object(server, "SCANS", self.scans), mock.patch.object(scanner, "SCANS", self.scans)]
+        patches = [mock.patch.object(scanner, "SCANS", self.scans), mock.patch.object(scanner, "SCANS", self.scans)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -149,28 +152,28 @@ class Served(Base):
         self.assertEqual(self.call("/api/prefs"), (200, {}))
         self.assertEqual(self.call("/api/prefs", {"keys": {"plain": "KeyP"}, "hidden": ["strip"]}, "PUT")[0], 200)
         self.assertEqual(self.call("/api/prefs")[1], {"keys": {"plain": "KeyP"}, "hidden": ["strip"]})
-        self.assertTrue((self.scans / server.PREFS_FILE).is_file())
+        self.assertTrue((self.scans / scanner.PREFS_FILE).is_file())
         self.assertEqual(self.call("/api/prefs", ["not", "an", "object"], "PUT")[0], 400)
 
     def test_black_and_white_is_kept_with_the_scan(self):
         d = self.make_scan()
-        self.assertFalse(server.Scan(d, False).bw)
-        (self.scans / server.PREFS_FILE).write_text(json.dumps({"bw": True}))
-        self.assertTrue(server.Scan(d, False).bw)  # a scan that says nothing takes the last choice of the page
-        server.Handler.scan = scan = server.Scan(d, False)
+        self.assertFalse(openscan.Scan(d, False).bw)
+        (self.scans / scanner.PREFS_FILE).write_text(json.dumps({"bw": True}))
+        self.assertTrue(openscan.Scan(d, False).bw)  # a scan that says nothing takes the last choice of the page
+        server.Handler.scan = scan = openscan.Scan(d, False)
         self.assertEqual(self.call("/api/film", {"film": "colour"}), (200, {"film": "colour", "anew": False}))
         self.assertFalse(scan.bw)
         self.assertEqual(json.loads((d / "scan.json").read_text())["film"], "colour")
-        self.assertFalse(server.Scan(d, False).bw)  # what the scan says wins
+        self.assertFalse(openscan.Scan(d, False).bw)  # what the scan says wins
         self.assertEqual(scan.look(chain.clean({"saturation": 1.5}))["saturation"], 1.5)
         self.assertFalse(scan.set_film("bw"))  # the same numbers of the film: nothing is opened anew
         self.assertEqual(scan.look(chain.clean({"saturation": 1.5}))["saturation"], 0.0)
         (d / "scan.json").write_text(json.dumps({"bw": True}))  # a scan made before the positive film
-        self.assertEqual(server.Scan(d, False).film, "bw")
+        self.assertEqual(openscan.Scan(d, False).film, "bw")
 
     def test_a_positive_film_is_kept_with_the_scan_and_opens_it_anew(self):
         d = self.make_scan()
-        server.Handler.scan = scan = server.Scan(d, False)
+        server.Handler.scan = scan = openscan.Scan(d, False)
         self.assertEqual(self.call("/api/film", {"film": "slide"})[0], 400)
         self.assertEqual(self.call("/api/film", {"film": "positive"}), (200, {"film": "positive", "anew": True}))
         self.assertIsNot(server.Handler.scan, scan)  # another Scan: its numbers are measured as a positive's
@@ -193,7 +196,7 @@ class Served(Base):
     def make_scan(self, name="20261208-163500", hot=True):
         d = self.scans / name
         d.mkdir()
-        scanner.SimulatedDriver._calibration_lines(d)
+        simulated.SimulatedDriver._calibration_lines(d)
         if not hot:
             dark = np.fromfile(d / "dark-lines.bin", "<u2").reshape(-1, W, 3).copy()
             dark[:, 1234, 1] -= 250
@@ -250,8 +253,8 @@ class Served(Base):
         self.assertIn("path", folder)
 
     def test_home_is_shortened(self):
-        self.assertEqual(server.folder_text(Path.home() / "Pictures" / "OptiScan"), "~/Pictures/OptiScan")
-        self.assertEqual(server.folder_text(Path("/somewhere/else")), "/somewhere/else")
+        self.assertEqual(projects.folder_text(Path.home() / "Pictures" / "OptiScan"), "~/Pictures/OptiScan")
+        self.assertEqual(projects.folder_text(Path("/somewhere/else")), "/somewhere/else")
 
     def test_reveal_shows_the_scans_folder_in_the_file_manager(self):
         with mock.patch.object(server.desktop, "show_folder") as show:
@@ -260,7 +263,7 @@ class Served(Base):
 
 
 class Used(Base):
-    """Scan (app/server.py) with a stored calibration."""
+    """Scan (app/openscan.py) with a stored calibration."""
 
     def store(self, columns, width=W):
         doc = {"date": "2026-12-08T16:40:00", "scanner": {}, "source": "x", "width": width, "summary": {}, "columns": columns}
@@ -269,8 +272,8 @@ class Used(Base):
     def scan(self, mirror=False):
         d = self.scans / "20261208-170000"
         d.mkdir(exist_ok=True)
-        with mock.patch.object(server, "SCANS", self.scans):
-            return server.Scan(d, mirror)
+        with mock.patch.object(scanner, "SCANS", self.scans):
+            return openscan.Scan(d, mirror)
 
     def test_without_a_calibration_nothing_changes(self):
         s = self.scan()

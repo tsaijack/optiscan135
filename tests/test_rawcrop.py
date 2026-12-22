@@ -11,10 +11,9 @@ from unittest import mock
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
-import scanner  # noqa: E402
-import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+import openscan  # noqa: E402
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 from optiscan import frames, session  # noqa: E402
 
 import test_scanner  # noqa: E402  (the module, not its test classes: they would be collected here a second time)
@@ -83,8 +82,8 @@ class RawLinesOfAPlainScan(Base):
         self.assertIsNone(station.raw_pass())
 
 
-class RawLinesOfAFramesJob(test_scanner.FrameByFrame):
-    def station(self, seconds=0.5):  # the inherited tests need no time to look in; those that look while it runs ask for 1 s
+class RawLinesOfAFramesJob(test_scanner.Frames):
+    def station(self, seconds=0.5):  # the tests that look while it runs ask for 1 s or 2
         station = self.simulated(seconds=seconds)
         station.plan = lambda folder: {"name": "preview", "frames": self.FRAMES}
         for button in (station.connect, station.start, station.load):
@@ -194,22 +193,22 @@ class RawLinesOfAFramesJob(test_scanner.FrameByFrame):
 
 class Window(unittest.TestCase):
     def test_clamped_to_the_pass(self):
-        self.assertEqual(server.crop_window(-10, -5, 50, 40, 1, 100, 200), (0, 0, 40, 35))
-        self.assertEqual(server.crop_window(90, 190, 50, 40, 1, 100, 200), (90, 190, 10, 10))
-        self.assertIsNone(server.crop_window(100, 0, 10, 10, 1, 100, 200))
-        self.assertIsNone(server.crop_window(0, 200, 10, 10, 1, 100, 200))
-        self.assertIsNone(server.crop_window(0, 0, 10, 10, 1, 0, 200))
+        self.assertEqual(openscan.crop_window(-10, -5, 50, 40, 1, 100, 200), (0, 0, 40, 35))
+        self.assertEqual(openscan.crop_window(90, 190, 50, 40, 1, 100, 200), (90, 190, 10, 10))
+        self.assertIsNone(openscan.crop_window(100, 0, 10, 10, 1, 100, 200))
+        self.assertIsNone(openscan.crop_window(0, 200, 10, 10, 1, 100, 200))
+        self.assertIsNone(openscan.crop_window(0, 0, 10, 10, 1, 0, 200))
 
     def test_the_size_limit_and_the_steps(self):
-        self.assertEqual(server.crop_window(0, 0, 2048, 2048, 1, 5000, 5184), (0, 0, 2048, 2048))
+        self.assertEqual(openscan.crop_window(0, 0, 2048, 2048, 1, 5000, 5184), (0, 0, 2048, 2048))
         with self.assertRaises(ValueError):
-            server.crop_window(0, 0, 2049, 100, 1, 5000, 5184)
+            openscan.crop_window(0, 0, 2049, 100, 1, 5000, 5184)
         with self.assertRaises(ValueError):
-            server.crop_window(0, 0, 100, 2049, 1, 5000, 5184)
-        self.assertEqual(server.crop_window(0, 0, 4096, 4096, 2, 5000, 5184), (0, 0, 4096, 4096))
+            openscan.crop_window(0, 0, 100, 2049, 1, 5000, 5184)
+        self.assertEqual(openscan.crop_window(0, 0, 4096, 4096, 2, 5000, 5184), (0, 0, 4096, 4096))
         for bad in (0, 3, 16):
             with self.assertRaises(ValueError):
-                server.crop_window(0, 0, 10, 10, bad, 5000, 5184)
+                openscan.crop_window(0, 0, 10, 10, bad, 5000, 5184)
 
 
 class LiveColours(unittest.TestCase):
@@ -221,13 +220,13 @@ class LiveColours(unittest.TestCase):
         for c in range(3):  # the film's edge at line 100 of the picture, read lag[c] lines later in colour c
             rows[100 + lag[c]:, :, c] = 1000
         for step in (1, 2, 4):
-            got = server.colours_aligned(rows[::step], lag, step, 150 // step)
+            got = openscan.colours_aligned(rows[::step], lag, step, 150 // step)
             edge = [int(np.argmax(got[:, 0, c] > 0)) * step for c in range(3)]
             self.assertEqual(edge, [100, 100, 100], f"step {step}")
 
     def test_the_front_of_a_pass_takes_the_last_line_there_is(self):
         rows = np.arange(10, dtype="<u2")[:, None, None].repeat(3, axis=2)
-        got = server.colours_aligned(rows, (24, 12, 0), 1, 10)
+        got = openscan.colours_aligned(rows, (24, 12, 0), 1, 10)
         self.assertEqual(got.shape, (10, 1, 3))
         self.assertEqual(got[:, 0, 0].tolist(), [9] * 10)
         self.assertEqual(got[:, 0, 2].tolist(), list(range(10)))
@@ -245,7 +244,7 @@ class ScanCrop(unittest.TestCase):
         (self.dir / "pass.raw").write_bytes(self.data.tobytes())
 
     def scan(self, mirror):
-        s = server.Scan(self.dir, mirror)
+        s = openscan.Scan(self.dir, mirror)
         s.dpi, s.gains, s.ready = 300, np.linspace(0.9, 1.1, W)[:, None].repeat(3, 1).astype(np.float32), True
         s.gains[17, 1] = np.nan
         return s
@@ -275,10 +274,10 @@ class ScanCrop(unittest.TestCase):
         s = self.scan(True)
         self.assertIsNone(s.raw_top)
         picture = s.with_pass(lambda samples, data: s._table_picture(data))
-        self.assertEqual(s.raw_top_value(), server.Scan._raw_top_of(picture))
+        self.assertEqual(s.raw_top_value(), openscan.Scan._raw_top_of(picture))
         self.assertTrue(s._top_path().exists())
         again = self.scan(True)  # a later run: from the cache, no pass read
-        with mock.patch.object(server.Scan, "with_pass", side_effect=AssertionError("read the pass")):
+        with mock.patch.object(openscan.Scan, "with_pass", side_effect=AssertionError("read the pass")):
             self.assertEqual(again.raw_top_value(), s.raw_top)
 
     def test_clamped_and_empty(self):

@@ -8,6 +8,7 @@ import plistlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from optiscan import __main__ as cli
 from optiscan import models, session, tables, usbio
@@ -25,7 +26,8 @@ class Dev:
     def ctrl_transfer(self, kind, request, value, index, data, timeout=None):
         self.sent.append((kind, value, index, data))
         if kind == 0xC0:
-            return [0x00, 0x55][:data]
+            home = value & 0x100 and index == 0x0122 and self.idProduct in (0x1825, 0x181F)  # reg 0x101 of one just switched on
+            return [0x4C if home else 0x00, 0x55][:data]
         return len(data)
 
     def write(self, endpoint, data, timeout=None):
@@ -66,7 +68,7 @@ class WhichScanner(unittest.TestCase):
         scanner = usbio.UsbIo(dev)
         scanner.close = lambda: None
         cli._vendor_app_running = lambda: False
-        cli.UsbIo = type("Found", (), {"open": staticmethod(lambda: scanner)})
+        cli.UsbIo = type("Found", (), {"open": staticmethod(lambda known=None: scanner)})
         out, err = io.StringIO(), io.StringIO()
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -87,6 +89,53 @@ class WhichScanner(unittest.TestCase):
             code, out, _, dev = self.run_cli(0x1436, *command)
             self.assertEqual((code, dev.sent), (7, []), command)
             self.assertTrue("nothing sent" in out or "is not written for" in out, out)
+
+    def test_a_step_belongs_to_one_model(self):
+        """A trial build for one model opens nothing on another, whatever it names."""
+        self.assertEqual({models.step_model(step) for step in models.STEPS}, {"135i", *models.BY_HAND})
+        every = {models.TRIAL_VARIABLE: ",".join(models.STEPS)}
+        for model in (models.OF135I, models.OF8200I, models.OF8300I):
+            own = [step for step in models.STEPS if models.step_model(step) == model.key]
+            self.assertEqual([step for step in models.STEPS if models.step_allowed(model, step, every)], own)
+            self.assertTrue(own)
+            for step in own:
+                self.assertTrue(models.step_allowed(model, step, {models.TRIAL_VARIABLE: step}))
+                self.assertFalse(models.step_allowed(model, step, {}))
+        self.assertTrue(models.step_allowed(models.OF135, None, {}))
+        self.assertFalse(models.step_allowed(models.OF8300I, None, every))
+        for product, named in ((0x181F, "8200i-start,start"), (0x1825, "8300i-start,start"), (0x1436, "8200i-start,8300i-start")):
+            scanner = usbio.UsbIo(Dev(product))
+            with mock.patch.dict("os.environ", {models.TRIAL_VARIABLE: named}):
+                for step in named.split(","):
+                    scanner.step = step
+                    with self.assertRaises(usbio.MotionRefused):
+                        scanner.control_out(0x83, 0, bytes([0x03, 0x20]))
+            self.assertEqual(scanner.dev.sent, [])
+
+    def test_the_request_of_a_transfer(self):
+        dev, asked = Dev(0x1422), []
+        dev.ctrl_transfer = lambda kind, request, value, index, data, timeout=None: asked.append(request) or len(data)
+        usbio.UsbIo(dev).control_out(0x83, 0, b"\x03\x20")
+        usbio.UsbIo(dev).control_out(0x83, 0, b"\x03\x20", brequest=0x04)
+        self.assertEqual(asked, [0xA0, 0x04])
+
+    def test_commands_on_a_scanner_moved_by_hand(self):
+        for product, key in ((0x1825, "8200i"), (0x181F, "8300i")):
+            with mock.patch.dict("os.environ", {models.TRIAL_VARIABLE: f"start,scan,{key}-start,8200i-scan"}):
+                code, out, _, dev = self.run_cli(product, "status")
+            self.assertEqual(code, 0)
+            self.assertIn("steps this build may send: " + ("8200i-scan, 8200i-start (" if key == "8200i" else "8300i-start ("), out)
+            code, out, _, dev = self.run_cli(product, "stage")
+            self.assertEqual(code, 0)
+            self.assertIn("stage: not started", out)
+            self.assertIn(f"`start` would send {key}-start", out)
+            self.assertTrue(all(op[0] == 0xC0 for op in dev.sent))
+            with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+                for command in (["start"], ["load"], ["init"], ["scan"], ["scan", "--infrared", "--dpi", "1200"], ["scan", "--plan", "x"], ["quit"], ["eject"],
+                                ["calibrate"], ["session"], ["sweep"], ["prescan"], ["steptest", "half"], ["infrared"]):
+                    code, out, _, dev = self.run_cli(product, *command)
+                    self.assertEqual((code, [op for op in dev.sent if op[0] != 0xC0]), (7, []), command)
+                    self.assertRegex(out, "nothing sent|is not written for|not for an")
 
     def test_status_names_the_135(self):
         code, out, _, _ = self.run_cli(0x1422, "status")

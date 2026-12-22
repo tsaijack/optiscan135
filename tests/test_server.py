@@ -1,20 +1,31 @@
 """HTTP layer of the editor (app/server.py): static files, the Host check, body limit, query errors, 500 answers, prefs."""
 
+import contextlib
 import http.client
+import io
 import json
 import shutil
 import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
+import openscan  # noqa: E402
+import scanner  # noqa: E402
 import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+import support  # noqa: E402
+from optiscan import models, moves  # noqa: E402
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 
 
 class FakeScan:
@@ -31,8 +42,8 @@ class FakeScan:
 class HttpTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.old = (server.SCANS, server.Handler.scan)
-        server.SCANS = Path(self.tmp.name)
+        self.old = (scanner.SCANS, server.Handler.scan)
+        scanner.SCANS = Path(self.tmp.name)
         server.Handler.scan = None
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.port = self.httpd.server_address[1]
@@ -41,7 +52,7 @@ class HttpTest(unittest.TestCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
-        server.SCANS, server.Handler.scan = self.old
+        scanner.SCANS, server.Handler.scan = self.old
         self.tmp.cleanup()
 
     def ask(self, method, path, body=None, headers=None):
@@ -105,28 +116,34 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(json.loads(self.ask("GET", "/api/prefs")[1]), {"a": 1})
 
     def test_infrared_is_a_setting_of_the_135i_only(self):
-        """"Infrared capture" and how it is taken: on and "toggle" by default for an OpticFilm 135i, never offered for
-        a 135; kept with the other choices (editor.json) and read by scanner.infrared_choice."""
+        """"Infrared capture" and how it is taken: on by default for an OpticFilm 135i, as a pass of its own at 1800, the
+        one way the editor has there; never offered for a 135; kept with the other choices (editor.json) and read by
+        scanner.infrared_choice."""
         import scanner
         scans = Path(self.tmp.name)
-        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": True, "mode": "toggle", "dpi": 3600})
-        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135"), {"offered": False, "capture": False, "mode": "toggle", "dpi": 3600})
+        for name in ("OpticFilm 135i", "OpticFilm 135i (simulated)"):
+            self.assertEqual(scanner.infrared_choice(scans, name), {"offered": True, "capture": True, "mode": "separate", "dpi": 1800, "modes": ["separate"]})
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135"), {"offered": False, "capture": False, "mode": "toggle", "dpi": 3600, "modes": []})
+        for name in ("OpticFilm 8200i Ai", "OpticFilm 8300i"):  # on or off, nothing else to choose
+            self.assertEqual(scanner.infrared_choice(scans, name), {"offered": True, "capture": True, "mode": "toggle", "dpi": 3600, "modes": []})
         self.assertFalse(scanner.infrared_choice(scans, "")["offered"])  # no scanner connected
         self.assertFalse(json.loads(self.ask("GET", "/api/infrared")[1])["offered"])  # no scanner, no scan open
         self.ask("PUT", "/api/prefs", body=json.dumps({"infrared": False, "infrared_mode": "separate"}).encode())
-        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": False, "mode": "separate", "dpi": 3600})
-        self.assertEqual(scanner.infrared_choice(scans), {"offered": True, "capture": False, "mode": "separate", "dpi": 3600})  # a stored scan with infrared
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": False, "mode": "separate", "dpi": 1800, "modes": ["separate"]})
+        self.assertEqual(scanner.infrared_choice(scans), {"offered": True, "capture": False, "mode": "separate", "dpi": 3600, "modes": []})  # a stored scan with infrared
+        self.ask("PUT", "/api/prefs", body=json.dumps({"infrared": True, "infrared_mode": "toggle", "infrared_dpi": 3600}).encode())
+        choice = scanner.infrared_choice(scans, "OpticFilm 135i")  # what the person chose is kept, also where the editor has no such pass
+        self.assertEqual((choice["mode"], choice["dpi"], choice["modes"]), ("toggle", 3600, ["separate"]))
         self.ask("PUT", "/api/prefs", body=json.dumps({"infrared": True, "infrared_mode": "sideways"}).encode())
-        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": True, "mode": "toggle", "dpi": 3600})
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i")["mode"], "separate")
         self.ask("PUT", "/api/prefs", body=json.dumps({"infrared_mode": "separate", "infrared_dpi": 1800}).encode())
         self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i")["dpi"], 1800)
         self.ask("PUT", "/api/prefs", body=json.dumps({"infrared_dpi": 1200}).encode())   # not a resolution of the pass
-        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i")["dpi"], 3600)
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i")["dpi"], 1800)
         self.assertEqual(server.infrared_offer("OpticFilm 135", None)["offered"], False)
         self.assertEqual(server.infrared_offer("OpticFilm 135i", None)["offered"], True)
 
     def test_a_scan_with_an_infrared_picture_offers_the_setting_without_a_scanner(self):
-        from types import SimpleNamespace
         folder = Path(self.tmp.name) / "scan"
         folder.mkdir()
         (folder / "pass.raw").write_bytes(bytes(4 * 8 * 6))
@@ -135,6 +152,115 @@ class HttpTest(unittest.TestCase):
         (folder / "infrared.raw").write_bytes(bytes(4 * 8 * 2))
         self.assertTrue(server.infrared_offer(None, scan)["offered"])
         self.assertTrue(server.infrared_offer("OpticFilm 135", scan)["offered"])  # a 135 connected, a 135i scan open
+        self.assertEqual(server.infrared_offer("OpticFilm 135i", scan)["modes"], ["separate"])  # the scanner's own choices, whatever is open
+
+    def test_infrared_is_offered_by_the_name_of_the_scanner(self):
+        with mock.patch.dict(models.TRIAL_MODELS, {models.OF8300I.product_id: models.OF8300I}):
+            for model in (models.OF135, models.OF135I, models.OF8200I, models.OF8300I):
+                for name in (model.name, f"{model.name} (simulated)"):
+                    self.assertEqual(server.infrared_offer(name, None)["offered"], model is not models.OF135, name)
+
+    # ---- what goes into the program's log and into a report ----
+
+    def heard(self, *asks):
+        """The answers to `asks` and what they put into the log."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            answers = [self.ask(*a) for a in asks]
+        return answers, out.getvalue()
+
+    def test_a_report_is_told_before_it_is_made(self):
+        logs = Path(self.tmp.name) / "8200i-logs" / "20261221-frame"
+        logs.mkdir(parents=True)
+        (logs / "usb-1.log").write_text("NOTE\n")
+        (logs / "pass.raw").write_bytes(b"a picture")
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(support.contents, "__defaults__", (None, Path(folder))), \
+                mock.patch.object(support.report, "__defaults__", (None, Path(folder), None)), mock.patch.object(support, "reveal") as reveal, \
+                mock.patch.object(server.Handler, "station", SimpleNamespace(snapshot=lambda: {"model": "OpticFilm 8200i Ai"}), create=True):
+            status, data = self.ask("GET", "/api/report")
+            said = json.loads(data)
+            self.assertEqual((status, said["files"]), (200, ["report.txt", "8200i-logs/20261221-frame/usb-1.log"]))
+            self.assertIn("8200i-logs: 1 file of 1 step,", said["text"])
+            self.assertEqual(list(Path(folder).iterdir()), [])   # asking makes nothing
+            self.assertEqual(self.ask("POST", "/api/report", b"{}")[0], 200)
+            with zipfile.ZipFile(reveal.call_args.args[0]) as z:
+                self.assertEqual(z.namelist(), said["files"])
+
+    def test_an_error_of_the_page_goes_into_the_log(self):
+        with mock.patch.object(support, "_page_times", support.deque(maxlen=support.PAGE_ERRORS)):
+            answers, log = self.heard(("POST", "/api/page-error", json.dumps({"message": "x is undefined", "where": "cut.js:3"}).encode()),
+                                      ("POST", "/api/page-error", None, {"Content-Length": str(server.PAGE_ERROR_LIMIT + 1)}),
+                                      ("POST", "/api/page-error", b"{}", {"Origin": "http://evil.example"}))
+        self.assertEqual([status for status, _ in answers], [200, 413, 403])
+        self.assertEqual(json.loads(answers[0][1]), {"written": True})
+        self.assertRegex(log, r"^\d\d:\d\d:\d\d page error: x is undefined \(cut\.js:3\)\n$")   # and nothing of the other two
+
+    def test_what_is_asked_of_the_scanner_goes_into_the_log(self):
+        station = SimpleNamespace(scans=Path(self.tmp.name), snapshot=dict, scan=lambda options: True, eject=lambda: False, cancel=lambda eject: None)
+        for name in ("connect", "prepare", "start", "load", "calibrate"):
+            setattr(station, name, lambda: True)
+        with mock.patch.object(server.Handler, "station", station, create=True):
+            answers, log = self.heard(("POST", "/api/scanner/scan", b'{"dpi": 300, "mirror": true}'), ("POST", "/api/scanner/eject", b"{}"),
+                                      ("POST", "/api/scanner/cancel", b'{"eject": true}'), ("GET", "/api/scanner"))
+        self.assertEqual([status for status, _ in answers], [202, 409, 202, 200])
+        self.assertEqual([line[9:] for line in log.splitlines()], [
+            'asked: scan {"dpi": 300, "mirror": true}', "asked: eject", "eject: not taken, the scanner is busy", 'asked: cancel {"eject": true}'])
+
+    def test_the_picture_of_a_pass_made_by_hand(self):
+        """GET /api/scanner/hand: the rows that came since, of the picture the page has, or all of the one there is now."""
+        picture = SimpleNamespace(id=1766390400123)
+        asked = []
+
+        def hand_rows(number, since):
+            asked.append((number, since))
+            return (picture, since, np.arange(2 * 5 * 3, dtype="<u2").reshape(2, 5, 3)) if number else (None, 0, np.zeros((0, 0, 3), "<u2"))
+        with mock.patch.object(server.Handler, "station", SimpleNamespace(hand_rows=hand_rows), create=True):
+            for query, said, rows in (("?id=1766390400123&since=7", ["1766390400123", "7", "2", "5"], list(range(30))), ("", ["0", "0", "0", "0"], [])):
+                c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+                self.addCleanup(c.close)
+                c.request("GET", f"/api/scanner/hand{query}")
+                r = c.getresponse()
+                self.assertEqual([r.headers[name] for name in ("X-Id", "X-First", "X-Rows", "X-Width")], said)
+                self.assertEqual(np.frombuffer(r.read(), "<u2").tolist(), rows)
+        self.assertEqual(asked, [(1766390400123, 7), (0, 0)])
+
+    def test_the_station_is_given_the_log(self):
+        station = SimpleNamespace()
+        with mock.patch.object(server.Handler, "station", None, create=True), \
+                mock.patch.object(moves, "select", moves.select), mock.patch.object(moves, "percent", moves.percent):   # which it sets
+            httpd = server.editor(station)
+            httpd.server_close()
+        self.assertIs(station.note, support.note)
+
+
+class Simulations(unittest.TestCase):
+    """--simulate-model: the drivers of app/simulated.py by name."""
+
+    def test_every_model_has_a_name(self):
+        self.assertEqual(set(server.SIMULATED), set(models.KEYS.values()))
+
+    def test_a_holder_pulled_by_the_scanner_and_one_pushed_by_hand(self):
+        class Made:
+            def __init__(self, raw, report=None, preview_raw=None):
+                self.args = raw, report, preview_raw
+
+        class MadeByHand:
+            def __init__(self, raw, report=None):
+                self.args = raw, report
+        for model, name in server.SIMULATED.items():
+            by_hand = model in models.BY_HAND
+            with mock.patch.object(server.simulated, name, MadeByHand if by_hand else Made, create=True):
+                driver = server.simulation(model, Path("a"), Path("b"))("report")
+            self.assertEqual(driver.args, (Path("a"), "report") if by_hand else (Path("a"), "report", Path("b")))
+            self.assertEqual(getattr(driver, "return_seconds", None), None if by_hand else 8.0)
+
+    def test_one_that_is_not_there_is_said(self):
+        err = io.StringIO()
+        with tempfile.NamedTemporaryFile() as raw, contextlib.redirect_stderr(err), \
+                mock.patch.dict(server.SIMULATED, {"8300i": "SimulatedDriverOfNone"}):
+            self.assertEqual(server.main(["--simulate", raw.name, "--simulate-model", "8300i"]), 2)
+        self.assertIn("no simulated 8300i here: app/simulated.py has no SimulatedDriverOfNone", err.getvalue())
 
 
 if __name__ == "__main__":
@@ -171,7 +297,7 @@ class StripNumbers(unittest.TestCase):
         (self.frames / "scan.json").write_text(json.dumps({"of": "preview"}))
 
     def opened(self, folder):
-        s = server.Scan(folder, False)
+        s = openscan.Scan(folder, False)
         s.load()
         self.assertIsNone(s.error)
         return s
@@ -192,6 +318,38 @@ class StripNumbers(unittest.TestCase):
         s = self.opened(self.preview)
         data = np.fromfile(self.preview / "pass.raw", "<u2").reshape(-1, s.width, 3)
         self.assertEqual(s.numbers, develop.measure([negative.window(data, *w, 300, False, s.gains) for w in s.windows], auto=True, own=s.own))
+
+    def test_the_strip_shows_frames_of_other_densities_as_edit_does(self):
+        """Each frame of the strip has its own shift (issue 24): frames two stops apart came out almost black and washed out."""
+        import numpy as np
+        from PIL import Image
+        from optiscan import frames, session
+        from optiscan.picture import chain, colour
+        w, (y0, y1) = frames.WIDTH, frames.ACROSS
+        data = np.full((session.pass_lines(300), w, 3), 600, "<u2")
+        for (a, b), light in zip(frames._windows(300), (1, 0.25, 0.5, 1, 0.25, 0.5)):
+            data[a:b, y0:y1] = (np.broadcast_to(np.linspace(6000, 40000, y1 - y0), (b - a, y1 - y0))[..., None] * [1.0, 0.6, 0.35] * light).astype("<u2")
+        (self.preview / "pass.raw").write_bytes(data.tobytes())
+        for mirror in (False, True):
+            s = openscan.Scan(self.preview, mirror)
+            s.load()
+            self.assertIsNone(s.error)
+            self.assertGreater(np.ptp([f["shift"] for f in s.numbers["frames"]]), 0.05)  # the frames do differ
+            strip = np.asarray(Image.open(io.BytesIO(s.strip_jpg)).convert("RGB"), np.float32) / 255
+            kl, kp = max(1, openscan.STRIP_PIXELS * s.dpi // frames.DPI), s.strip_pixels()
+            for n, (x0, x1, p0, p1) in enumerate(s.windows, 1):
+                part = strip[:, ::-1] if mirror else strip
+                got = part[x0 // kl + 2:x1 // kl - 2, p0 // kp + 2:p1 // kp - 2].mean()
+                whole = colour.to_srgb(chain.render_wide(s.density[n], s.look(chain.clean(None)), s.exposure, *s.stats[n])).mean()
+                self.assertAlmostEqual(got, whole, delta=0.04, msg=f"frame {n}, mirror {mirror}")
+
+    def test_a_strip_kept_before_the_shift_is_made_again(self):
+        first = self.opened(self.preview)
+        (first.cache / f"strip-{first.ktag()}.jpg").write_bytes(first.strip_path().read_bytes())
+        first.strip_path().unlink()
+        again = self.opened(self.preview)
+        self.assertEqual(again.strip_jpg, first.strip_jpg)
+        self.assertTrue(again.strip_path().is_file())
 
     def test_the_table_is_made_again_for_other_numbers(self):
         s = self.opened(self.preview)

@@ -1,4 +1,4 @@
-"""The turn of frames by a model (app/orient.py) and Scan.upright / turn_upright in app/server.py: with a stub in place of
+"""The turn of frames by a model (app/orient.py) and Scan.upright / turn_upright in app/openscan.py: with a stub in place of
 the model that answers from where the bright band of a made-up picture is."""
 
 import json
@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import orient  # noqa: E402
-import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+import openscan  # noqa: E402
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 from test_dustexport import Bed  # noqa: E402
 
 
@@ -70,7 +70,7 @@ class Turn(unittest.TestCase):
 class Turning(Bed):
     def pictures(self, ks):
         """The small render of frame n as `ks` says it lies (default 0), 0..1 floats."""
-        return mock.patch.object(server.Scan, "render", lambda s, n, d, *a, **k: lying(ks.get(n, 0)) / 255.0)
+        return mock.patch.object(openscan.Scan, "render", lambda s, n, d, *a, **k: lying(ks.get(n, 0)) / 255.0)
 
     def run_with_model(self, ks, undo=False):
         with self.pictures(ks), mock.patch.object(orient, "available", return_value=True), mock.patch.object(orient, "run", scorer()):
@@ -84,7 +84,7 @@ class Turning(Bed):
         first, other = sorted(self.scan.density)[:2]
         self.scan.put_frame_settings(other, {**self.scan.settings(other), "rotation": 180})  # turned by hand: left alone
         with self.pictures(ks), mock.patch.object(orient, "available", return_value=True), mock.patch.object(orient, "run", scorer()), \
-                mock.patch.object(server, "AUTO_TURN", True):
+                mock.patch.object(openscan, "AUTO_TURN", True):
             turned = self.scan.turn_new()
             self.assertIn(first, turned)
             self.assertNotIn(other, turned)
@@ -94,10 +94,10 @@ class Turning(Bed):
             self.assertEqual(self.scan.turn_new(), [])  # asked once: the record says who turned it
             self.scan.mark_turns({first: None})
             self.scan.put_settings(first, {**self.scan.settings(first), "rotation": 0})
-            with mock.patch.object(server, "auto_turn_chosen", return_value=False):
+            with mock.patch.object(openscan, "auto_turn_chosen", return_value=False):
                 self.assertEqual(self.scan.turn_new(), [])  # switched off in the settings
         with self.pictures(ks), mock.patch.object(orient, "available", return_value=True), mock.patch.object(orient, "run", scorer(0.5)), \
-                mock.patch.object(server, "AUTO_TURN", True):
+                mock.patch.object(openscan, "AUTO_TURN", True):
             self.scan.mark_turns({first: None})
             self.scan.put_settings(first, {**self.scan.settings(first), "rotation": 0})
             self.assertEqual(self.scan.turn_new(), [])  # unsure: as it lies, and no record
@@ -140,7 +140,7 @@ class Turning(Bed):
         self.scan = self.open()
         self.assertEqual(self.rotation(2), 0)
         with self.pictures({n: 1 for n in self.scan.density}), mock.patch.object(orient, "available", return_value=True), \
-                mock.patch.object(orient, "run", scorer()), mock.patch.object(server, "AUTO_TURN", True):
+                mock.patch.object(orient, "run", scorer()), mock.patch.object(openscan, "AUTO_TURN", True):
             self.assertIn(2, self.scan.turn_new())
         self.assertEqual(self.scan.turned_by()["2"], "auto")
 

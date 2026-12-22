@@ -40,11 +40,10 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
 - **Without infrared** (what there is: marks by hand and the LaMa repair laid into every export; the automatic
   finder was taken off the page 2026-12-13 and out of the code 2026-12-22, it took gaps in foliage for dust).
   Done when: the repair is judged frame by frame on frames of more than one film.
-- **With infrared** (the 135i only; no 135i at hand; two owners' recordings since 2026-12-18: the Mac driver from
-  a cold start without infrared, VueScan on Windows with infrared in Toggle; `docs/protocol.md` from "The first
-  recordings of a 135i" to "Infrared lines of a 135i read for dust"). The author's decisions (2026-12-18): the
-  owners' logs stay out of the repository until they say yes (issues 3 and 5), so 135i trace tests are local; a
-  line is stored as 5184 pixels; the write trials are made by the owner with the Intel Mac (issue 3) in trial
+- **With infrared** (the 135i; the 8200i and 8300i are in 5.3; none of the three at hand; three owners' recordings of a 135i;
+  `docs/protocol.md` from "The first recordings of a 135i" to "Infrared lines of a 135i read for dust"). The author's
+  decisions (2026-12-18): the owners' logs go into the repository only with their word (they are in `recordings/` since
+  2026-12-21); a line is stored as 5184 pixels; the write trials are made by the owner with the Intel Mac (issue 3) in trial
   builds of the app; plain scanning is released once it works on that scanner; the clock stays the vendor's and
   exposure is set by `LPERIOD`; both infrared modes are offered and the default is chosen by measurement; silver
   film gets no infrared dust; no razor-blade tests.
@@ -52,8 +51,46 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     `infrared.raw`, the marks of the Dust window from it, the settings Infrared capture and its mode, the model in
     the Scanner panel; the stand-in scan `local/scans/135i-ir-20261217` (one Toggle frame, another owner's unit).
     Left: the repair from those marks judged on the frame.
+  - **Where each step stands** (2026-12-22). A step is sent only by a build made with its name in `OPTISCAN_TRIAL` (`TRIAL` of
+    the builds): `models.PROVEN` is empty for every model but the 135. "First", "second", "third" are the owners schabert68,
+    alfonscarpio and jlwilliamsomaha. The number in the last column is the order for an owner. Trials 1, 3, 6 and 7 are in
+    Scanner Tester 0.9.0 (out since 2026-12-21; no owner's answer is here yet), the others in the next one (written, not
+    released, run only on made-up scanners).
+
+    | Step of a 135i | `OPTISCAN_TRIAL` | Written from | Ran on a real 135i | To try next, and what it tells |
+    |---|---|---|---|---|
+    | Start, load, quit, eject | `start`, `load`, `quit`, `eject` | recordings of all three | the first's, 2026-12-19 to 21; 4 loads of 18 missed by the rollers | 1. Three rounds without the switch, the holder taken out and put back: does a load missed by the rollers go through when it is asked for again |
+    | The holder inside at switching on | `out` | VueScan on the second's, and our own reads | the first's, once; the check at its end is corrected since | 2. Switched on with the holder in the slot; later with it deep inside |
+    | Scan at 1200 and 3600, a stop | `scan` | recordings of all three | the first's: whole scans, a stop at line 3728 | 3. Scan, eject and a new start, twice; two stops: the states after them |
+    | Another scan with the holder inside | `again` besides | recordings of all three; after a stop VueScan only | no | 4. 1200 twice, 1200 after a stop, two previews: Preview pressed again in the app hangs on it |
+    | The next strip straight after an eject | `reload` besides | four recordings of the second's | no | 5. Scan, eject, the next strip, scan: saves the owner a Connect a strip |
+    | Preview to the far end, frames on the way back | `preview`, `frames` | the 135's own passes; on no recording | the first's: a preview, two frames, crossings, a stop | 6. Two frames again: are they whole, now that the plan goes by `framescan.ahead_of`; then six in a row |
+    | A frame at several exposures | the same | the same | exposures 1 and 2 only | 7. A frame at 1, 2 and 4: noise against exposure and where red runs full, which nobody has measured (T7) |
+    | Scan with infrared (Toggle) | `infrared` | recordings of the first's and the third's | the first's, 72398 lines | with the next row on one frame: which of the two the 135i gets (below) |
+    | Infrared pass of its own | `preview`, `frames` | the Mac driver read; on no recording | the first's, one frame at 1800 | places found against Toggle's on the same frame, at 1800 and 3600 (T8) |
+    | Scan at 7200 | `ultra` besides | the third's and the second's | no | 8. Last: ten minutes, 4.6 GB; the piece of 1024 x 1024 shows how the two rows lie beside each other |
+    | Scan at 600, 1800, 2400 | `scan` | the third's, the second's; 1800 the first's too | no | In no trial: the command line only |
+
+  - **Not written for a 135i**, and why: the load with the lamp on (the ordinary load serves from the same state); a pass again
+    without a new calibration (2 s to gain); a load after a scan at 7200 and its eject (on no recording); the scan with
+    infrared below 3600 (on no recording); the vendor's own separate infrared pass (`NegativeIR`: on no recording, ours does
+    its work); frames at 7200 and a pass over the whole holder in the app (both rows are not worked out in our passes; the
+    vendor's scan at 7200 comes first).
+  - **Questions for the author**:
+    1. The fill of the 135's own frames. `picture/fill.py` reckons a frame at exposure 1 or 2 with the line gain of a whole
+       pass (0xC000), `framescan.FramePasses` uses 0x8000 at every exposure: by the code the fill shown for them is 1.5
+       times too high. Putting it right changes numbers the author reads every day.
+    2. Toggle or the separate pass as the 135i's way. A scan of frames in the app makes the separate one, at 1800: it is the
+       one that ran with our frames, and it costs about 10 s a frame where Toggle doubles the scan. Toggle is a pass over
+       the whole holder, from the command line and the tester. No frame has both yet.
+    3. The Windows tester. It records other programs and offers no trials of our driver. For those it would have to carry
+       pyusb and libusb, and the person would have to put WinUSB in the place of Plustek's driver and back
+       (`docs/linux-windows.md`), as AlLaguna did for the 8200i. The rule of 2026-12-13 leaves new features for Windows to
+       the author's word.
+    4. When a step enters `models.PROVEN`. Start, load, scan at 1200 and 3600, eject and quit have run on one 135i, start and
+       scan on two 8200i's; until a step is in, no released app drives those scanners.
   - **Written** (2026-12-19, `docs/protocol.md`, "The 135i's own sequences"; replayed against the first owner's
-    recordings, sent to no scanner): of step 1 the profile (`models.Profile`, `session.Shape`); of step 2 the cold
+    recordings; what has run since is in the table): of step 1 the profile (`models.Profile`, `session.Shape`); of step 2 the cold
     start with no holder, the load of a holder pushed in afterwards, the quit with no scan made, and the transfers
     of the whole session at 3600 as a table, the scan that measures and drives (`calibrate.FrontEnd`,
     `scan.Scan` on the 135i's shape and levels, both plain recordings replayed with reads and pauses) and the quit
@@ -61,17 +98,16 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     (`models.step_allowed`, `OPTISCAN_TRIAL`), the stage from reads alone and the commands for a 135i
     (`optiscan/of135i.py`), the log of every step in the usbtrace format (`optiscan/runlog.py`), the start of a
     scanner the program had closed on with its start-up move, the load after it, 1200 dpi, the eject. Steps 1
-    and 2 are written but for: the load with the lamp on, 1800 and a second scan of a session (recorded only
-    together), a stop in a pass (on record since 2026-12-19 from the vendor's Windows program: the closing writes of a whole
-    pass, then the chip takes the holder home; written 2026-12-20 for the vendor's scan, Scanner Tester 0.7.2, not run). Next is T0-T3 with the owner, then step 3. Steps 3 and 8 were written the same day at the author's word, on the 135's mechanics
+    and 2 are written but for the load with the lamp on (a stop in a pass since 2026-12-20, the other resolutions and a
+    second scan of a session since 2026-12-22). Steps 3 and 8 were written the same day at the author's word, on the 135's mechanics
     (`framescan.FramePasses` on a 135i's numbers, `optiscan/driver135i.py` for the editor: the preview that stays at
-    the far end, the frames on the way back; steps `preview` and `frames` of the gate), tested on the model of
-    the scanner only; they wait for start, load and the vendor's scan to pass on the owner's scanner first. Step 5
+    the far end, the frames on the way back; steps `preview` and `frames` of the gate). Step 5
     was written that day too, as the vendor's Mac program made it (`optiscan/toggle.py`, `scan --infrared`, step
     `infrared` of the gate), and so were the two ways an owner tries all of it: Scanner Tester 0.6.0 with the
     driver's commands one at a time (`tools/tester/drive.py`) and a trial build of the app
-    (`TRIAL=... zsh packaging/macos/build.sh`). Built on the author's Mac for both kinds of Mac; not published.
-    Order for an owner: the tester first (state, moves, 1200, 3600, infrared), the app after its archive is read.
+    (`TRIAL=... zsh packaging/macos/build.sh`; `packaging/build.py --trial ...` on Linux and Windows).
+    Order for an owner: the tester first, the app after its archive is read. The trial build `trial-2` (2026-12-21, for the 135i
+    and the 8200i) is out; what was written on 2026-12-22 is not in it, and nobody has reported on the app from a real 135i.
   - **To write, in this order** (each tried on recordings standing in for the scanner):
     1. A profile per model in `optiscan/models.py` for the sequence modules (registers, clock and its time limits,
        32 shading banks, `MAXWD` and `BUFSEL`, motor curve and ticks, front end, levels, row shift); the model
@@ -92,18 +128,19 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
        600 along; a way of laying it on the colour that has one answer per frame.
        Written 2026-12-19 at the author's word (infrared as a channel of its own, as fast as the dust allows): the
        pass itself in `framescan.FramePasses` (`"infrared"`, 400-3600 along, the whole line across, its own
-       shading table; "An infrared pass of its own" in `docs/protocol.md`), on the model of the scanner only.
+       shading table; "An infrared pass of its own" in `docs/protocol.md`); ran once on the first owner's scanner, at 1800.
        Reckoned on the one real frame: 1200 along with the whole line across finds 78 % of the places (86 % of
        their area) in a third of the time. Wired into the editor the same day (Settings: Separate pass, resolution 3600 or
        1800 as a scan has them; one infrared pass a frame after its colour passes, at exposure 1; `infrared.raw`
-       from it), on the model only; the command line (`infrared`), the laying across by specks seen in both
-       pictures and either answer of reg 0x101 with the lamp off written the same day. Left: a scanner's answers
-       (T8), 7200.
+       from it), on the model only; the command line (`infrared`) and the laying across by the edges of the holder's
+       window written the same day. Left: T8, 7200.
     8. Our own moves, the pass on the way back, 7200: each off on a 135i until tried.
   - **With the owner**, one new kind of risk per build, an archive after each (log and data of the whole run,
     every pass with its registers, state reads, times, the owner's answers); before any write the opening reads
     must be those of the recording; stops: a reply of 0x101 not on record, a motor bit past its limit, data that
-    stops, a USB error, a sound the owner does not like; never the flash requests (0x8b).
+    stops, a USB error, a sound the owner does not like; never the flash requests (0x8b). Passed on the first owner's scanner by
+    2026-12-21: T0 to T3, T5 with its stop, the preview, the frames and the pass back of T10; T6 and T8 in part (one scan in Toggle, one
+    separate pass at 1800, not of one frame).
     - T0 open and read. T1 the owner's own `open` sent again, then our start. T2 eject and load. T3 calibrate,
       dark and white lines (motor off).
     - T4 still lines, motor off: infrared alone, both lights, Toggle pairs, `EXPB` 0 to 14000, `LPERIOD` x1 to x4.
@@ -158,7 +195,7 @@ is seen goes to `journal/<date>/`, facts about the scanner to `docs/protocol.md`
 One strip of six frames is enough for all of it; a second film (another stock, some frames dense, some thin) for the
 last two.
 
-- **A chain cut short keeps its whole frames** (`Driver._note_whole`, `scanner.whole_frames`). Six frames at exposure
+- **A chain cut short keeps its whole frames** (`Driver._note_whole`, `joins.whole_frames`). Six frames at exposure
   2, Stop while frame 3 is read. Done when: the message names frames 1 and 2 as kept and 3 to 6 as not scanned, the
   scan opens with two frames that look as frames of a finished chain do, the holder is where a Stop left it before
   the fix (inside, at home) and the next Scan runs from there. Then the same with:
@@ -170,6 +207,12 @@ last two.
   - Stop in the very first frame (nothing is kept, everything as before the fix).
   Written down each time: the time from Stop to the scan on the screen, and whether the message was seen before the
   page opened the scan (it flashes by in the simulation).
+- **A frame joined while the next one is scanned** (`app/ahead.py`, "Join frames during the scan" in the settings; off
+  until this trial). Three frames with OptiScan (two or three exposures each), once with it off and once on, without
+  moving the film. Done when: the scan with it on ends without "no data after 1 s" and without a stop of the motor
+  that is not heard with it off, the frames show no stripe or step across the film at the lines read while a frame was
+  joined, the log says nothing of frames not joined during the scan, and the time from the last line to the open scan
+  is written down for both.
 - **A failure in a chain** keeps the frames too: the `no data after 1 s` case, if it shows itself; not provoked.
 - **Closing the app during a chain**: the holder comes out as before and nothing is put together (by design: the join
   takes longer than the closing waits). Done when: the holder is out, no process is left after a minute, and the
@@ -219,27 +262,60 @@ Walked through by the author on a real strip, start to export; each point is "as
 
 ### 5.3 Other scanners and systems
 
-- **The 135i** (the owner with the Intel Mac, trial builds, as item 3): the fixes of this section touch nothing that
-  is sent to a scanner, so they ride along with trial T5 (the strip, and a stop in a pass): a stop keeps the frames
-  read whole on that unit too. The carrying of marks and repairs is tried on a scan with `infrared.raw`: marks put
-  in from the infrared picture stay with their frame when a frame is added.
+- **The 135i** (item 3 has what is written, what ran and what is next): the fixes of this section touch nothing that
+  is sent to a scanner, so they ride along with the trial builds of the app for it: a stop keeps the frames
+  read whole on that unit too. The editor's whole round on a 135i (`tests/test_station135i.py`) has run on a made-up
+  scanner only; of a real one it asks what the tester asks: `again`, `reload` and `out`. The carrying of marks and repairs
+  is tried on a scan with `infrared.raw`: marks put in from the infrared picture stay with their frame when a frame is added.
 - **Another unit of the 135**, when an owner offers one: the whole of 5.1 is not asked of a stranger; one chain of
   three frames with a Stop in the second, and the archive of the run.
-- **Windows and Linux builds** (never run with a scanner): the Windows build cannot connect at all, the check for
-  QuickScan Plus calls `ps` (audit entry `optiscan/driver.py:94`); to fix before anyone is asked to try. Then, on
+- **Windows and Linux builds** (never run with a scanner): the check for running scanning programs asks `tasklist` on
+  Windows since 2026-12-22 (`driver.running_programs`; before, no Windows build could connect), not tried there. On
   each system: Connect, Preview, one frame, a Stop, Eject; `carry_repair` on a disk where links are refused (it
   copies instead) and with the scans folder on another disk.
-- **The OpticFilm 8300i** (branch `opticfilm-8300i-data`): nothing here until an owner's data arrives.
+- **The OpticFilm 8300i** (one owner, issue 2, an 8300i SE; no scanner at hand): written 2026-12-22 as another profile of
+  the 8200i's driver (`of8200i.OF8300I`; `docs/protocol.md`, "The OpticFilm 8300i") from that owner's logs of another open
+  driver (attached to that issue, not in the repository). Nothing of ours has ever been sent to an 8300i. The editor takes it as it takes an 8200i, in
+  a build that names the steps. The trials are in the next Scanner Tester, in this order:
 
-- **The OpticFilm 8200i Ai** (one owner, issue 15; no scanner at hand): its scan is written and rebuilds the owner's
-  recordings, and its driver runs on a made-up scanner (`optiscan/of8200i.py`, `optiscan/driver8200i.py`;
-  `docs/protocol.md`, "The OpticFilm 8200i Ai"). On the owner's scanner the start and the dark lines have run
-  (2026-12-20). On a second unit, an 8200i SE (issue 16), whole scans at 600 to 7200, infrared and two exposures ran
-  on Windows from a checkout. Left: the trials from the preview on with banenaa (Scanner Tester 0.7.1), then the
-  editor's side, as follows (the author, 2026-12-20: "let's make our software support it").
+  | Step of an 8300i | `OPTISCAN_TRIAL` | Written from | To try next, and what it tells |
+  |---|---|---|---|
+  | Read the state | none | | 1. Does it answer us at all; what index 0x18 and the gpio read |
+  | Start | `8300i-start` | the logs | 2. The first writes; nothing should move |
+  | Scan at 1200 | `8300i-scan` | the logs | 3. The whole round where every value is on record |
+  | A stop | `8300i-scan` | the 8200i's; on no log | 4. Before anything longer: every scan that goes wrong ends this way |
+  | Exposure 2, and a scan after it | `8300i-scan` | worked out from 1 and 4 | 5. Whether a short scan after a long one hangs, as once in the logs |
+  | Infrared at 1200 | `8300i-infrared` | the logs | 6. How it lies on the colour |
+  | Scan at 3600 | `8300i-scan` | the logs | 7. The scan the editor makes |
+  | 600 (the editor's Preview) and 7200 | `8300i-scan` | worked out; on no log | In no trial yet; the app needs 600 |
+
+  Not written for it: a way home without the switch, a pass on the way back (both on no log).
+
+- **The OpticFilm 8200i** (banenaa's Ai, issue 15, and AlLaguna's SE, issue 16; no scanner at hand): `optiscan/of8200i.py`,
+  `optiscan/driver8200i.py`; `docs/protocol.md`, "The OpticFilm 8200i Ai". Scanner Tester's trials through 0.7.2 ran on the Ai,
+  a checkout on Windows on the SE. The trial builds of the app `trial-8200i-1` and `trial-2` (the exposure from the preview,
+  OptiScan, infrared at 1200) are out since 2026-12-21, an answer awaited; the rows "no" with a step of their own, and 1800,
+  need a newer one or the next Scanner Tester.
+
+  | Step of an 8200i | `OPTISCAN_TRIAL` | Written from | Ran on a real one | To try next, and what it tells |
+  |---|---|---|---|---|
+  | Start | `8200i-start` | VueScan on the Ai, 11 recordings | both | |
+  | Scan at 600, 1200, 3600, a stop | `8200i-scan` | the same | both | The app: Connect, Preview, a film of three frames, Export |
+  | Scan at 7200 | `8200i-scan` | the same | the SE, 6878 lines | The window of 6881 lines; the comb of the sensor's columns laid right |
+  | Exposure 2 | `8200i-scan` | the same | the SE | On the Ai, a plain scan after it. Longer ones are the editor's Auto and OptiScan |
+  | Scan at 1800 | `8200i-scan` | one recording | no | The editor offers it |
+  | Infrared at 3600 | `8200i-infrared` | the same | both | |
+  | Infrared at 1200 | `8200i-infrared` | worked out from 600 and 3600 | no (in `trial-2`) | The editor makes every infrared pass so: does the dust show as reckoned |
+  | The start of a scanner that is started | `8200i-restart` | the 11 recordings open so | no | Start, start again, a scan: the app opened again without the switch |
+  | The way home | `8200i-home` | one recording, VueScan on a Mac | no | A scan given up before its pass, the way home, a scan at once: no recording has that scan |
+
+  Not written for it: the infrared pass on the way back (on no recording; the reference is read before the carriage leaves
+  it), 2400 in the editor (it cannot store it), a crop, and the holder for slides.
+
+  How the editor's side came about (the author, 2026-12-20: "let's make our software support it"):
   - **First version**: a Mac trial build, a frame at a time, no infrared dust. The editor connects to an 8200i
     through `optiscan/editor8200i.py` (the editor's calls over `driver8200i.Run`); the Scan tab shows Connect, Preview
-    (600 dpi of the frame in the window), Scan (1200, 3600, 7200; exposure 1 or 2) and asks to push the holder to the
+    (600 dpi of the frame in the window), Scan (1200, 1800, 3600, 7200) and asks to push the holder to the
     next frame between scans; there is no Load, Eject or strip. Each scan is a frame of the same film, kept in the
     film's scan folder as the 135's frames are, so Cut, Edit, Dust and Export open it unchanged. A frame is put
     together from `pass.raw`: the colour rows laid over each other (red row i is green row i + k, blue row i is
@@ -251,35 +327,30 @@ Walked through by the author on a real strip, start to export; each point is "as
     simulation Connect, Preview and three frames at 3600 open in Cut and Edit and export as TIFFs of 4980 x 3415 at 3600 dpi. A frame is stored as the editor reads a 135's
     pass (`as_pass`: turned so that its lines run along the long side, 3600 dpi across in 5184 pixels, 10368 at
     7200, each colour laid where the 135's row lag puts it), so nothing of Cut, Edit, Dust and Export changed; the
-    server takes such a scan's dpi from pass.json (scan.json "model": "8200i"). Not run with a scanner; no trial
-    build made. Left: the trial build (`TRIAL=8200i-start,8200i-scan`) at the
-    author's word.
+    server takes such a scan's dpi from pass.json (scan.json "model": "8200i").
     **Written 2026-12-21**, all without the scanner: banenaa's own frame from VueScan's recorded passes laid through
     `aligned` and `as_pass` opens upright with its colour rows met (mirror not told from it); the infrared pass of a
     frame (Settings, Infrared capture) is laid beside it in `infrared.raw`, moved by the shift `infrared_layer`
     finds between the dark places of both (-1 line, 0 px on that frame), and the Dust tab put 81 dust marks and 3
     scratches on it from infrared (with `BAR` lines of holder before and after a frame: without them five
     scratches ran along its edges); Connect is refused while VueScan, SilverFast or QuickScan Plus runs
-    (`driver.scan_app_running`), and an 8200i that reads as started before this driver started it is not scanned
-    (`editor8200i.STARTED_ELSEWHERE`). The trial build and the message to banenaa: `journal/2026-12-21/`.
+    (`driver.scan_app_running`), and an 8200i that reads as started before this driver started it is started again where
+    the build has `8200i-restart`, else not scanned (`editor8200i.STARTED_ELSEWHERE`). The trial build and the message to banenaa: `journal/2026-12-21/`.
     **Written 2026-12-21** at the author's word, on the simulated scanner and the owner's recorded passes only: the
     exposure of a frame from its preview (Auto) and OptiScan for the 8200i (`docs/protocol.md`, "Exposure by the frame").
     The infrared pass of a frame is at 1200 dpi ("Infrared at a lower resolution") and is made by Preview ("Infrared after the preview"). None of it is in the trial build
-    `trial-8200i-1`.
+    `trial-8200i-1`, all of it in `trial-2`.
   - **Then**: windows other than the recorded frame (crop, slides holder); Windows builds; the infrared shift
     checked on AlLaguna's logs (1 line and 2 px on his unit).
 
-### 5.4 Not fixed, to weigh before the trials
+### 5.4 Left by the audit, fixed since
 
 Fixed 2026-12-22 (on the model, not on the scanner): a full disk mid-pass ends the pass as a cancel does and free
 space is checked before it (`driver.room_problem`, `DiskFull`); the files of a scan are written whole or not at all
-(`optiscan/atomic.py`).
+(`optiscan/atomic.py`); a frame that reached into the last lines of the pass, where red and green have no lines of
+their own any more, kept the scan from opening: it now ends where all three colours do (`frames.last_line`), one
+kept in an earlier cut too, and the Cut table lets a frame go no further; `scan --plan --per-channel` joined the
+sensor rows of a backward pass as those of a forward one.
 
-Audit entries of medium weight that the trials above may run into; each is either fixed first or its trial is made
-knowing of it.
-
-- `negative.window` fails on a window closer to the end of the pass than the shift of the colours
-  (`optiscan/picture/negative.py:125`): the last frame of a long strip, a panorama.
-- A slide shows and exports differently below contrast 0.9 (`optiscan/picture/chain.py:109`).
-- `scan --plan --per-channel` on the command line joins the rows of backward passes the wrong way
-  (`optiscan/__main__.py:477`).
+A slide's contrast below 0.9 was the same in the file and on the page since 2026-12-19 already (`chain.Clean`); the grain
+for its sharpening and softening was still measured in a flatter picture, until 2026-12-22 (`Scan.grain_level`).

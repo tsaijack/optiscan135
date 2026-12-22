@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import optiscan
 from optiscan import models
 from tools.tester import drive, entry, infrared, pcap, plan, server, windows
 from tools.tester import run as run_module
@@ -382,8 +383,9 @@ class TestOurDriverOnA135i(TesterCase):
         return self.run_.data["results"][step]
 
     def test_it_is_offered_for_a_135i_on_a_mac_only(self):
-        self.assertIn(plan.OWN, [p["kind"] for p in self.run_.look()["programs"]])
-        other = Run(Pretend(0x181F), self.home, self.home)
+        for product in plan.DRIVEN:
+            self.assertIn(plan.OWN, [p["kind"] for p in Run(Pretend(product), self.home, self.home).look()["programs"]])
+        other = Run(Pretend(0x1824), self.home, self.home)
         self.assertNotIn(plan.OWN, [p["kind"] for p in other.look()["programs"]])
         windows = Run(Pretend(0x1436, windows=True), self.home, self.home)
         self.assertNotIn(plan.OWN, [p["kind"] for p in windows.look()["programs"]])
@@ -392,10 +394,10 @@ class TestOurDriverOnA135i(TesterCase):
 
     def test_the_steps(self):
         steps = self.run_.steps()
-        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "again", "backin", "slot", "ejected", "cancel", "low", "plain", "infrared",
-                                                 "strip", "frames", "six", "sweeps", "light", "stopstrip", "stuck", "pack"])
+        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "again", "backin", "slot", "slotted", "ejected", "cancel", "low", "twice", "stopagain", "next",
+                                                 "plain", "infrared", "strip", "previews", "frames", "six", "sweeps", "light", "stopstrip", "deep", "ultra", "stuck", "pack"])
         self.assertEqual([s.id for s in steps if s.kind == "drive" and s.usual],
-                         ["state", "again", "backin", "ejected", "cancel", "frames", "six", "sweeps"])
+                         ["state", "again", "backin", "slotted", "ejected", "cancel", "twice", "stopagain", "next", "previews", "frames", "six", "sweeps", "deep", "ultra"])
         commands = {s.id: s.commands for s in steps if s.kind == "drive"}
         self.assertEqual(commands["state"], ("stage",))
         self.assertEqual(commands["infrared"], ("start", "load", "infrared", "quit"))
@@ -408,6 +410,7 @@ class TestOurDriverOnA135i(TesterCase):
         if of135i:
             from optiscan import driver8200i
             self.assertEqual(drive.STARTS_FROM, {**of135i.STARTS_FROM, **driver8200i.STARTS_FROM})
+            self.assertEqual(drive.STARTS_ALSO_FROM, of135i.STARTS_ALSO_FROM)
         self.assertEqual(self.run_.snapshot()["own"], True)
 
     def test_reading_the_state_sends_nothing(self):
@@ -441,9 +444,9 @@ class TestOurDriverOnA135i(TesterCase):
                 result = self.drive("cancel", command)
                 self.assertEqual((result["runs"][-1]["result"], result["stage"]["stage"]), ("done", after))
         self.assertEqual(result["status"], "check")
-        for command in ("scan:1200", "scan:3600", "infrared", "scan8200:600", "load", "strip:preview", "strip:frames"):
+        for command in ("scan:1200", "scan:3600", "infrared", "scan8200:600", "load", "strip:preview", "strip:frames", "again:1200", "again:preview", "reload", "scan8300:cancel"):
             self.assertTrue(command.startswith(drive.STOPPABLE))
-        for command in ("start", "quit", "eject", "out", "start8200"):
+        for command in ("start", "quit", "eject", "out", "start8200", "restart8200", "home8200", "start8300"):
             self.assertFalse(command.startswith(drive.STOPPABLE))
 
     def test_the_rounds_over_a_strip(self):
@@ -475,12 +478,154 @@ class TestOurDriverOnA135i(TesterCase):
         self.assertEqual(self.drive("stuck", "out")["runs"][-1]["result"], "refused")   # no holder was left inside
         self.system.driver.stage = "cold, holder"
         for _ in range(2):   # an inch each time
-            self.assertEqual(self.drive("stuck", "out")["runs"][-1]["after"], "brought out")
+            self.assertEqual(self.drive("stuck", "out")["runs"][-1]["after"], "started, holder")
         self.system.driver.stage = "cold"
         self.drive("moves", "start")
         result = self.drive("moves", "load")
         self.assertEqual((result["runs"][-1]["result"], result["status"], result["stage"]["stage"]), ("stopped", "check", "other"))
         self.run_.answer("moves", True, "the holder went in and came out again")
+
+    def dying(self, step, command):
+        """A command that ends with an error of the tester's page. Returns the step's result."""
+        self.run_.drive(step, command)
+        self.wait(self.run_)
+        self.assertNotEqual(self.run_.error, "")
+        return self.run_.data["results"][step]
+
+    def packed(self):
+        self.run_.pack([])
+        self.wait(self.run_)
+        self.assertEqual(self.run_.error, "")
+        with zipfile.ZipFile(self.run_.data["archive"]["path"]) as z:
+            return {n.split("/", 1)[1]: z.read(n).decode(errors="replace") for n in z.namelist()}
+
+    def test_a_command_that_dies_keeps_its_log_and_says_what_happened(self):
+        self.drive("moves", "start")
+        self.system.driver.fails = {"load": OSError(5, "pipe error", f"{Path.home()}/x")}
+        result = self.dying("moves", "load")
+        run = result["runs"][-1]
+        self.assertEqual((run["result"], run["failed"], run["after"], result["status"]), ("stopped", "OSError", "other", "check"))
+        self.assertIn("pipe error", self.run_.error)
+        self.assertIn("switch the scanner off", self.run_.error)   # no command starts from there
+        held = self.packed()
+        error = next(text for name, text in held.items() if name.endswith("-load/error.txt"))
+        self.assertIn("Traceback", error)
+        self.assertIn(f"OptiScan {optiscan.__version__}", error)
+        self.assertTrue(any(name.startswith(run["folder"]) and name.endswith(".log") for name in held))
+        self.assertIn("load: stopped (failed: OSError)", held["report.md"])
+        self.assertIn(f"- Its driver: OptiScan {optiscan.__version__}", held["report.md"])
+        self.assertNotIn(str(Path.home()), "".join(held.values()))
+        self.run_.answer("moves", True, "")   # and the step goes on to the next
+        self.assertEqual(self.run_.data["results"]["moves"]["status"], "done")
+
+    def test_after_a_failure_the_scanner_says_where_to_go_on(self):
+        self.assertIn("Go on with Take the holder in", drive.next_step(("start", "load", "quit"), "started"))
+        self.assertIn('in the step "Stuck"', drive.next_step(("start", "load"), "cold, holder", (("Stuck", "out"),)))
+        self.assertIn(drive.AFRESH, drive.next_step(("start", "load"), "other"))
+        self.assertIn("does not answer", drive.next_step(("start", "load"), None))
+        for stage in drive.STAGES:
+            self.assertIn("The scanner reads as", drive.next_step(("start",), stage))
+
+    def test_a_scanner_that_cannot_be_reached_is_in_the_file_too(self):
+        class Gone(drive.Pretend):
+            def look(self):
+                raise OSError("no device")
+
+            def run(self, command, out, progress=None, cancelled=None):
+                raise OSError("no device")   # opening it: before any log
+        self.run_.driver = Gone()
+        self.assertIsNone(self.dying("state", "stage")["stage"]["stage"])
+        self.assertIn("could not be reached", self.run_.error)
+        result = self.dying("moves", "start")
+        self.assertEqual((result["runs"][-1]["result"], result["runs"][-1]["failed"], result["status"]), ("refused", "OSError", "part"))
+        held = self.packed()
+        self.assertTrue(any(name.endswith("-start/error.txt") for name in held))
+        self.assertIn("no device", held["report.md"])
+
+    def test_a_tester_closed_in_a_command_still_has_its_log(self):
+        self.drive("moves", "start")
+        seen = []
+
+        class Killed(drive.Pretend):
+            def run(self, command, out, progress=None, cancelled=None):
+                out.mkdir(parents=True)
+                (out / "usb-1-load.log").write_text("NOTE begun\n")
+                seen.append(json.loads(state.read_text()))   # what a tester killed here leaves on the disk
+                return {"result": "done", "text": "", "after": "loaded", "seconds": 0.0}
+        state = self.run_.folder / "state.json"
+        self.run_.driver = Killed()
+        self.drive("moves", "load")
+        self.assertEqual(seen[0]["results"]["moves"]["runs"][-1]["result"], "running")
+        state.write_text(json.dumps(seen[0]))
+        self.run_ = self.fresh()
+        self.run_.choose_scanner(0x1436)
+        result = self.run_.data["results"]["moves"]
+        self.assertEqual((result["runs"][-1]["result"], result["runs"][-1]["failed"], result["status"]), ("stopped", "closed", "check"))
+        self.assertNotIn("stage", result)   # to be read again
+        self.assertIn(f"{result['runs'][-1]['folder']}/usb-1-load.log", self.packed())
+
+    def test_small_copies_that_cannot_be_made_do_not_lose_the_scan(self):
+        with mock.patch.object(drive, "smalls", side_effect=OSError(28, "No space left on device")):
+            result = self.drive("moves", "start")
+        self.assertEqual(result["runs"][-1]["result"], "done")
+        self.assertIn("No space", result["runs"][-1]["small_error"])
+
+    def test_our_driver_dying_on_the_usb(self):
+        """drive.Real with a scanner that is gone in the first transfer of a start: optiscan/of135i.py writes its log and
+        its report and passes the error on."""
+        try:
+            import usb.core
+            from optiscan import of135i  # noqa: F401
+        except ImportError:
+            self.skipTest("no pyusb")
+
+        class Io:
+            model, step = models.OF135I, None
+
+            def open_like_vendor(self):
+                raise usb.core.USBError("Pipe error", errno=32)
+
+            def close(self):
+                pass
+        cold = {"001": 0x20, "101": 0xE8}
+        with mock.patch.object(drive.Real, "_open", lambda real: Io()), mock.patch("optiscan.of135i.read_state", lambda io: dict(cold)), \
+                mock.patch("optiscan.of135i.stage", lambda state: ("cold", "")):
+            self.run_.driver = drive.Real()
+            result = self.dying("moves", "start")
+        run = result["runs"][-1]
+        self.assertEqual((run["result"], run["failed"], run["after"]), ("stopped", "USBError", "cold"))
+        self.assertIn("Go on with Start the scanner", self.run_.error)
+        held = self.packed()
+        self.assertEqual(sorted(Path(n).suffix for n in held if n.startswith(run["folder"])), [".bulk", ".json", ".log", ".txt"])
+        self.assertNotIn(models.TRIAL_VARIABLE, os.environ)
+
+    def test_a_round_over_a_strip_dying_on_the_usb(self):
+        try:
+            from optiscan import sequence, strip135i  # noqa: F401
+        except ImportError:
+            self.skipTest("no pyusb or numpy")
+
+        class Io:
+            model = models.OF135I
+
+            def close(self):
+                pass
+
+        def dies(io, what, out, *more):   # in its second pass, with the first one's files written
+            (out / "preview").mkdir(parents=True)
+            (out / "preview" / "pass.raw").write_bytes(bytes(600))
+            (out / "usb-1-frames.log").write_text("NOTE begun\n")
+            (out / "strip.json").write_text('{"stopped": null}')
+            raise sequence.UsbFailed("USB error at 'pass': Pipe error")
+        self.drive("strip", "start")
+        self.drive("strip", "load")
+        with mock.patch.object(drive.Real, "_open", lambda real: Io()), mock.patch("optiscan.strip135i.run", dies), \
+                mock.patch.object(drive.Real, "look", lambda real: {"stage": "other", "why": "", "registers": {}}):
+            self.run_.driver = drive.Real()
+            result = self.dying("strip", "strip:preview")
+        self.assertEqual((result["runs"][-1]["result"], result["runs"][-1]["failed"], result["status"]), ("stopped", "UsbFailed", "check"))
+        held = {name.rpartition("/")[2] for name in self.packed() if name.startswith(result["runs"][-1]["folder"])}
+        self.assertEqual(held, {"strip.json", "usb-1-frames.log", "error.txt", "small.json"})   # and not the scan
 
     def test_the_file_holds_the_logs_and_small_copies_not_the_scans(self):
         for command in ("start", "load", "infrared", "quit"):
@@ -506,6 +651,425 @@ class TestOurDriverOnA135i(TesterCase):
         self.assertEqual(got[9], 13)
 
 
+class TestEveryTrial(TesterCase):
+    """Each trial of each model on the made-up scanners of the tester, by the button the page makes the main one."""
+
+    def begin_with(self, product):
+        self.system = Pretend(product, seconds=0)
+        self.run_ = self.fresh()
+        self.run_.choose_scanner(product)
+        self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        return self.run_
+
+    def drive(self, step, command):
+        self.run_.drive(step, command)
+        self.wait(self.run_)
+        self.assertEqual(self.run_.error, "")
+        return self.run_.data["results"][step]
+
+    def test_the_main_button_leads_through_every_step(self):
+        for product, before in ((0x1436, "cold"), (0x1825, "not started"), (0x181F, "not started")):
+            run = self.begin_with(product)
+            for step in [s for s in run.steps() if s.kind == "drive"]:
+                with self.subTest(product=hex(product), step=step.id):
+                    self.system.driver.stage = "cold, holder" if step.id in ("slotted", "stuck") else before
+                    result, pressed = self.drive(step.id, "stage"), []
+                    while result["status"] == "part":
+                        if step.id == "deep" and pressed == ["start", "load"]:   # switched off with the holder inside
+                            self.system.driver.stage = "cold, holder"
+                            self.drive(step.id, "stage")
+                        pressed.append(run.snapshot()["due"][step.id])
+                        self.assertIn(pressed[-1], step.commands)
+                        result = self.drive(step.id, pressed[-1])
+                        self.assertEqual(result["runs"][-1]["result"], "done")
+                    self.assertEqual(pressed, [] if step.commands == ("stage",) else [*step.commands] * step.rounds)
+                    if pressed:
+                        run.answer(step.id, False, "")
+            run.pack([])
+            self.wait(run)
+            self.assertEqual(run.error, "")
+            with zipfile.ZipFile(run.data["archive"]["path"]) as z:
+                held = {n.split("/", 1)[1] for n in z.namelist()}
+                report = next(z.read(n).decode() for n in z.namelist() if n.endswith("report.md"))
+            runs = [r for result in run.data["results"].values() for r in result.get("runs", [])]
+            self.assertEqual({r["command"] for r in runs}, {c for s in run.steps() for c in s.commands if c != "stage"})
+            for r in runs:   # the logs of every command, what a scan left small, never a scan
+                files = {n for n in held if n.startswith(r["folder"] + "/")}
+                self.assertTrue(any(n.endswith(".log") for n in files), r["folder"])
+                self.assertIn(r["folder"], report)
+                self.assertEqual(bool(drive.COMMANDS[r["command"]].room) and r["command"] != "scan8200:halt", any("/small-" in n for n in files), r["command"])
+            self.assertFalse([n for n in held if n.endswith(".raw") and "/small-" not in n])
+
+    def test_an_8300i_from_reading_to_the_longest_scan(self):
+        run = self.begin_with(0x181F)
+        self.assertEqual([(s.id, s.commands) for s in run.steps() if s.kind == "drive"], [
+            ("state", ("stage",)), ("begin", ("start8300",)), ("low", ("start8300", "scan8300:1200")), ("cancel", ("start8300", "scan8300:cancel")),
+            ("longer", ("start8300", "scan8300:exposure2", "scan8300:1200")), ("infraredlow", ("start8300", "scan8300:infrared1200")), ("plain", ("start8300", "scan8300:3600"))])
+        for step in [s for s in run.steps() if s.kind == "drive"][1:]:
+            self.assertIn("cut the power at once", " ".join(step.todo))
+        self.assertIn("on no recording", " ".join(run.step("cancel").todo))
+        self.assertEqual(self.drive("low", "scan8300:1200")["runs"][-1]["result"], "refused")   # not started
+        self.system.driver.stops = {"scan8300:1200"}
+        self.drive("low", "start8300")
+        run_ = self.drive("low", "scan8300:1200")["runs"][-1]
+        self.assertEqual((run_["result"], run_["after"]), ("stopped", "away"))
+        self.assertIn("switch the scanner off", run_["next"])   # nothing brings its carriage home
+
+    def test_what_is_said_after_a_command_that_did_not_go_through(self):
+        run = self.begin_with(0x1825)
+        self.drive("low", "start8200")
+        self.system.driver.stops = {"scan8200:1200"}
+        self.assertIn("Go on with Bring the carriage home in the step \"Bring the carriage home\"", self.drive("low", "scan8200:1200")["runs"][-1]["next"])
+        self.assertEqual(run.snapshot()["due"]["home"], "")   # its own state was not read yet
+        self.drive("home", "stage")
+        self.assertEqual(run.snapshot()["due"]["home"], "home8200")
+        self.assertEqual(self.drive("home", "home8200")["stage"]["stage"], "ready")
+        self.assertNotIn("next", run.data["results"]["home"]["runs"][-1])
+        self.assertIn("Wait ten seconds", drive.next_step(("home8200",), "moving"))
+        self.assertEqual(drive.due(("home8200",), [], "moving"), "")
+        # what the driver refused where the scanner stands is not asked for again; a load nobody pushed the holder in for is
+        self.assertIn("Bring the holder out", drive.way_on({"command": "scan:1200", "result": "refused"}, ("scan:1200", "quit"), "loaded"))
+        self.assertIn("Take the holder in", drive.way_on({"command": "load", "result": "refused"}, ("start", "load", "quit"), "started"))
+        said = drive.way_on({"command": "scan:7200", "result": "ended", "no_room": True}, ("start", "load", "scan:7200", "quit"), "scan stopped")
+        self.assertTrue(said.startswith("Free some space"))
+        self.assertIn("Go on with Bring the holder out", said)
+
+    def test_room_is_asked_for_a_scan_and_never_for_the_way_out(self):
+        run = self.begin_with(0x1436)
+        for command in ("start", "load"):
+            self.drive("ultra", command)
+        with mock.patch("tools.tester.run.shutil.disk_usage", return_value=mock.Mock(free=3 * 10**9)):
+            with self.assertRaises(Problem) as e:
+                run.drive("ultra", "scan:7200")
+            self.assertIn("Scan at 7200 dpi needs 5.6 GB of free disk space, and 3.0 GB are free. Nothing was sent", str(e.exception))
+        with mock.patch("tools.tester.run.shutil.disk_usage", return_value=mock.Mock(free=0)):
+            self.assertEqual(self.drive("ultra", "quit")["stage"]["stage"], "warm, holder")
+        for name, command in drive.COMMANDS.items():   # every scan has its room, nothing else has
+            self.assertEqual(command.room > 0, name.startswith(("scan", "again", "infrared", "strip")), name)
+
+    def test_a_full_disk_is_named_as_one(self):
+        run = self.begin_with(0x1436)
+        for command in ("start", "load"):
+            self.drive("low", command)
+        self.system.driver.fails = {"scan:1200": OSError(28, "No space left on device")}
+        run.drive("low", "scan:1200")
+        self.wait(run)
+        self.assertIn("The disk of this computer is full", run.error)
+        self.assertIn("Free some space on the disk first", run.error)
+        self.assertNotIn("does not know", run.error)
+
+    def test_the_page_has_what_it_draws(self):
+        run = self.begin_with(0x1436)
+        page = (ROOT / "tools/tester/static/tester.js").read_text(encoding="utf-8")
+        snapshot = run.snapshot()
+        for key in ("due", "asks", "scans", "stoppable", "command_names", "stages"):
+            self.assertIn(key, snapshot)
+            self.assertIn(f"state.{key}", page)
+        self.assertEqual(set(snapshot["due"]), {s.id for s in run.steps() if s.kind == "drive"})
+        for stage in {at for places in drive.starts().values() for at in places}:
+            self.assertIn(stage, snapshot["stages"])
+
+
+class TestOnOurOwnDrivers(TesterCase):
+    """drive.Real over the made-up scanners of the drivers' own tests: what the tester sends, and what it does not."""
+
+    def setUp(self):
+        try:   # the tester for Windows is built and tested without pyusb and numpy
+            import numpy as np
+            import test_driver135i
+            import test_driver8200i
+            import test_of8300i
+        except ImportError as e:
+            self.skipTest(f"no {e.name}")
+        super().setUp()
+
+        class Unit(test_driver135i.Unit):
+            """The made-up 135i, at 1200 dpi too: a third of the pixels, and the status of a whole scan of the vendor's on its way home."""
+
+            def narrow(self):
+                return self.regs[0x2C] << 8 | self.regs[0x2D] == 400
+
+            def bulk_in(self, length, timeout_ms=None):
+                every = 3 if self.narrow() else 1
+                return np.frombuffer(super().bulk_in(length * every, timeout_ms), "<u2").reshape(-1, 3)[::every].tobytes()
+
+            def status(self):
+                return super().status() | (0x20 if self.returning and not self.cut and self.narrow() else 0)
+
+            @property
+            def sent(self):
+                return self.written
+
+        self.Unit, self.Hand, self.Hand8300i = Unit, test_driver8200i.FakeScanner, test_of8300i.Fake8300i
+        for windows in (test_driver8200i.d.WINDOWS, test_of8300i.OF.windows):
+            short = mock.patch.dict(windows, {dpi: w._replace(lines=48) for dpi, w in windows.items()})
+            short.start()
+            self.addCleanup(short.stop)
+        low = mock.patch.object(drive, "_low", lambda folder: False)
+        low.start()
+        self.addCleanup(low.stop)
+
+    def real(self, io):
+        """The tester's driver on `io`; the person pushes the holder in when asked to."""
+        real = drive.Real(io.sleep, io.clock)
+        real._open = lambda: io
+
+        def hand(io):
+            if real.asks:
+                if io.holder:
+                    io.take()
+                io.push()
+        io.hand = hand
+        return real
+
+    def at(self, stage):
+        """(a made-up 135i that reads as `stage`, the tester's driver on it)."""
+        io = self.Unit(-3090 if stage == "cold, holder" else None)
+        real, folder = self.real(io), self.home / f"at-{time.time_ns()}"
+        for command in {"started": ("start",), "loaded": ("start", "load"), "after scan": ("start", "load", "scan:1200"),
+                        "ejected": ("start", "load", "scan:1200", "eject")}.get(stage, ()):
+            self.assertEqual(real.run(command, folder / command)["result"], "done")
+        self.assertEqual(real.look()["stage"], stage)
+        return io, real
+
+    def by_hand(self, command):
+        """The same for a by-hand scanner, at a stage the command starts from."""
+        kind = self.Hand if "8200" in command else self.Hand8300i
+        io = kind(started=drive.COMMANDS[command].scan is not None or command == "restart8200")
+        real = self.real(io)
+        if command == "home8200":
+            io = kind(started=True)
+            io.sensor, real = 0.5, self.real(io)
+            self.assertEqual(real.run("scan8200:halt", self.home / "halt")["after"], "away")
+        return io, real
+
+    def test_every_command_opens_what_the_driver_says_it_needs(self):
+        from optiscan import of135i
+        for name, c in drive.COMMANDS.items():
+            opened = drive.opens(name).split(",")
+            self.assertTrue(set(opened) <= set(models.STEPS), name)
+            self.assertEqual({models.step_model(step) for step in opened}, {"8200i" if "8200" in name else "8300i" if "8300" in name else "135i"})
+            if not drive.by_hand(name):
+                self.assertEqual(set(opened), {*of135i.steps_needed(c.step, c.at or None, c.dpi), *c.more}, name)
+            self.assertEqual({"again", "reload", "ultra"} & set(opened), {"again:1200": {"again"}, "again:preview": {"again"}, "reload": {"reload"}, "scan:7200": {"ultra"}}.get(name, set()))
+
+    def test_a_command_whose_step_is_not_opened_sends_nothing(self):
+        stands = {}
+        for name, c in drive.COMMANDS.items():
+            if drive.by_hand(name):
+                io, real = self.by_hand(name)
+            else:
+                stage = c.at or {"start": "cold", "load": "started", "out": "cold, holder", "eject": "loaded", "quit": "loaded"}.get(c.step, "loaded")
+                io, real = stands[stage] = stands.get(stage) or self.at(stage)
+            for step in drive.opens(name).split(","):
+                with self.subTest(name, without=step):
+                    others = ",".join(s for s in models.STEPS if s != step)
+                    before = len(io.sent)
+                    with mock.patch.object(drive, "opens", lambda command: others):
+                        r = real.run(name, self.home / f"{name}-{step}".replace(":", "-"))
+                    self.assertEqual((r["result"], len(io.sent)), ("refused", before), r["text"])
+                    if name != "again:preview" or step != "again":   # the editor's driver says it in the words of its page
+                        self.assertIn(f"`{step}` has not run", r["text"])
+        self.assertNotIn(models.TRIAL_VARIABLE, os.environ)
+
+    def test_a_command_of_another_model_or_another_place_sends_nothing(self):
+        cold = self.at("cold")
+        for name in drive.COMMANDS:
+            if drive.by_hand(name):
+                self.assertIn("not for an OpticFilm 135i", cold[1].run(name, self.home / "x")["text"])
+        for io, theirs in ((self.Hand(started=True), "8200"), (self.Hand8300i(started=True), "8300")):
+            for name in drive.COMMANDS:
+                if theirs not in name:
+                    self.assertIn("not for an", self.real(io).run(name, self.home / "x")["text"])
+            self.assertEqual(io.sent, [])
+        io, real = self.at("loaded")
+        before = len(io.sent)
+        for name in ("again:1200", "again:preview", "reload"):   # the driver would go on from here, as another trial
+            r = real.run(name, self.home / "y")
+            self.assertEqual((r["result"], len(io.sent)), ("refused", before))
+            self.assertIn("reads as \"loaded\"; this starts from", r["text"])
+        io = self.Hand(started=True)
+        self.assertIn("this starts from away or moving", self.real(io).run("home8200", self.home / "z")["text"])
+        self.assertEqual(io.sent, [])
+        plain = self.Unit()
+        plain.model = models.OF135    # which is not asked for a permission by the driver
+        self.assertEqual(self.real(plain).run("start", self.home / "o")["result"], "refused")
+        self.assertEqual(plain.sent, [])
+
+    def through(self, product, step, io, real):
+        """The step from its first button to its last, on the tester's page. Returns its runs."""
+        self.system = Pretend(product, seconds=0)
+        self.run_ = Run(self.system, self.home / step, self.home, off_seconds=0, driver=real)
+        self.run_.choose_scanner(product)
+        self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        command, pressed = "stage", []
+        while command and len(pressed) < 12:
+            self.run_.drive(step, command)
+            self.wait(self.run_, 60)
+            self.assertEqual(self.run_.error, "")
+            result = self.run_.data["results"][step]
+            if result["status"] == "check":
+                break
+            command = self.run_.snapshot()["due"][step]
+            pressed.append(command)
+        self.assertEqual([(r["command"], r["result"]) for r in result["runs"]], [(c, "done") for c in pressed])
+        self.assertEqual(result["status"], "check")
+        return result["runs"]
+
+    def test_the_new_trials_of_a_135i(self):
+        for step, holder in (("twice", None), ("stopagain", None), ("next", None), ("previews", None), ("slotted", -3090)):
+            with self.subTest(step):
+                io = self.Unit(holder)
+                runs = self.through(0x1436, step, io, self.real(io))
+                self.assertEqual(tuple(r["command"] for r in runs), next(s.commands for s in plan.trials(plan.model(0x1436)) if s.id == step))
+                self.assertEqual((io.step, io.where()), (None, -3090))   # the gate is closed, the holder is at the slot
+        self.assertNotIn(models.TRIAL_VARIABLE, os.environ)
+
+    def test_the_state_of_an_8300i_is_shown_with_what_it_answers(self):
+        for answers in (True, False):
+            io = self.Hand8300i(answers=answers)
+            seen = self.real(io).look()
+            self.assertEqual((seen["stage"], seen["registers"]["product"], "index18" in seen["registers"], io.sent), ("not started", "181f", answers, []))
+
+    def test_a_holder_deep_inside_comes_out(self):
+        io, real = self.at("loaded")
+        io.switched()
+        real = self.real(io)
+        self.assertEqual(real.look()["stage"], "cold, holder")
+        for n in range(10):
+            if io.where() <= -3090:
+                break
+            self.assertEqual(real.run("out", self.home / f"out{n}")["result"], "done")
+        self.assertEqual(io.where(), -3090)
+
+    def test_the_new_trials_of_an_8200i_and_an_8300i(self):
+        for product, kind, steps in ((0x1825, self.Hand, ("restart", "middle", "longer", "home", "infraredlow")),
+                                     (0x181F, self.Hand8300i, ("begin", "low", "cancel", "longer", "infraredlow", "plain"))):
+            for step in steps:
+                with self.subTest(product=hex(product), step=step):
+                    io = kind()
+                    io.sensor = 0.5 if step == "home" else io.sensor   # the one step of the dark lines leaves it, as on both owners' scanners
+                    runs = self.through(product, step, io, self.real(io))
+                    self.assertEqual(tuple(r["command"] for r in runs), next(s.commands for s in plan.trials(plan.model(product)) if s.id == step))
+                    self.assertEqual((runs[-1]["after"], io.step), ("ready", None))
+                    if step == "home":
+                        self.assertEqual([r["after"] for r in runs], ["ready", "away", "ready", "ready"])
+                        self.assertEqual(runs[1]["text"], drive.HALTED)
+
+    def test_the_tester_sends_what_the_application_sends(self):
+        from optiscan import driver, editor8200i, moves
+        for name, value in (("select", moves.DEFAULT), ("percent", moves.FAST_PERCENT)):   # as app/server.py sets them
+            self.enterContext(mock.patch.object(moves, name, value))
+        mine, real = self.at("loaded")
+        for command in ("strip:preview", "eject", "reload", "again:preview"):
+            if command == "again:preview":
+                self.assertEqual(real.run("strip:preview", self.home / "second")["result"], "done")
+            self.assertEqual(real.run(command, self.home / command.replace(":", "-"))["result"], "done")
+        with mock.patch.dict(os.environ, {models.TRIAL_VARIABLE: "start,load,preview,frames,eject,quit,again,reload"}):
+            io = self.Unit()
+            app = driver.Driver(open_io=lambda: io, app_running=lambda: False, sleep=io.sleep, clock=io.clock)
+            app.connect()
+            app.log_dir = self.home / "app"
+            app.start()
+            io.hand = lambda io: io.push() if not io.holder else None
+            app.load(5)
+
+            def preview(name):
+                app.strip_preview(self.home / name)
+                app.strip_home()
+            preview("a")
+            app.eject()
+            asked = []
+            app._report = lambda e: asked.append(e) if e.get("event") == "waiting" else None
+            io.hand = lambda io: (io.take(), io.push()) if asked else None
+            app.load(5, after_eject=True)
+            preview("b")
+            preview("c")
+        self.assertEqual(mine.written, io.written)
+
+        for name, options in (("scan8200:1200", {}), ("scan8200:1800", {}), ("scan8200:exposure2", {"exposure": 2}), ("scan8200:infrared1200", {"infrared": True}),
+                              ("scan8300:1200", {}), ("scan8300:exposure2", {"exposure": 2}), ("scan8300:infrared1200", {"infrared": True}), ("scan8300:3600", {})):
+            with self.subTest(name):
+                kind, key = (self.Hand, "8200i") if "8200" in name else (self.Hand8300i, "8300i")
+                mine, io = kind(), kind()
+                real = self.real(mine)
+                self.assertEqual([real.run(c, self.home / f"mine-{c}-{name}".replace(":", "-"))["result"] for c in (f"start{name[4:8]}", name)], ["done"] * 2)
+                with mock.patch.dict(os.environ, {models.TRIAL_VARIABLE: f"{key}-start,{key}-scan,{key}-infrared"}):
+                    app = editor8200i.Driver8200i(open_io=lambda: io, app_running=lambda: False, sleep=io.sleep, clock=io.clock)
+                    app.connect()
+                    app.log_dir = self.home / f"app-{name}".replace(":", "-")
+                    app.start()
+                    app.frame(drive.COMMANDS[name].scan["dpi"], **options)
+                self.assertEqual(mine.sent, io.sent)
+
+    def test_what_a_command_asks_the_driver_for(self):
+        """The scans too large to be made here."""
+        asked = []
+
+        class Asked:
+            start = eject = quit = out_ = None
+
+            def __init__(self, io, out, sleep, clock, say):
+                pass
+
+            def scan(self, dpi, on_data, infrared=False, cancelled=None, stop_at=None):
+                asked.append((dpi, infrared, stop_at, os.environ[models.TRIAL_VARIABLE], cancelled()))
+                return {"cancelled": "ended at the person's wish" if cancelled() else "", "stage_after": "scan stopped"}
+        real = self.real(self.Unit())
+        with mock.patch("optiscan.of135i.Run", Asked):
+            for name in ("scan:3600", "scan:cancel", "infrared"):
+                self.assertEqual(real.run(name, self.home)["result"], "done")
+            with mock.patch.object(drive, "_low", lambda folder: True):   # the disk fills while the scan comes in
+                r = real.run("scan:7200", self.home)
+        self.assertEqual(asked, [(3600, False, None, "scan", False), (3600, False, drive.STOP_AT, "scan", False), (3600, True, None, "infrared", False),
+                                 (7200, False, None, "scan,ultra", True)])
+        self.assertEqual((r["result"], r["text"], r["no_room"]), ("ended", drive.FULL, True))
+        with mock.patch("optiscan.strip135i.run", return_value={"cancelled": "ended on purpose", "stage_after": "scan stopped"}):
+            self.assertEqual([real.run(c, self.home).get("no_room", False) for c in ("strip:cancel", "strip:six")], [False, True])
+
+    def test_a_disk_that_fills_and_a_cable_that_is_pulled(self):
+        io = self.Hand(started=True)
+        written = mock.patch("optiscan.driver8200i.written", side_effect=driver_full())
+        with written:
+            r = self.real(io).run("scan8200:1200", self.home / "full")
+        self.assertEqual((r["result"], r["text"], r["no_room"], r["after"]), ("ended", drive.FULL, True, "ready"))
+        with mock.patch("optiscan.driver8200i.room_problem", return_value="not enough room on the disk for this scan"):
+            self.assertTrue(self.real(io).run("scan8200:1200", self.home / "none")["no_room"])
+        io.gone_after = 0
+        self.system = Pretend(0x1825, seconds=0)
+        self.run_ = Run(self.system, self.home / "gone", self.home, off_seconds=0, driver=self.real(io))
+        self.run_.choose_scanner(0x1825)
+        self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        self.run_.drive("low", "scan8200:1200")
+        self.wait(self.run_)
+        run = self.run_.data["results"]["low"]["runs"][-1]
+        self.assertEqual(run["result"], "stopped")
+        self.assertIn("The scanner does not answer now. Check its cable.", run["next"])
+
+    def test_a_stop_while_the_holder_is_waited_for(self):
+        io, real = self.at("started")
+        io.hand, before = None, len(io.sent)
+        r = real.run("load", self.home / "wait", cancelled=lambda: True)
+        self.assertEqual((r["result"], len(io.sent)), ("refused", before))
+        self.assertIn("cancelled", r["text"])
+        self.assertIn("Go on with Take the holder in", drive.way_on({"command": "load", **r}, ("start", "load", "quit"), "started"))
+        real = self.real(io)
+        push, pressed = io.hand, []
+
+        def hand(io):   # a button of the scanner pressed meanwhile: let pass, as the application does
+            if real.asks and not pressed:
+                pressed.append(io.bytes.append(0x48))
+            else:
+                push(io)
+        io.hand = hand
+        self.assertEqual(real.run("load", self.home / "button")["result"], "done")
+
+
+def driver_full():
+    from optiscan.driver import DiskFull
+    return DiskFull("cancelled; the disk is full (No space left on device)")
+
+
 class TestThe8200i(TesterCase):
     """The trials on a made-up 8200i, and the recordings still wanted of one."""
 
@@ -524,7 +1088,7 @@ class TestThe8200i(TesterCase):
     def test_the_trials(self):
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
         steps = [s for s in self.run_.steps() if s.kind == "drive"]
-        self.assertEqual([s.id for s in steps], ["state", "preview", "low", "cancel", "plain", "infrared"])
+        self.assertEqual([s.id for s in steps], ["state", "preview", "low", "cancel", "plain", "infrared", "restart", "middle", "longer", "home", "infraredlow"])
         for s in steps:
             for c in s.commands:
                 self.assertTrue(c == "stage" or ("8200" in c and c in drive.NAMES and drive.GATE[c] in models.STEPS), c)

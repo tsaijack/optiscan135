@@ -14,6 +14,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import scanner  # noqa: E402
+import joins  # noqa: E402
+import livepicture  # noqa: E402
+import simulated  # noqa: E402
 from optiscan import driver, frames, framescan, models, session  # noqa: E402
 
 LINES = 400
@@ -73,7 +76,7 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def simulated(self, seconds=0.5, load=0.05):
-        return scanner.Station(lambda report: scanner.SimulatedDriver(self.dir / "stored.raw", report, seconds, load), self.scans)
+        return scanner.Station(lambda report: simulated.SimulatedDriver(self.dir / "stored.raw", report, seconds, load), self.scans)
 
 
 class Order(Base):
@@ -221,7 +224,7 @@ class Order(Base):
     def test_a_model_that_is_only_read_says_so_and_stays_connected_with_its_name(self):
         """An OpticFilm 135i answers `status` and nothing is written to it (optiscan/models.py): the page keeps the
         connection and the name of the scanner (its label hangs on "model" of the snapshot alone), and says why."""
-        class ReadOnly(scanner.SimulatedDriver):
+        class ReadOnly(simulated.SimulatedDriver):
             MODEL = models.OF135I.name
 
             def start(self):
@@ -313,9 +316,9 @@ class Scanning(Base):
         for button in (station.connect, station.start, station.load):
             button(); wait(station)
         station.scan(OPTS); s = wait(station)
-        k = scanner.strip_step(300)
+        k = livepicture.strip_step(300)
         first, rows = station.strip_rows(0)
-        expected = self.data[::k, ::scanner.STRIP_PIXELS]
+        expected = self.data[::k, ::livepicture.STRIP_PIXELS]
         self.assertEqual((first, rows.shape), (0, expected.shape))
         self.assertTrue((rows == expected).all())
         self.assertEqual(s["pass"]["rows"], len(expected))
@@ -373,10 +376,10 @@ class Scanning(Base):
         self.assertEqual(s["pass"]["line_pixels"], 2 * frames.WIDTH if ultra else frames.WIDTH)
         self.assertIsNone(s["error"])
         self.assertEqual((s["pass"]["got"], s["pass"]["total"]), (n, n))
-        k = scanner.strip_step(3600)
+        k = livepicture.strip_step(3600)
         first, rows = station.strip_rows(0)
-        self.assertEqual(rows.shape, (len(range(0, n, k)), scanner.STRIP_WIDTH, 3))
-        pair = (data[0, :: 2 * scanner.STRIP_PIXELS].astype(int) + data[0, 1 :: 2 * scanner.STRIP_PIXELS]) // 2
+        self.assertEqual(rows.shape, (len(range(0, n, k)), livepicture.STRIP_WIDTH, 3))
+        pair = (data[0, :: 2 * livepicture.STRIP_PIXELS].astype(int) + data[0, 1 :: 2 * livepicture.STRIP_PIXELS]) // 2
         self.assertTrue((rows[0] == pair).all())
         about = __import__("json").loads(Path(s["last_scan"], "scan.json").read_text())
         self.assertEqual((about["sensor_speed"], about["averaged"]), (1, not ultra))
@@ -566,7 +569,7 @@ class CancelKept(Base):
         self.assertEqual(station._driver.state, "started")
 
     def test_a_cancelled_pass_that_ends_at_home_still_ejects(self):
-        class Strict(scanner.SimulatedDriver):
+        class Strict(simulated.SimulatedDriver):
             def eject(self):
                 if self._cancel.is_set():
                     raise driver.Refused("cancelled")
@@ -589,7 +592,10 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class FrameByFrame(Base):
+class Frames(Base):
+    """A station with three frames of a preview. No tests of its own: other files build on it (a class with tests that
+    is inherited runs them again)."""
+
     FRAMES = [{"number": 1, "first_line": 100, "lines": 50, "window": [110, 140, 900, 4400], "advised": 3, "seconds": 1, "sweep": [3, 6], "pixels": [900, 4400]},
               {"number": 2, "first_line": 200, "lines": 60, "window": [210, 250, 900, 4400], "advised": 2, "seconds": 1, "sweep": [2], "pixels": [900, 4400]},
               {"number": 3, "first_line": 300, "lines": 40, "window": [310, 330, 900, 4400], "advised": 3, "seconds": 1, "sweep": [3, 6, 12], "pixels": [900, 4400]}]
@@ -611,6 +617,25 @@ class FrameByFrame(Base):
             button(); wait(station)
         return station
 
+    def previewed(self):
+        """A station whose preview left the holder at the far end (line 380 of the stored pass)."""
+        station = self.station()
+        station._driver.far_position = 380
+        station.scan(OPTS); s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertIn("far end", s["message"])
+        self.assertEqual(station._driver.strip_position, 380)
+        self.assertTrue(station._driver.strip_open)
+        return station
+
+    def spied(self, station) -> list:
+        """The passes of every strip_frames call of the station's driver, as they are made."""
+        calls, frames_ = [], station._driver.strip_frames
+        station._driver.strip_frames = lambda out, passes, **more: calls.append(passes) or frames_(out, passes, **more)
+        return calls
+
+
+class FrameByFrame(Frames):
     def test_the_frames_land_at_their_lines_of_one_pass(self):
         station = self.station()
         self.assertTrue(station.scan_frames({"name": "preview", "exposures": [3, 0, 2], "mirror": True}))
@@ -630,27 +655,10 @@ class FrameByFrame(Base):
         self.assertEqual((about["dpi"], about["mirror"], about["frames"]), (3600, True, [{"number": 1, "exposure": 3, "passes": [3], "window": [110, 140, 900, 4400]},
                                                                                 {"number": 3, "exposure": 2, "passes": [2], "window": [310, 330, 900, 4400]}]))
         self.assertFalse(list(out.glob("frame-*.raw")))
-        k = scanner.strip_step(3600)
+        k = livepicture.strip_step(3600)
         first, rows = station.strip_rows(0)
         self.assertTrue((rows[: -(-100 // k)] == 0).all())
-        self.assertTrue((rows[-(-100 // k)] == self.data[-(-100 // k) * k, :: scanner.STRIP_PIXELS]).all())
-
-    def previewed(self):
-        """A station whose preview left the holder at the far end (line 380 of the stored pass)."""
-        station = self.station()
-        station._driver.far_position = 380
-        station.scan(OPTS); s = wait(station)
-        self.assertIsNone(s["error"])
-        self.assertIn("far end", s["message"])
-        self.assertEqual(station._driver.strip_position, 380)
-        self.assertTrue(station._driver.strip_open)
-        return station
-
-    def spied(self, station) -> list:
-        """The passes of every strip_frames call of the station's driver, as they are made."""
-        calls, frames_ = [], station._driver.strip_frames
-        station._driver.strip_frames = lambda out, passes, **more: calls.append(passes) or frames_(out, passes, **more)
-        return calls
+        self.assertTrue((rows[-(-100 // k)] == self.data[-(-100 // k) * k, :: livepicture.STRIP_PIXELS]).all())
 
     def test_after_a_preview_the_frames_are_scanned_from_the_far_end(self):
         json = __import__("json")
@@ -1232,15 +1240,15 @@ class Activity(Base):
 
     def test_strip_changes_is_one_span_after_a_revision(self):
         station = self.simulated()
-        station._rows = [np.full((scanner.STRIP_WIDTH, 3), 7000, dtype="<u2") for _ in range(10)]
-        station._fine = [np.full((scanner.FINE_WIDTH, 3), 7000, dtype="<u2") for _ in range(40)]
+        station._rows = [np.full((livepicture.STRIP_WIDTH, 3), 7000, dtype="<u2") for _ in range(10)]
+        station._fine = [np.full((livepicture.FINE_WIDTH, 3), 7000, dtype="<u2") for _ in range(40)]
         station._revision, station._changes = 2, {"coarse": [(1, 2, 4), (2, 6, 8)], "fine": [(1, 8, 16), (2, 24, 32)]}
         revision, first, rows = station.strip_changes(0)
-        self.assertEqual((revision, first, rows.shape), (2, 2, (6, scanner.STRIP_WIDTH, 3)))
+        self.assertEqual((revision, first, rows.shape), (2, 2, (6, livepicture.STRIP_WIDTH, 3)))
         revision, first, rows = station.strip_changes(1)
-        self.assertEqual((revision, first, rows.shape), (2, 6, (2, scanner.STRIP_WIDTH, 3)))
+        self.assertEqual((revision, first, rows.shape), (2, 6, (2, livepicture.STRIP_WIDTH, 3)))
         revision, first, rows = station.strip_changes(1, True)
-        self.assertEqual((revision, first, rows.shape), (2, 24, (8, scanner.FINE_WIDTH, 3)))
+        self.assertEqual((revision, first, rows.shape), (2, 24, (8, livepicture.FINE_WIDTH, 3)))
         revision, _, rows = station.strip_changes(2)
         self.assertEqual((revision, len(rows)), (2, 0))
         self.assertEqual(station.strip_view(0)[2], 2)
@@ -1261,14 +1269,14 @@ class Activity(Base):
         # a later pass of a frame lies some lines off the first; the live picture puts it where its picture matches
         # (the author, 2026-12-13: the blue pass of OptiScan stood beside the frame)
         rng = np.random.default_rng(1)
-        base = [rng.integers(1000, 60000, (scanner.FINE_WIDTH, 3)).astype("<u2") for _ in range(400)]
+        base = [rng.integers(1000, 60000, (livepicture.FINE_WIDTH, 3)).astype("<u2") for _ in range(400)]
         for shift in (-9, 0, 7):
             numbers = list(range(150, 210))
             held = [(numbers, [(base[n + shift] // 2).astype("<u2") for n in numbers], [], [])]  # another exposure: half the light
             align = {"held": held, "colour": 2, "reach": 30}
-            self.assertEqual(scanner.place_shift(align, base), shift)
-        noise = [(numbers, [rng.integers(1000, 60000, (scanner.FINE_WIDTH, 3)).astype("<u2") for _ in numbers], [], [])]
-        self.assertEqual(scanner.place_shift({"held": noise, "colour": 1, "reach": 30}, base), 0)  # nothing matches: as planned
+            self.assertEqual(livepicture.place_shift(align, base), shift)
+        noise = [(numbers, [rng.integers(1000, 60000, (livepicture.FINE_WIDTH, 3)).astype("<u2") for _ in numbers], [], [])]
+        self.assertEqual(livepicture.place_shift({"held": noise, "colour": 1, "reach": 30}, base), 0)  # nothing matches: as planned
 
 
 class StoppedInside(Base):
@@ -1353,7 +1361,7 @@ class JoinedWidth(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 out = Path(d)
                 np.zeros((4, width, 3), "<u2").tofile(out / "part-1.raw")
-                scanner.join_frames(out, [{"first_line": 10, "window": [0, 1, 0, 1]}], width=width)
+                joins.join_frames(out, [{"first_line": 10, "window": [0, 1, 0, 1]}], width=width)
                 self.assertEqual(frames.pass_width(out / "pass.raw"), width)
                 self.assertEqual((out / "pass.raw").stat().st_size, session.pass_lines(frames.DPI) * width * 6)
 
@@ -1362,7 +1370,7 @@ class JoinedWidth(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out, whole = Path(d), session.pass_lines(frames.DPI)
             np.full((6, frames.WIDTH, 3), 7, "<u2").tofile(out / "part-1.raw")
-            scanner.join_frames(out, [{"first_line": whole - 4, "window": [0, 1, 0, 1]}])
+            joins.join_frames(out, [{"first_line": whole - 4, "window": [0, 1, 0, 1]}])
             self.assertEqual((out / "pass.raw").stat().st_size, whole * frames.WIDTH * 6)
             got = np.memmap(out / "pass.raw", dtype="<u2", mode="r").reshape(whole, frames.WIDTH, 3)
             self.assertTrue((got[whole - 4:] == 7).all() and not got[whole - 5].any())
@@ -1395,7 +1403,7 @@ class Placement(unittest.TestCase):
         at = 2405
         for late in (-114, 5, 77, 0):
             part = film[at - late : at - late + 1800]  # line i of the part shows line at + i - late of the film
-            self.assertEqual(scanner.late_by_preview(part, preview, at), late)
+            self.assertEqual(joins.late_by_preview(part, preview, at), late)
 
     def test_ultra_is_thinned_to_3600_first(self):
         film = self.film(8400)
@@ -1403,9 +1411,9 @@ class Placement(unittest.TestCase):
         at, late = 2405, -101
         part = film[at - late : at - late + 1800]
         wide = np.repeat(np.repeat(part, 2, axis=0), 2, axis=1)  # 7200 lines, 10368 pixels of a line of 5184
-        self.assertEqual(scanner.late_by_preview(wide, preview, at, per=2), late)
+        self.assertEqual(joins.late_by_preview(wide, preview, at, per=2), late)
         f = {"first_line": 2 * at, "window": [0, 1, 0, 1]}
-        self.assertEqual(scanner.preview_place(wide, preview, f, ultra=True), 2 * (at - late))
+        self.assertEqual(joins.preview_place(wide, preview, f, ultra=True), 2 * (at - late))
 
     def test_the_place_is_in_the_lines_of_the_cut(self):
         """The plan puts the cut 98 lines before 12 x the preview's window: a part sent to first_line (of the cut's
@@ -1415,20 +1423,20 @@ class Placement(unittest.TestCase):
         at, late, off = 2405, -16, -98
         part = film[at - off - late : at - off - late + 1800]
         f = {"first_line": at, "window": [3000, 4000, 0, 1], "cut": [3000 + off, 4000 + off, 0, 1]}
-        self.assertEqual(scanner.preview_place(part, preview, f), at - late)
-        self.assertEqual(scanner.preview_place(self.film(1800)[::-1].copy(), preview, f), at)  # nothing matches: where it was sent
+        self.assertEqual(joins.preview_place(part, preview, f), at - late)
+        self.assertEqual(joins.preview_place(self.film(1800)[::-1].copy(), preview, f), at)  # nothing matches: where it was sent
 
     def test_a_match_at_the_end_of_the_reach_is_no_place(self):
         film = self.film(8400, smooth=True)
         preview = self.preview_of(film)
         at = 2405
         part = film[at - 480 : at - 480 + 2400]  # 480 lines late, past the reach of 384
-        self.assertEqual(scanner.late_by_preview(part, preview, at), 0)
-        self.assertEqual(scanner.late_by_preview(part, preview, at, reach=45), 480)
+        self.assertEqual(joins.late_by_preview(part, preview, at), 0)
+        self.assertEqual(joins.late_by_preview(part, preview, at, reach=45), 480)
         before = film[:6000]
         part = film[at - 40 : at - 40 + 600]
-        self.assertEqual(scanner.late_lines(part, before, at), 0)  # reach 24
-        self.assertEqual(scanner.late_lines(part, before, at, reach=48), 40)
+        self.assertEqual(joins.late_lines(part, before, at), 0)  # reach 24
+        self.assertEqual(joins.late_lines(part, before, at, reach=48), 40)
 
     def test_frames_placed_by_the_preview_are_not_moved_against_the_pass_before(self):
         whole = session.pass_lines(300)
@@ -1444,5 +1452,5 @@ class Placement(unittest.TestCase):
             part[:, 1100 : 1100 + self.PIXELS] = film[1000 - 10 : 1300 - 10]  # 10 lines late against the pass before
             for placed, late in ((False, 10), (True, 0)):
                 part.tofile(out / "part-1.raw")
-                got = scanner.join_preview(out, [{"first_line": 1000}], base, [[0, 1, 0, 1]], placed=placed)
+                got = joins.join_preview(out, [{"first_line": 1000}], base, [[0, 1, 0, 1]], placed=placed)
                 self.assertEqual(got, [late])

@@ -85,6 +85,12 @@ def shift(dpi: int = DPI) -> tuple:
     return tuple(s * dpi // DPI for s in SHIFT)
 
 
+def last_line(lines: int, dpi: int = DPI) -> int:
+    """Where a window of a pass of `lines` lines may end: the last lines of a pass have no red and no green of their own
+    any more (these come `shift` lines later)."""
+    return lines - max(shift(dpi))
+
+
 PREVIEW_LATE = -8.1  # lines of 300 dpi; nine previews of 2026-12-11..13 against 3600 passes of the same load
 
 
@@ -130,12 +136,14 @@ def _edges(level, first: int, last: int, reach: int) -> tuple[int, int]:
     return start, end
 
 
-def find_windows(samples, dpi: int = DPI, width: int = WIDTH) -> list[tuple[int, int, int, int]]:
+def find_windows(samples, dpi: int = DPI, width: int = WIDTH, film: tuple | None = None) -> list[tuple[int, int, int, int]]:
     """(first line, line after the last, first pixel, pixel after the last) of
-    each window that lies within the data, lines counted after the colour shift."""
+    each window that lies within the data, lines counted after the colour shift.
+    `film`: the pixels between which the film lies in the holder of the model
+    that made the pass (models.Profile.across); the 135's when not said."""
     lines = line_count(samples, width)
     k = _across(width)
-    a, b = ACROSS[0] * k, ACROSS[1] * k
+    a, b = (v * k for v in film or ACROSS)
     lag, reach = shift(dpi), SEARCH_LINES * dpi // DPI
     inset, step = 300 * dpi // DPI, max(1, 64 * dpi // DPI)
 

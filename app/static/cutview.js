@@ -131,8 +131,20 @@ let sharpBox = null;
 // when it is whole, so that what is on the screen (the small picture of a frame just chosen, the picture of before
 // of a frame cut again) stays until then. It waits for the sharp part of the view: the two rendered together took
 // twice as long each.
-const SMALL = 480;
+const SMALL = 960;
 let softWant = "", bigUrl = "", bigBusy = false;
+const smallOf = (n) => `/api/frame/${n}/thumb.jpg?size=${SMALL}&v=${stamp}`;
+// The frames on either side, small, once the one looked at is whole: the server and the browser keep them, and the next
+// frame is there at the click.
+const ahead = new Map();
+function warm() {
+  for (const n of [frame + 1, frame - 1]) {
+    const url = smallOf(n);
+    if (ahead.get(n) === url || !document.querySelector(`#strip-box .win[data-n="${n}"]`)) continue;
+    ahead.set(n, url);
+    new Image().src = url;
+  }
+}
 function wantBig() {
   const url = softWant;
   if (!url || bigUrl === url) return;
@@ -143,10 +155,10 @@ function wantBig() {
   img.src = url;
 }
 // The mark that a picture is on its way: the preview of a frame just chosen or turned, or the sharp picture of the view.
-let softBusy = false, sharpBusy = false;
+let softBusy = false, sharpBusy = false, coming = false;  // coming: another frame's first picture is loaded aside, the last frame stays on the screen
 function busy() {
-  view.classList.toggle("busy", softBusy || sharpBusy || bigBusy);
-  $("cut-view-note").textContent = softBusy ? "Loading…" : sharpBusy ? "Full size…" : bigBusy ? "Loading…" : "";
+  view.classList.toggle("busy", coming || softBusy || sharpBusy || bigBusy);
+  $("cut-view-note").textContent = coming || softBusy ? "Loading…" : sharpBusy ? "Full size…" : bigBusy ? "Loading…" : "";
 }
 // The soft picture has come: it is shown, a sharp one of the cut before it goes, and the sharp one of this is asked for
 // (not before: the two renders together took twice as long each).
@@ -155,6 +167,7 @@ soft.addEventListener("load", () => {
   if (soft.getAttribute("src") === softWant) {
     bigBusy = false;
     if (sharpBox && sharpBox.stamp !== stamp) { sharp.hidden = true; sharpBox = null; }  // of the cut before; the one of this cut may be on its way
+    setTimeout(warm, WIDER);
   }
   busy(); paintLoupe(); askSharp(sharpBox && !sharp.hidden && sharpBox.stamp === stamp ? AROUND : 1);  // the view is sharp already: the wider part
 });
@@ -179,6 +192,14 @@ async function refresh(anew) {
     size = settings.rotation % 180 ? [info.full[1], info.full[0]] : info.full;
   } catch (e) { later(1500); return; }
   if (n !== chosen()) return later(0);  // another frame was chosen meanwhile
+  if (n !== frame || size[0] !== full[0] || size[1] !== full[1]) {  // another frame, or this one turned: the picture of before stays until its first one is there
+    const first = new Image();
+    first.src = smallOf(n);
+    coming = true; busy();
+    await first.decode().catch(() => {});
+    coming = false; busy();
+    if (n !== chosen()) return later(0);
+  }
   const url = `/api/frame/${n}/thumb.jpg?size=2048&v=${stamp}`;
   if (n !== frame) { cx = cy = 0.5; }
   if (n !== frame || softWant !== url || size[0] !== full[0] || size[1] !== full[1]) {
@@ -192,9 +213,10 @@ async function refresh(anew) {
       nameIt(); place(); askSharp(1);
       return;
     }
-    dropSharp(); soft.style.visibility = "hidden";  // the old picture is not shown stretched to the new shape
+    dropSharp();
     softBusy = true; busy();
-    soft.src = `/api/frame/${n}/thumb.jpg?size=${SMALL}&v=${stamp}`;  // small and at once; the sharp part and the whole preview take its place
+    soft.src = smallOf(n);  // small and at once; the sharp part and the whole preview take its place
+    if (!soft.complete) soft.style.visibility = "hidden";  // not kept by the browser after all: the old picture is not shown stretched to the new shape
   }
   nameIt(); place();
   if (!softBusy) sharpen();
@@ -207,7 +229,7 @@ function nameIt() {
 }
 // The view is made anew in `ms`. Of several askings the soonest counts (the latest used to: a tab shown waited for
 // the 300 ms of its resize, a page loaded for 800), and one of them `anew` makes it so.
-let due = 0, wantNew = false, turnTimer = 0;  // turnTimer: a turn is asked anew only once main.js has saved it, whatever else makes the view sooner
+let due = 0, wantNew = false;
 function later(ms = 0, anew = false) {
   wantNew ||= anew;
   const at = performance.now() + ms;
@@ -261,7 +283,7 @@ stage.addEventListener("dblclick", (e) => {
 
 // what makes the view anew: another frame chosen, the cut table shown, the frames cut again or turned, the window resized
 // (at once: the click and the class are handled by the time a timer of 0 runs; the turn is saved by main.js first)
-document.addEventListener("click", (e) => { if (e.target.closest("#strip-box .win, #filmstrip .card")) later(0); if (e.target.closest("#turns button")) { softBusy = true; dropSharp(); soft.style.visibility = "hidden"; busy(); clearTimeout(turnTimer); turnTimer = setTimeout(() => later(0, true), 900); } });
+window.addEventListener("optiscan:frame", (e) => later(0, !!e.detail?.saved));  // main.js: a frame chosen (by the mouse or a key), or its settings saved (a turn, a correction): then its pictures are other ones
 new MutationObserver(() => later(0)).observe(app, { attributes: true, attributeFilter: ["class", "style"] });
 window.addEventListener("optiscan:cut", () => later(0, true));
 window.addEventListener("optiscan:opened", () => later(0, true));  // another scan, or this one opened again, in place: the same frame number is another picture

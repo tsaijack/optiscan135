@@ -145,8 +145,10 @@ your own risk.** The project is not affiliated with Plustek.
 - Works: the OpticFilm 135 (USB `07b3:1422`) with the film strip holder.
 - Not tested: the slide holder.
 - Being tried: the **OpticFilm 135i** (`07b3:1436`). Its steps are written from owners' recordings and
-  sent to a 135i only by trial builds, step by step. **If you own one:** the Scanner Tester (release
-  `tester-latest`, sources in [tools/tester](tools/tester)) runs them one at a time and packs what it saw.
+  sent to a 135i only by trial builds, step by step, and most of them have run on an owner's scanner. The
+  same way the **OpticFilm 8200i** (`07b3:1825`) and the **OpticFilm 8300i** (`07b3:181f`; nothing of ours
+  has been sent to one yet). **If you own one:** the Scanner Tester (release `tester-latest`, sources in
+  [tools/tester](tools/tester)) runs the steps one at a time and packs what it saw.
 - macOS is where it is made and used. Linux and Windows builds are made automatically and start, but
   have not met a scanner yet ([docs/linux-windows.md](docs/linux-windows.md)).
 
@@ -194,7 +196,7 @@ git clone https://github.com/sasha-nordiclab/optiscan135 && cd optiscan135
 python3 -m venv .venv && .venv/bin/pip install -e ".[editor,picture]"
 brew install libusb
 .venv/bin/python -m optiscan status          # read-only, safe at any time
-.venv/bin/python -m unittest discover -s tests
+.venv/bin/python tests/run.py
 ```
 
 ## Related work

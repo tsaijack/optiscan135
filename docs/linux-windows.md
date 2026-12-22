@@ -25,8 +25,9 @@ to skip that step. Start it from the menu, or with `./"OptiScan 135"`.
 
 **Why the password?** Linux normally lets only root use a USB scanner. The
 installer adds a small rule (`60-optiscan.rules`) to `/etc/udev/rules.d/`
-so that you, the person at the computer, can use it. Unplug and replug
-the scanner afterwards.
+so that you, the person at the computer, can use it. It names the 135, the
+135i, the 8200i and the 8300i (USB IDs 07b3:1422, 1436, 1825, 181f). Unplug
+and replug the scanner afterwards.
 
 **Where things are**
 
@@ -49,7 +50,8 @@ WinUSB driver. The free tool [Zadig](https://zadig.akeo.ie) does the switch:
 1. Plug in the scanner and switch it on.
 2. Open Zadig and choose Options > List All Devices.
 3. Pick the device with USB ID `07B3 1422` (its name may be "OpticFilm 135"
-   or "Film Scanner").
+   or "Film Scanner"). A trial build is for another scanner: `07B3 1436` is
+   the 135i, `07B3 1825` the 8200i, `07B3 181F` the 8300i.
 4. Make sure the target driver is WinUSB.
 5. Press Replace Driver.
 
@@ -68,6 +70,23 @@ the program is not signed: choose More info, then Run anyway.
 - Scans: `Documents\OptiScan`
 - Settings: `%APPDATA%\OptiScan 135`
 - Log: `%LOCALAPPDATA%\OptiScan 135\Logs`
+
+## A build for other scanners (trial)
+
+The usual build sends nothing to a 135i, an 8200i or an 8300i. For an owner
+who agreed to try one, a trial build is made on that system with the names
+of the steps it may send:
+
+```
+python packaging/build.py --trial 8200i-start,8200i-scan
+```
+
+It goes to `local/appbuild/dist-trial`, and its archive has `trial` in its
+name; a step nobody knows is refused. GitHub makes none, and none has been
+made for Linux or Windows so far. The steps and what each has done on a real
+scanner: [plan.md](plan.md), item 3 (135i) and 5.3 (8200i, 8300i). The
+[Scanner Tester](../tools/tester/README.md) for Windows records other
+programs and has no trials of our driver.
 
 ## Licence and support
 

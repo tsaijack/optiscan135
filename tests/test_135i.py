@@ -103,7 +103,7 @@ class Refusals(unittest.TestCase):
         self.assertEqual(io.sent, [])
 
     def test_holder_at_the_slot_at_power_on(self):
-        self.refused(Cold(reg101=0x48), "pull the holder out")
+        self.refused(Cold(reg101=0x48), "`out` brings it")  # start.BringOut135i
 
     def test_states_on_no_recording(self):
         self.refused(Cold(reg101=0xD8), "on no recording")   # a holder loaded: a session is open
@@ -123,7 +123,7 @@ class Refusals(unittest.TestCase):
         self.refused(Cold(reg101=0x41), "motor is running")
 
     def test_load_only_as_recorded(self):
-        for kwargs in ({"lamp_on": True}, {"after_eject": True}):
+        for kwargs in ({"lamp_on": True}, {"after_eject": True}):  # the second is Reload135i, which wants f8 or e8 first
             io = Cold()
             with self.assertRaises(Aborted):
                 load.load(io, **kwargs)
@@ -400,7 +400,7 @@ class ScanMatchesRecordings(unittest.TestCase):
     def test_only_the_vendors_scan(self):
         io = Cold()
         # with the vendor's levels only its own scan; a pass of our own (tests/test_framescan.py) takes ours
-        for options in ({"step_select": scan.EIGHTH}, {"dpi": 1800}, {"dpi": 600}, {"after_pass": True}, {"exposure": 2},
+        for options in ({"step_select": scan.EIGHTH}, {"dpi": 300}, {"dpi": 900}, {"exposure": 2},
                         {"levels": scan.flat(models.OF135I), "dpi": 7200, "step_select": scan.QUARTER}):
             with self.assertRaises(ValueError):
                 scan.Scan(io, None, **options)

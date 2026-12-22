@@ -15,6 +15,7 @@ answer and quits: the check of a build on a machine with no screen.
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import sys
 import threading
@@ -73,7 +74,7 @@ def serve() -> tuple[ThreadingHTTPServer, str]:
             if bundled.is_file():  # the copy inside the application first
                 usbio._LIBUSB_CANDIDATES = (str(bundled), *usbio._LIBUSB_CANDIDATES)
     scans = scans_folder()
-    server.SCANS = scanner.SCANS = scans
+    scanner.SCANS = scans
     server.SETTINGS_FILE, server.DEFAULT_SCANS = SETTINGS, DEFAULT_SCANS
     httpd = server.editor(scanner.Station(scans=scans))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -105,13 +106,15 @@ def check(window) -> None:
         body = json.dumps({"name": name}).encode()
         urllib.request.urlopen(urllib.request.Request(base + "api/open", data=body, method="POST")).read()
         window.load_url(base)
-        ready = "typeof window.selfCheck === 'function' && !!(window.debug && window.debug.state.scan && window.debug.geom)"
         time.sleep(5)  # the page is being replaced: asking it earlier reaches the old one
-        for _ in range(120):
-            time.sleep(1)
-            if window.evaluate_js(ready):
-                break
-        window.evaluate_js("document.querySelector('#tabs [data-tab=edit]').click()")  # the check draws in the Edit tab's canvas
+        # the check draws in the Edit tab's canvas, and the page draws there only while that tab is shown
+        for ready, then in (("typeof window.selfCheck === 'function' && !!(window.debug && window.debug.state.scan)", "document.querySelector('#tabs [data-tab=edit]').click()"),
+                            ("!!window.debug.geom", "0")):
+            for _ in range(120):
+                time.sleep(1)
+                if window.evaluate_js(ready):
+                    break
+            window.evaluate_js(then)
         time.sleep(3)
         window.evaluate_js("window.__check = null; window.selfCheck().then(r => { window.__check = "
                            "{points: r.points, worst: r.worst, off: r.off_by_more_than_1, space: window.debug.space}; })"
@@ -314,8 +317,8 @@ def smoke(url: str) -> int:
 
 
 def trial() -> str:
-    """The steps a trial build may send to a scanner the driver is not proven on (packaging/macos/build.sh: TRIAL), put
-    where the driver looks for them unless the run names its own. "" in a usual build."""
+    """The steps a trial build may send to a scanner the driver is not proven on (TRIAL of packaging/macos/build.sh and
+    packaging/build.py), put where the driver looks for them unless the run names its own. "" in a usual build."""
     from optiscan import models
     try:
         named = (BUNDLE / "trial.txt").read_text().strip() if getattr(sys, "frozen", False) else ""
@@ -340,7 +343,8 @@ def main() -> int:
         return code
     width, height = window_size()
     x, y = window_place()
-    window = webview.create_window(f"NordicLab {NAME}", url, width=width, height=height, x=x, y=y, min_size=MIN_SIZE, confirm_close=False, menu=menu(), js_api=Api())
+    window = webview.create_window(f"NordicLab {NAME}", url, width=width, height=height, x=x, y=y, min_size=MIN_SIZE, confirm_close=False, menu=menu(), js_api=Api(),
+                                   background_color="#282828")  # --bg of app/static/look.css: no white window before the page is drawn
     window.events.closing += on_closing
     window.events.loaded += no_toolbar_items  # the window's own menu bar is set once it is shown: tidied after that
     desktop.CHOOSER = lambda prompt: choose_in(window, prompt)
@@ -369,4 +373,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()  # a process of app/ahead.py starts this same program: it does its work here and never gets to main
     sys.exit(main())

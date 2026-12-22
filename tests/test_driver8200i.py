@@ -8,14 +8,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import usb.core
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from optiscan import afe, driver8200i as d, models, of8200i as m, shading, usbio  # noqa: E402
+from optiscan import afe, driver, driver8200i as d, models, of8200i as m, runlog, shading, usbio  # noqa: E402
 from optiscan.of135i import Refused, Stopped  # noqa: E402
-from test_of8200i import LOGS, joined, recorded, scans  # noqa: E402
+from owners import owner  # noqa: E402
+from test_of8200i import LINE, LOGS, joined, ours, recorded, scans  # noqa: E402
 
 ALL = {models.TRIAL_VARIABLE: ",".join(d.STEP.values())}
 REFERENCE, FRAME = 2300, 60
@@ -35,6 +37,7 @@ class FakeScanner:
         self.cut_after, self.gone_after = None, None    # bytes of the pass after which the data stops, the scanner goes
         self.furthest, self.passed, self.lamp = 0.0, 0, False
         self.sensor = 20    # steps from home at which the home sensor goes out
+        self.scanning = False    # reg 0x100 bit 0: a scan of the chip's own that nobody ended
         if started:
             for op in m.power_on():
                 self.control_out(op.value, op.index, op.data)
@@ -56,7 +59,7 @@ class FakeScanner:
         travel = (self.now - t0) * speed
         if kind == "home":
             self.at = max(0.0, start - travel)
-            if self.at == 0 and not self.no_home:
+            if self.at < 1e-6 and not self.no_home:
                 self.run = None
                 self.signals.append((self.now, 0x04))
             return
@@ -114,7 +117,7 @@ class FakeScanner:
         self._pass(0.002)
         if self.gone_after == "now":
             raise usb.core.USBError("gone")
-        return {0x100: 0x30, 0x101: self.status()}.get(reg, self.regs[reg])
+        return {0x100: 0x31 if self.scanning else 0x30, 0x101: self.status()}.get(reg, self.regs[reg])
 
     def control_in(self, value, index, length, brequest=0):
         return b"\x02"
@@ -147,6 +150,8 @@ class FakeScanner:
             self.afe[pairs[0][1]] = pairs[1][1] << 8 | pairs[2][1]
         if 0x03 in dict(pairs):
             self.lamp = bool(self.regs[0x03] & 0x10) and not self.regs[0x37] & 4
+        if self.regs[0x02] == 0x78 and self.at >= self.sensor and not self.run:   # the start-up block: home by itself
+            self.run = ("home", self.now, self.at, 0, 2400.0)
         if dict(pairs).get(0x0F) == 1:
             self._start()
         elif self.run and self.run[0] != "home" and before02 & 0x10 and not self.regs[0x02] & 0x10:
@@ -171,6 +176,24 @@ class FakeScanner:
         self.bytes_due -= size
         line = self._line()
         return (line * (size // len(line) + 1))[:size]
+
+
+class Halts(FakeScanner):
+    """One whose way home ends where the motor's power goes off, and a call `at_home_wait` made once while the chip brings
+    the carriage home after a pass."""
+
+    at_home_wait = None
+
+    def control_out(self, value, index, data, **allow):
+        super().control_out(value, index, data, **allow)
+        if value == 0x83 and self.run and self.run[0] == "home" and 0x02 in data[0::2] and not self.regs[0x02] & 0x10:
+            self.run = None
+
+    def read_reg(self, reg, brequest=0):
+        if self.at_home_wait and self.run and self.run[0] == "home" and self.at < 9000:
+            call, self.at_home_wait = self.at_home_wait, None
+            raise call
+        return super().read_reg(reg, brequest)
 
 
 class OnAMadeUpScanner(unittest.TestCase):
@@ -327,9 +350,237 @@ class OnAMadeUpScanner(unittest.TestCase):
         self.assertFalse(io.lamp)
         self.assertEqual(io.regs[0x02], 0x20)    # no motor power
 
+    def only(self, *steps):
+        return {models.TRIAL_VARIABLE: ",".join(steps)}
+
+    def test_started_again(self):
+        """VueScan on Windows sends the block to a scanner it started before, at home (TestTheStart below)."""
+        io = FakeScanner(started=True)
+        self.assertEqual(d.start_step(d.read_state(io)), ("8200i-restart", ""))
+        with self.assertRaises(Refused):
+            d.Run(io, self.out, io.sleep, io.clock, self.only("8200i-start", "8200i-scan")).start()
+        self.assertEqual(io.sent, [])
+        r = d.Run(io, self.out, io.sleep, io.clock, self.only("8200i-restart")).start()
+        self.assertEqual((r["step"], r["stage_after"], self.moves(io)), ("8200i-restart", "ready", []))
+        self.assertEqual([op for op in io.sent if op[0] != "bulk"], [tuple(op) for op in ours(m.power_on())])
+
+    def test_home_from_where_a_pass_was_cut(self):
+        io = FakeScanner(started=True)
+        io.at = 14000
+        self.assertEqual(d.start_step(d.read_state(io)), ("8200i-home", ""))
+        with self.assertRaises(Refused):
+            d.Run(io, self.out, io.sleep, io.clock, self.only("8200i-start", "8200i-restart")).start()
+        self.assertEqual(io.sent, [])
+        r = d.Run(io, self.out, io.sleep, io.clock, self.only("8200i-home")).start()
+        self.assertEqual((r["step"], r["stage_after"], self.moves(io), io.at), ("8200i-home", "ready", [], 0))
+        self.assertEqual([tuple(op) for op in ours(m.way_home() + m.power_on())], io.sent)
+        self.assertEqual(self.drive(io).scan(600)["stage_after"], "ready")
+
+    def test_a_carriage_on_its_way_is_waited_for(self):
+        io = FakeScanner(started=True)
+        io.at, io.run = 5000, ("home", io.now, 5000, 0, 2400.0)
+        self.assertEqual(self.drive(io).start()["step"], "8200i-restart")
+
+    def test_a_scan_that_nobody_ended(self):
+        """The program was killed in a pass and the chip still scans: no recording ends that, so nothing is sent."""
+        io = FakeScanner(started=True)
+        io.at, io.run, io.scanning = 5000, ("scan", 0.0, 5000, 5000, 0.0), True
+        with self.assertRaises(Refused) as caught:
+            self.drive(io).start()
+        self.assertIn("wait 30 s", str(caught.exception))
+        self.assertEqual(io.sent, [])
+
+    def test_the_start_waits_for_the_carriage(self):
+        io = FakeScanner()     # the carriage away, whatever the other registers say: the block would set it off, so it is the way home's step
+        io.at = 6000
+        self.assertEqual(d.stage(d.read_state(io))[0], "away")
+        with self.assertRaises(Refused):
+            d.Run(io, self.out, io.sleep, io.clock, {"OPTISCAN_TRIAL": "8200i-start"}).start()
+        self.assertEqual((io.at, io.sent), (6000, []))
+        r = self.drive(io).start()
+        self.assertEqual((r["step"], r["stage_after"], io.at), ("8200i-home", "ready", 0))
+        io = FakeScanner()
+        io.at, io.no_home = 6000, True
+        with self.assertRaises(Stopped) as caught:
+            self.drive(io).start()
+        self.assertIn(m.COMES_HOME, str(caught.exception))
+        self.assertEqual(io.regs[0x02], 0x68)    # no motor power
+
+    def test_the_way_home_is_not_broken_off(self):
+        """Every line is read and the chip brings the carriage home by itself: Ctrl-C or one read that fails stops nothing."""
+        for error in (KeyboardInterrupt(), usb.core.USBTimeoutError("one read")):
+            with self.subTest(type(error).__name__):
+                io = Halts(started=True)
+                io.at_home_wait = error
+                with self.assertRaises((Stopped, KeyboardInterrupt)):
+                    self.drive(io).scan(600)
+                self.assertEqual((io.at, d.stage(d.read_state(io))[0]), (0, "ready"))
+                self.assertEqual((self.out / "pass.raw").stat().st_size, FRAME * 864 * 6)   # and its lines are kept
+                io = Halts()
+                io.at, io.at_home_wait = 6000, error.__class__("again")
+                with self.assertRaises((Stopped, KeyboardInterrupt)):
+                    self.drive(io).start()
+                self.assertEqual(io.at, 0)
+        io = Halts(started=True)     # one that does not come is stopped
+        io.no_home = True
+        with self.assertRaises(Stopped):
+            self.drive(io).scan(600)
+        self.assertEqual((io.run, io.regs[0x02] & 0x10), (None, 0))
+
+    def test_the_infrared_light_goes_out_with_a_scan_that_stops(self):
+        for how in ({"no_signal": True}, {"stuck": True}, {"cut_after": 3 * 864 * 6}):
+            with self.subTest(how):
+                io = FakeScanner(started=True)
+                vars(io).update(how)
+                with self.assertRaises(Stopped):
+                    self.drive(io).scan(600, infrared=True)
+                self.assertEqual(io.regs[0x37] & 0x04, 0)
+
+    def test_a_scanner_another_program_left_lit(self):
+        io = FakeScanner(started=True)
+        io.regs[0x03], io.lamp = 0x30, True
+        with self.assertRaises(Refused) as caught:
+            self.drive(io).scan(600)
+        self.assertIn("another program", str(caught.exception))
+        self.assertEqual(io.sent, [])
+        self.assertEqual(self.drive(io).start()["step"], "8200i-restart")
+        self.assertEqual(self.drive(io).scan(600)["stage_after"], "ready")
+
+    def test_what_is_on_no_recording(self):
+        self.assertEqual([d.not_recorded(models.OF8200I, *asked) for asked in ((1200,), (3600, 2), (3600, 1, True), (3600, 1.8), (1200, 1, True), (1200, 4, True))],
+                         ["", "", "", "exposure 1.8", "infrared at 1200 dpi", "infrared at 1200 dpi and exposure 4"])
+        self.assertEqual([d.not_recorded(models.OF8200I, dpi, 2) for dpi in (600, 1200, 1800, 7200)],
+                         ["exposure 2 at 600 dpi", "", "exposure 2 at 1800 dpi", "exposure 2 at 7200 dpi"])   # VueScan's ran at 1200 and 3600
+        self.assertEqual([d.not_recorded(models.OF8300I, *asked) for asked in ((1200, 4), (3600, 1, True), (600,), (7200, 2))],
+                         ["", "", "600 dpi", "7200 dpi and exposure 2"])
+        io = FakeScanner(started=True)
+        self.assertEqual(self.drive(io).scan(600, exposure=1.8)["not_recorded"], "exposure 1.8")
+        self.assertEqual(d.windows(models.OF8200I)[1800], m.Window(1800, 410, 10370, 13528, 1720))
+        self.assertIs(d.windows(models.OF8300I), m.OF8300I.windows)
+
+    def test_a_stop_is_told_at_once(self):
+        io, heard, asked = FakeScanner(started=True), [], []
+        run = d.Run(io, self.out, io.sleep, io.clock, ALL, say=lambda text: heard.append((text, len(self.moves(io)))))
+        r = run.scan(600, cancelled=lambda: asked.append(1) or len(asked) > 60)
+        self.assertEqual((r["cancelled"], r["stage_after"]), ("cancelled in the pass", "ready"))
+        self.assertEqual([text for text, _ in heard], [d.STOPPING])
+        self.assertLess(heard[0][1], len(self.moves(io)))    # said while there were moves to come
+        io, heard[:], got = FakeScanner(started=True), [], []
+        run = d.Run(io, self.out, io.sleep, io.clock, ALL, say=heard.append)
+        run.scan(600, progress=got.append, cancelled=lambda: bool(got))
+        self.assertEqual(heard, [])                           # in the pass it ends at once
+
+    def test_no_picture_stays_of_a_pass_that_did_not_end(self):
+        for how in ("cancelled", "cut", "interrupted", "on purpose"):
+            with self.subTest(how):
+                io, got = FakeScanner(started=True), []
+
+                def progress(part, how=how, got=got):
+                    got.append(part)
+                    if how == "interrupted":
+                        raise KeyboardInterrupt
+                io.cut_after = 100000 if how == "cut" else None
+                run = self.drive(io)
+                try:
+                    run.scan(600, progress=progress, cancelled=(lambda: bool(got)) if how == "cancelled" else None, stop_at=0.3 if how == "on purpose" else None)
+                except (Stopped, KeyboardInterrupt) as e:
+                    self.assertEqual(isinstance(e, KeyboardInterrupt), how == "interrupted")
+                self.assertEqual((self.out / "pass.raw").exists(), how == "on purpose")
+                report = json.loads((self.out / "8200i-scan.json").read_text())
+                self.assertEqual((report["stage_after"], bool(report["stopped"])), ("ready", how in ("cut", "interrupted")))
+
+    def test_a_disk_with_no_room(self):
+        io = FakeScanner(started=True)
+        with mock.patch.object(driver.shutil, "disk_usage", return_value=mock.Mock(free=driver.ROOM_SPARE)), self.assertRaises(Refused) as caught:
+            d.Run(io, self.out / "not" / "there", io.sleep, io.clock, ALL).scan(600)
+        self.assertIn("room on the disk", str(caught.exception))
+        self.assertEqual((io.sent, (self.out / "not").exists()), ([], False))
+
+    def test_a_disk_that_fills(self):
+        io, real, wrote = FakeScanner(started=True), d.written, []
+
+        def written(f, data):
+            wrote.append(len(data))
+            if len(wrote) > 1:
+                raise driver.DiskFull("cancelled; the disk is full (No space left on device)")
+            real(f, data)
+        io.bulk_in = lambda length, timeout_ms=0, made=io.bulk_in: made(min(length, 60000))
+        with mock.patch.object(d, "written", written):
+            r = self.drive(io).scan(600)
+        self.assertEqual((r["disk_full"], r["stage_after"], io.at), (True, "ready", 0))
+        self.assertFalse((self.out / "pass.raw").exists())
+        self.assertTrue(json.loads((self.out / "8200i-scan.json").read_text())["disk_full"])
+
+    def test_a_disk_that_takes_no_file_of_the_run(self):
+        """The calibration lines, the log and the reports: none of them keeps the carriage from home."""
+        full = OSError(28, "No space left on device")
+        io = FakeScanner(started=True)
+        with mock.patch.object(Path, "write_bytes", side_effect=full), mock.patch.object(Path, "write_text", side_effect=full):
+            r = self.drive(io).scan(600)
+        self.assertEqual((r["lines"], r["stage_after"]), (FRAME, "ready"))
+        log = runlog.Logged(FakeScanner(), self.out / "x.log")
+        real = log.log, log.bulk
+        log.log = log.bulk = mock.Mock(write=mock.Mock(side_effect=full), tell=lambda: 0, close=mock.Mock(side_effect=full))
+        log.read_reg(0x101)
+        log.bulk_out(b"12")
+        log.close()
+        self.assertEqual(log.io.sent, [("bulk", b"12")])
+        for f in real:
+            f.close()
+
+    def test_old_calibration_lines_go(self):
+        logs = self.out / "8200i-logs"
+        for n in range(10):
+            folder = logs / f"20261220-00000{n}"
+            folder.mkdir(parents=True)
+            (folder / "lines-1.bin").write_bytes(b"1")
+            if n != 1:
+                (folder / "8200i-scan.json").write_text(json.dumps({"stopped": "no 04" if n == 2 else None}))
+        io = FakeScanner(started=True)
+        d.Run(io, logs / "20261221-000000", io.sleep, io.clock, ALL).scan(600)
+        kept = sorted({p.parent.name for p in logs.glob("*/lines-*.bin")})
+        self.assertEqual(kept, ["20261220-000001", "20261220-000002"] + [f"20261220-00000{n}" for n in range(5, 10)] + ["20261221-000000"])
+        self.assertTrue((logs / "20261220-000000" / "8200i-scan.json").exists())
+        self.assertEqual(len(list((logs / "20261221-000000").glob("lines-*.bin"))), 7)
+
     def test_only_its_driver_opens_it(self):
         self.assertNotIn(models.OF8200I.product_id, models.MODELS)
         self.assertNotEqual({s for s in models.STEPS if s.startswith("8200i")}, set())
+
+
+def writes(path: Path) -> list:
+    """[(time, transfer)] of a log, without the bulk data."""
+    out = []
+    for got in filter(None, map(LINE.match, path.read_text(errors="replace").splitlines())):
+        if got[2] == "CTL" and got[3] == "OUT" and "rt=40" in got[4]:
+            f = dict(part.partition("=")[::2] for part in got[4].split())
+            out.append((float(got[1]), (int(f["val"], 16), int(f["idx"], 16), bytes.fromhex(f["data"]))))
+    return out
+
+
+class TestTheStart(unittest.TestCase):
+    @recorded
+    def test_every_open_on_windows(self):
+        """The same block, but for two pieces of memory (0x82) that ours leaves out, to a scanner at home with its motor off."""
+        block = [tuple(op) for op in ours(m.power_on())]
+        for path in LOGS:
+            with self.subTest(path.name):
+                sent = [(t, op) for t, op in writes(path) if op[0] != 0x82]
+                self.assertEqual([op for _, op in sent[: len(block)]], block)
+                at = [got[4][-4:-2] for got in filter(None, map(LINE.match, path.read_text(errors="replace").splitlines()))
+                      if "val=018e idx=0122" in got[4] and float(got[1]) <= sent[-1][0]]
+                self.assertEqual(int(at[0], 16) & 0x09, 0x08)
+        self.assertEqual(len(LOGS), 11)
+
+    def test_the_way_home(self):
+        """VueScan on the Mac, opened after it was cut off in a pass: the block, and then reads alone until 0x101 = f8, 6.0 s later."""
+        path = owner("8200i-banenaa") / "vuescan-cut-20261221/files/usb-20261220-161058-plain.log"
+        if not path.exists():
+            self.skipTest("the recording is not here")
+        sent, block = writes(path), [tuple(op) for op in ours(m.way_home())]
+        self.assertEqual([op for _, op in sent[: len(block)]], block)
+        self.assertLess(sent[len(block) - 1][0], 3.65)
+        self.assertGreater(sent[len(block)][0], 9.765)
 
 
 @recorded

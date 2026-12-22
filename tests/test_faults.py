@@ -20,9 +20,11 @@ except ImportError:
 import usb.core
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+import framesjob  # noqa: E402
+import joins  # noqa: E402
 import scanner  # noqa: E402
 import test_scanner  # noqa: E402
-from optiscan import driver, driver135i, framescan, sequence, session  # noqa: E402
+from optiscan import driver, driver135i, sequence, session  # noqa: E402
 from optiscan.usbio import ProtocolError  # noqa: E402
 from test_driver import FRAME_PASSES, FramesModel, WideFramesModel  # noqa: E402
 from test_scanner import OPTS, wait  # noqa: E402
@@ -54,17 +56,7 @@ class WhatFailed(unittest.TestCase):
             self.assertEqual(scanner.fault(e), said)
 
 
-class InTheEditor(test_scanner.Base):
-    FRAMES = test_scanner.FrameByFrame.FRAMES
-    station = test_scanner.FrameByFrame.station
-    previewed = test_scanner.FrameByFrame.previewed  # the holder waits at the far end
-
-    def setUp(self):
-        super().setUp()
-        patcher = mock.patch.multiple(framescan, LEAST_FIRST_LINE=0, FAR_END_EARLY=0, CROSS_LEAST=24)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
+class InTheEditor(test_scanner.Frames):
     def simulated(self, seconds=0.1, load=0.01):  # nothing here looks at how far a pass is
         return super().simulated(seconds, load)
 
@@ -154,7 +146,7 @@ class InTheEditor(test_scanner.Base):
     def test_not_joined_the_second_time_either_the_place_of_the_holder_is_kept(self):
         station = self.previewed()
         self.not_developed(station)
-        with mock.patch.object(scanner, "develop_whole", side_effect=MemoryError("no room for the array")):
+        with mock.patch.object(joins, "develop_whole", side_effect=MemoryError("no room for the array")):
             s = self.one(station)
         self.assertEqual(s["error"]["kind"], "develop")
         self.assertIn("Not enough memory: no room for the array.", s["error"]["text"])
@@ -176,6 +168,23 @@ class InTheEditor(test_scanner.Base):
         self.assertEqual((s["error"]["kind"], station._driver.strip_open), ("develop", True))
         self.assertIsNotNone(station._strip_since)
 
+    def test_a_scan_not_written_to_its_end_is_not_what_the_next_frames_are_laid_over(self):
+        station = self.station()
+        real = scanner.atomic.write
+
+        def full(path, text):
+            if Path(path).name == "scan.json":
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real(path, text)
+
+        with mock.patch.object(scanner.atomic, "write", full):
+            self.assertIn("No space left", self.one(station)["error"]["text"])
+        self.assertEqual((station._previewed, station._strip_root), ({}, None))
+        s = self.one(station)
+        self.assertIsNone(s["error"])
+        self.assertEqual([str(p) for p in station._previewed.values()], [s["last_scan"]])
+        self.assertEqual(station._strip_root, "preview")
+
     def test_a_live_picture_that_fails_does_not_touch_the_pass(self):
         good = self.previewed()
         done = self.one(good)
@@ -192,8 +201,8 @@ class InTheEditor(test_scanner.Base):
 
     def test_closing_waits_for_a_join_longer_than_for_the_scanner(self):
         station = self.previewed()
-        join = scanner.join_passes
-        with mock.patch.object(scanner, "join_passes", lambda *a, **k: time.sleep(2.5) or join(*a, **k)):
+        join = framesjob.join_passes
+        with mock.patch.object(framesjob, "join_passes", lambda *a, **k: time.sleep(2.5) or join(*a, **k)):
             station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False})
             self.assertTrue(until(lambda: (station.snapshot()["activity"] or {}).get("stage") == "joining"))
             station.release(1.0)

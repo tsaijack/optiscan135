@@ -14,7 +14,7 @@ class UndoPage(unittest.TestCase):
 
     def test_any_change_or_another_frame_ends_the_undo(self):
         js = (STATIC / "main.js").read_text()
-        self.assertIn("function changed(flush = false) {\n  undo = null;", js)
+        self.assertIn("function changed(flush = false) {\n  if (between) return;\n  undo = null;", js)
         self.assertIn("state.frame = n;\n  undo = null;", js)
 
     def test_the_buttons_keep_their_icons(self):
@@ -23,9 +23,12 @@ class UndoPage(unittest.TestCase):
 
     def test_trim_asks_before_dropping_hand_made_frames(self):
         js = (STATIC / "cut.js").read_text()
+        self.assertIn("const dropByHand = () => !(edited || cut?.custom) || confirm(", js)
         i = js.index('$("cut-trim").onchange')
-        self.assertIn("confirm(", js[i:i + 400])
-        self.assertIn('$("cut-trim").value = trimBefore', js[i:i + 400])
+        self.assertIn('if (!dropByHand()) { $("cut-trim").value = trimBefore; return; }', js[i:i + 400])
+        for button in ("cut-auto", "cut-reset"):  # Auto crop and Find again drop them as well
+            i = js.index(f'$("{button}").onclick')
+            self.assertIn("if (!dropByHand()) return;", js[i:i + 100])
 
 
 if __name__ == "__main__":

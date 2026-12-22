@@ -37,9 +37,11 @@ scanner 2026-12-08, docs/protocol.md, "Every move in eighth steps"). Bits 3-5
 of reg 0xa0, the step of the fast moves, are `moves.select`'s: the pass writes
 reg 0xa0 with both and writes `moves.reg_a0()` back after the return.
 
-Given a 135i (io.model): the vendor's scan only (half steps, exposure 1, its own levels; 3600 or 1200 dpi), on that model's
-line, tables and registers (session.shape), with its own end of the pass (`_return_135i`). Replayed against an
-owner's two recordings of a scan (tests/test_135i.py), sent to no scanner.
+Given a 135i (io.model): the vendor's scan (half steps, exposure 1, its own levels; 600, 1200, 1800, 2400, 3600 or
+7200 dpi) on that model's line, tables and registers (session.shape), with its own end of the pass (`_return_135i`), as
+the first scan of a session or a later one (`after_pass`, `loaded_again`). Replayed against its owners' recordings
+(tests/test_135i.py, tests/test_135i_second.py); at 1200 and 3600 it has run on an owner's scanner (2026-12-20). A pass of
+our own on a 135i is `Scan.own`.
 """
 
 from __future__ import annotations
@@ -73,7 +75,18 @@ OPEN_LIGHT = (_UNCUT, _UNCUT)      # for a pass over an empty holder: open light
 # bring open light to 0x14000 / 0x10000 = 1.25 of full scale and the table,
 # whose white lines are all 65535, multiplies by PIXELGAIN / 0x10000 once more;
 # these levels are that product, so the pictures come out as bright.
-FLAT = (_UNCUT, tuple(g * 0x14000 // 0x10000 for g in shading.PIXELGAIN))
+# A 135i's own table level is already what the picture is brought to: its vendor's gain codes leave the white lines
+# below full scale, and nothing is cut off.
+_FULL_SCALE = 0x10000
+
+
+def flat(model=models.OF135) -> tuple:
+    """The levels for film on `model` (FLAT: the 135's)."""
+    p = model.profile
+    return _UNCUT, tuple(g * max(line, _FULL_SCALE) // _FULL_SCALE for g, line in zip(p.pixel_gain, p.line_gain))
+
+
+FLAT = flat()
 TICK_NS = 400                # motor counter tick once a scan is set up
 
 
@@ -169,12 +182,6 @@ def scan_table(step_select: int, exposure: int = 1, dpi: int = 3600, shape=None)
     return motor_tables.curve_table(tick, fast=False, curve=curve, step_select=step_select, slowest_period=period)
 
 
-def flat(model=models.OF135) -> tuple:
-    """FLAT for `model`. A 135i's own table level is already what the picture is brought to: its vendor's gain
-    codes leave the white lines below full scale (calibrate.LINEGAIN_135I)."""
-    return FLAT if model is models.OF135 else (_UNCUT, shading.PIXELGAIN_135I)
-
-
 def ramp_lag(dpi: int, exposure: int = 1) -> float:
     """Lines by which the picture of a half-step pass comes late because the
     holder is still coming up to speed: the lines taken during the ramp less
@@ -255,8 +262,7 @@ class Scan(FrontEnd):
         super().__init__(io, sleep, clock, lamp_on, after_pass)
         # Another model than the 135 (`vendor_only`: its calibration is the vendor's): the vendor's scan as its
         # recordings have it, or `own`: the 135's passes (finer steps, longer exposures, parts of the holder, both
-        # directions) by the vendor's arithmetic on that model's tick, curve and registers, with our levels. Own
-        # passes have not run on a 135i.
+        # directions) by the vendor's arithmetic on that model's tick, curve and registers, with our levels.
         vendors = step_select == HALF and levels is None and exposure == 1
         self.own = self.vendor_only and not vendors
         if self.own and (levels is None or dpi > 3600):
@@ -266,7 +272,7 @@ class Scan(FrontEnd):
             self.shape = session.shape(self.model, 3600 if self.own else dpi)
             self.pass_line_bytes = self.shape.line_bytes
         self.step_select = step_select
-        self.pixel_gain = shading.PIXELGAIN_135I if self.model is models.OF135I else shading.PIXELGAIN
+        self.pixel_gain = self.profile.pixel_gain
         if not exposure_allowed(exposure):
             raise ValueError(f"exposure must be between 1 and {max(EXPOSURES)}")
         if exposure > 1 and levels is None:
@@ -275,10 +281,11 @@ class Scan(FrontEnd):
         # Not the vendor's: line periods, in units of the vendor's, at which
         # dark lines are taken besides the vendor's own (_dark_lines).
         self.dark_exposures = {exposure} - {1}
-        self.pass_lines = session.pass_lines(dpi)
+        vendors_135i = self.vendor_only and not self.own
+        self.pass_lines = self.shape.lines if vendors_135i else session.pass_lines(dpi)
         if dpi < 3600 and step_select != HALF:
             raise ValueError("below 3600 dpi the pass is made in half steps")
-        if dpi > 3600 and step_select == HALF:
+        if dpi > 3600 and step_select == HALF and not vendors_135i:
             raise ValueError("above 3600 dpi the pass is not made in half steps")
         self.dpi = dpi
         # The vendor raises the black level by PIXELDARK after the dark lines.
@@ -437,7 +444,7 @@ class Scan(FrontEnd):
             self.upload(address, slow)
         self.sleep(0.014)
         self.text(self.lamp_line, *registers)
-        if self.model is models.OF135I:  # the vendor's program reads the line period back before it starts a 135i
+        if self.profile.period_read_back:  # by the vendor's program, before it starts a 135i
             for reg, value in zip((0x7D, 0x7E, 0x7F), exposure_ticks(self.exposure).to_bytes(3, "big")):
                 self.expect(reg, value)
         t0 = self.start_scan("pass", self.pass_mode, motor_power=True)
@@ -547,7 +554,7 @@ class Scan(FrontEnd):
         """Waits for the chip to bring the holder home. `cut`: the pass was ended early, and the status may read
         STATUS_BACK_CUT, or STATUS_BACK_AT_ONCE when it was ended before the holder had moved off the sensor."""
         back = STATUS_BACK_ANY_CUT if cut else (STATUS_BACK,)
-        if self.model is models.OF135I:
+        if not self.profile.waits_for_holder:
             return self._return_135i(back, cut)
         self.where = "holder coming back"
         t0 = self.data_end  # the chip turns the holder round when the last line is taken

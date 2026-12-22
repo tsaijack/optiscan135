@@ -5,26 +5,77 @@ control reads and writes with their bytes, table uploads (the bytes go to `path`
 image reads by their length (the data is the caller's to keep), the bytes of the interrupt endpoint, and NOTE lines
 for what the caller says and for a transfer that failed. tests/trace_io.py and tools/tracelog.py read such a log as
 they read a recording of the vendor's program, so a run on an owner's scanner can be laid beside the recording it
-was written from (docs/plan.md, item 3: every run on a 135i is logged).
+was written from (docs/plan.md, item 3: every run on a 135i is logged). A disk that takes no more ends the log, not
+the run: the transfer was made, and the carriage has to be brought home. The first lines say which driver wrote it and
+when (`written_by`), because a log comes back from an owner days later and by itself.
 """
 
 from __future__ import annotations
 
+import functools
+import re
+import sys
 import time
+from datetime import datetime
 from pathlib import Path
+
+from . import __version__
 
 BREQUEST = 0xA0
 _GPIO = (0x8A, 0x26FE)
+COMMIT_FILE = "commit.txt"  # in an application: the commit it was built from, "+" after it when files were changed since (packaging/build.py)
+
+
+def _head(git: Path) -> str:
+    """The commit the checkout with the folder (or, in a worktree, the file) `git` stands on, "" when it is not there."""
+    if git.is_file():
+        git = git.parent / git.read_text().partition(":")[2].strip()
+    head = (git / "HEAD").read_text().strip()
+    if not head.startswith("ref: "):
+        return head
+    ref, shared = head[5:], git / "commondir"
+    common = git / shared.read_text().strip() if shared.is_file() else git
+    for folder in (git, common):
+        if (folder / ref).is_file():
+            return (folder / ref).read_text().strip()
+    packed = (common / "packed-refs").read_text().splitlines()
+    return next((line.split()[0] for line in packed if line.endswith(" " + ref)), "")
+
+
+@functools.lru_cache(maxsize=1)
+def commit() -> str:
+    """The commit this code is of, its first seven figures; "" when nothing says it (a downloaded copy, a package). In a
+    checkout git's own files are read and git is not asked: on a Mac without the developer tools that would open the
+    offer to install them."""
+    bundle = getattr(sys, "_MEIPASS", None)
+    try:
+        said = (Path(bundle) / COMMIT_FILE).read_text().strip() if bundle else _head(Path(__file__).resolve().parents[1] / ".git")
+    except (OSError, ValueError, IndexError):
+        return ""
+    found = re.fullmatch(r"([0-9a-f]{7})[0-9a-f]*(\+?)", said)
+    return "".join(found.groups()) if found else ""
+
+
+def written_by() -> dict:
+    """Which driver writes a log or a report of a step, and when by this computer's clock."""
+    return {"optiscan": __version__, "commit": commit(), "time": datetime.now().astimezone().isoformat(timespec="seconds")}
+
+
+def written_text() -> str:
+    """The same in words."""
+    by = written_by()
+    return f"OptiScan {by['optiscan']}{', commit ' + by['commit'] if by['commit'] else ''}, {by['time']}"
 
 
 class Logged:
     def __init__(self, io, path: Path, clock=time.monotonic):
         self.io, self.path, self.clock = io, Path(path), clock
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.log = open(self.path, "a")
+        self.log = open(self.path, "a", encoding="utf-8", errors="backslashreplace")  # a system's words for an error may be in any letters
         self.bulk = open(str(self.path) + ".bulk", "ab")
         self.t0 = clock()
         self.note("log opened for the %s" % getattr(getattr(io, "model", None), "name", "scanner"))
+        self.note("written by " + written_text())
 
     def __getattr__(self, name):  # model, dev, join, open_like_vendor ...
         return getattr(self.io, name)
@@ -39,15 +90,21 @@ class Logged:
         self.note("step %s" % name)
 
     def _line(self, text: str) -> None:
-        self.log.write("t=%.6f %s\n" % (self.clock() - self.t0, text))
-        self.log.flush()
+        try:
+            self.log.write("t=%.6f %s\n" % (self.clock() - self.t0, text))
+            self.log.flush()
+        except OSError:
+            pass
 
     def note(self, text: str) -> None:
         self._line("NOTE " + " ".join(str(text).split()))
 
     def close(self) -> None:
-        self.log.close()
-        self.bulk.close()
+        for f in (self.log, self.bulk):
+            try:
+                f.close()
+            except OSError:
+                pass
 
     def _made(self, what: str, call):
         try:
@@ -95,10 +152,13 @@ class Logged:
         data = bytes(data)
         self._made("write val=%04x idx=%04x data=%s" % (value, index, data.hex()),
                    lambda: self.io.control_out(value, index, data, **allow))
-        self._ctl("OUT", BREQUEST, value, index, len(data), data)
+        self._ctl("OUT", allow.get("brequest", BREQUEST), value, index, len(data), data)
 
     def bulk_out(self, data: bytes) -> None:
         self._made("upload of %u bytes" % len(data), lambda: self.io.bulk_out(data))
-        self._line("BULK OUT pipe=2 len=%u ret=0 off=%u" % (len(data), self.bulk.tell()))
-        self.bulk.write(data)
-        self.bulk.flush()
+        try:
+            self._line("BULK OUT pipe=2 len=%u ret=0 off=%u" % (len(data), self.bulk.tell()))
+            self.bulk.write(data)
+            self.bulk.flush()
+        except OSError:
+            pass

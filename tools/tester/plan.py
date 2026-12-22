@@ -40,11 +40,11 @@ MODELS = {
     0x1406: Model("OpticFilm 120", True, "", PARTLY, "Only Plustek's settings file has been seen; no recording.", medium=True, top=5300, wanted=True),
     0x1422: Model("OpticFilm 135", False, "GL126", OURS, "Fully recorded and driven by OptiScan.", loader=True),
     0x1436: Model("OpticFilm 135i", True, "GL128", SCANS, "pyopticfilm scans with it; a recording of Plustek's own program with infrared is missing.", loader=True, wanted=True),
-    0x181F: Model("OpticFilm 8300i", True, "GL128", SCANS, "pyopticfilm scans with the SE; no recording is known to come from an Ai.",
+    0x181F: Model("OpticFilm 8300i", True, "GL128", SCANS, "pyopticfilm scans with the SE; no recording is known to come from an Ai. OptiScan's own driver is written and waits for its first trial.",
                   names=("OpticFilm 8300i Ai", "OpticFilm 8300i SE"), wanted=True),
     0x1820: Model("Film scanner 1820", True, "", PARTLY, "Only a settings file of Plustek's, close to the 8300i's; its name is not known.", wanted=True),
     0x1824: Model("OpticFilm 8100 (V2)", False, "GL128", SCANS, "pyopticfilm scans with it."),
-    0x1825: Model("OpticFilm 8200i (new)", True, "GL128", SCANS, "pyopticfilm scans with it; SANE without infrared. OptiScan's own driver is written and waits for its first trial.",
+    0x1825: Model("OpticFilm 8200i (new)", True, "GL128", SCANS, "pyopticfilm scans with it; SANE without infrared. OptiScan's own driver has scanned with it on two owners' scanners.",
                   names=("OpticFilm 8200i SE", "OpticFilm 8200i Ai"), wanted=True),
     0x182F: Model("OpticFilm 9000i Ai", True, "", PARTLY, "Plustek's settings file is almost the 8300i's; no recording.", wanted=True),
     0x1B00: Model("OpticFilm 120 Pro", True, "", NOTHING, "Only its USB id is known. On a Mac use Plustek's own program: VueScan does not support it there.", medium=True, top=5300, wanted=True),
@@ -101,28 +101,85 @@ class Step(NamedTuple):
 # OptiScan's own driver as the "program" of a test: nothing is recorded, the driver's commands are tried one at a time
 OWN = "OptiScan driver"
 OWN_PROGRAM = {"path": "optiscan:driver", "name": "OptiScan's own driver (trial)", "kind": OWN, "version": ""}
-DRIVEN = {0x1436, 0x1825}   # the models it has commands for that still have to be tried on a scanner
+DRIVEN = {0x1436, 0x1825, 0x181F}   # the models it has commands for that still have to be tried on a scanner
+
+
+_WATCH = "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button."
+_HOLDER = "Put the holder with a colour negative into the scanner, a frame with a picture in place."
+_START = "Press Read the state. If Start the scanner is highlighted then, press it; nothing moves."
+_QUIET = "Press {} and do not touch the holder until it is done."
 
 
 def _trials_8200i() -> list[Step]:
-    """The 8200i: the holder is pushed by hand, a carriage moves inside. From reading to a whole scan."""
-    watch = "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button."
-    holder = "Put the holder with a colour negative into the scanner, a frame with a picture in place."
-    start = "Press Read the state. If Start the scanner is highlighted then, press it; nothing moves."
-    quiet = "Press {} and do not touch the holder until it is done."
+    """The 8200i: the holder is pushed by hand, a carriage moves inside. First what has run on two owners' scanners, from
+    reading to a whole scan, then what never has: what is on a recording before what is on none."""
+    ran = "It has gone through on two 8200i: skip it if yours has done it. "
     return [
-        Step("state", "Read the scanner's state", "drive", "Reads a few registers and writes nothing. What a scanner says right after it is switched on is on no recording yet.",
+        Step("state", "Read the scanner's state", "drive", "Reads a few registers and writes nothing: it tells where the scanner stands.",
              ("Do not open VueScan.", "Press Read the state."), commands=("stage",)),
-        Step("preview", "Scan a preview", "drive", "The first move of the carriage: to its reference, over the frame at 600 dpi and back. It sounds like a preview of VueScan.",
-             (holder, start, quiet.format("Scan a preview"), watch), commands=("start8200", "scan8200:600")),
-        Step("low", "Scan at 1200 dpi", "drive", "The frame at 1200 dpi, about 15 seconds.",
-             (holder, start, quiet.format("Scan at 1200 dpi"), watch), commands=("start8200", "scan8200:1200")),
-        Step("cancel", "Scan and stop early", "drive", "The driver ends a scan at 3600 dpi by itself after a quarter of it, and the carriage has to come home. This has to work before anybody may press Stop.",
-             (holder, start, quiet.format("Scan and stop early"), watch), commands=("start8200", "scan8200:cancel")),
-        Step("plain", "Scan at 3600 dpi", "drive", "The scan OptiScan would make, about half a minute.",
-             (holder, start, quiet.format("Scan at 3600 dpi"), "Leave the holder where it is for the next step.", watch), commands=("start8200", "scan8200:3600")),
-        Step("infrared", "Scan with infrared", "drive", "The same frame by infrared light, which dust removal needs. It shows how exactly the two scans lie on each other.",
-             ("Leave the holder as it was in the scan at 3600 dpi.", start, quiet.format("Scan with infrared"), watch), commands=("start8200", "scan8200:infrared")),
+        Step("preview", "Scan a preview", "drive", ran + "The first move of the carriage: to its reference, over the frame at 600 dpi and back. It sounds like a preview of VueScan.",
+             (_HOLDER, _START, _QUIET.format("Scan a preview"), _WATCH), usual=False, commands=("start8200", "scan8200:600")),
+        Step("low", "Scan at 1200 dpi", "drive", ran + "The frame at 1200 dpi, about 15 seconds.",
+             (_HOLDER, _START, _QUIET.format("Scan at 1200 dpi"), _WATCH), usual=False, commands=("start8200", "scan8200:1200")),
+        Step("cancel", "Scan and stop early", "drive", ran + "The driver ends a scan at 3600 dpi by itself after a quarter of it, and the carriage has to come home.",
+             (_HOLDER, _START, _QUIET.format("Scan and stop early"), _WATCH), usual=False, commands=("start8200", "scan8200:cancel")),
+        Step("plain", "Scan at 3600 dpi", "drive", ran + "The scan OptiScan makes, about half a minute.",
+             (_HOLDER, _START, _QUIET.format("Scan at 3600 dpi"), "Leave the holder where it is for the next step.", _WATCH), usual=False, commands=("start8200", "scan8200:3600")),
+        Step("infrared", "Scan with infrared", "drive", ran + "The same frame by infrared light, which dust removal needs. It shows how exactly the two scans lie on each other.",
+             ("Leave the holder as it was in the scan at 3600 dpi.", _START, _QUIET.format("Scan with infrared"), _WATCH), usual=False, commands=("start8200", "scan8200:infrared")),
+        Step("restart", "Start a scanner that is started already", "drive", "What OptiScan does when it is closed and opened again. VueScan does it every time it opens; our driver has never done it on a real scanner.",
+             (_HOLDER, _START, "Press Start again. Nothing should move. The scanner then reads as ready.",
+              _QUIET.format("Scan at 1200 dpi") + " It should sound as it always does, about 15 seconds.",
+              "If Start again stops, or the motor runs in it, switch the scanner off, wait 30 seconds, switch it on, and write so in the note.", _WATCH),
+             commands=("start8200", "restart8200", "scan8200:1200")),
+        Step("middle", "Scan at 1800 dpi", "drive", "A resolution VueScan has, and our driver has never made. The carriage goes at a speed between those of 1200 and 3600 dpi, about 20 seconds.",
+             (_HOLDER, _START, _QUIET.format("Scan at 1800 dpi"), "If it stops half-way, press the button that is highlighted then.", _WATCH), commands=("start8200", "scan8200:1800")),
+        Step("longer", "Scan with twice the light", "drive", "The frame at 1200 dpi with every line exposed twice as long: the carriage goes at half its speed, about 20 seconds. An ordinary scan follows at once, because a scan after a long one is where a scanner of this kind has hung.",
+             (_HOLDER, _START, _QUIET.format("Scan with twice the light"), "Then press Scan at 1200 dpi. It should sound as it always does.",
+              "If the second scan stands still and says nothing for half a minute, switch the scanner off, and write so in the note.", _WATCH),
+             commands=("start8200", "scan8200:exposure2", "scan8200:1200")),
+        Step("home", "Bring the carriage home", "drive", "Sometimes a scan ends with the carriage away from home, and until now only switching off helped. Here the driver gives a scan up on purpose before its pass, which leaves the carriage a little way out, and then brings it home. VueScan did it once in a recording.",
+             ("Only if the scans before went well.", _HOLDER, _START, "Press Stop before the pass. The scan ends by itself after a few seconds.",
+              "Press Bring the carriage home when it is highlighted. The motor runs for some seconds and stops. If the scanner reads as ready already, nothing has to be brought home: press Stop before the pass once more, or skip this step.",
+              "Press Scan at 1200 dpi at once. It should sound as it always does, and the frame should lie where it did before.",
+              "If the motor runs for more than ten seconds, or it knocks at the end, switch the scanner off with its button, wait 30 seconds and switch it on.", _WATCH),
+             commands=("start8200", "scan8200:halt", "home8200", "scan8200:1200")),
+        Step("infraredlow", "Infrared at 1200 dpi", "drive", "By infrared light the scanner is on record at 600 and 3600 dpi. At 1200 our driver works its numbers out from those two, so this one is on no recording. About 15 seconds.",
+             ("Only if Scan with infrared went well on your scanner.", _HOLDER, _START, _QUIET.format("Infrared at 1200 dpi"),
+              "If it stops half-way, press the button that is highlighted then, and write in the note what you heard.", _WATCH), commands=("start8200", "scan8200:infrared1200")),
+    ]
+
+
+def _trials_8300i() -> list[Step]:
+    """The 8300i, on which nothing of ours has run: from reading to the longest scan. The early stop comes before the longer
+    scans, because the driver ends every scan that goes wrong in the same way."""
+    off = ("If the motor grinds, knocks or whines, or does not stop, cut the power at once: the scanner's switch, or the plug of its power supply. "
+           "That is always safe, for the scanner and for the film. Then wait 30 seconds, switch it on and press Read the state.")
+    other = "If a command stops half-way, do not press it again. Do what this page says then, and write in the note what you saw and heard."
+    start = "Press Read the state. If Start the scanner is highlighted then, press it."
+    return [
+        Step("state", "Read the scanner's state", "drive", "Reads a few registers and writes nothing. Nothing moves and the lamp stays as it is. No 8300i has ever answered our driver, so this alone is worth a lot.",
+             ("Do not open VueScan or QuickScan Plus.", "Press Read the state.", "If the scanner cannot be reached, check its cable, and that no other program for it is open."), commands=("stage",)),
+        Step("begin", "The first start", "drive", "The first thing our driver writes to an 8300i: the block of settings its recordings begin with.",
+             ("Take the holder out of the scanner.", start, "Nothing should move, but for a carriage that is not at home: it goes there within a few seconds. The scanner then reads as ready.", other, off),
+             commands=("start8300",)),
+        Step("low", "Scan at 1200 dpi", "drive", "The first scan, about 15 seconds. The steps of its motor and its settings are those of the recordings.",
+             ("Only if the first start went well. Stay beside the scanner, with a hand near its switch.", _HOLDER, start, _QUIET.format("Scan at 1200 dpi"),
+              "You should hear what a scan of your own program sounds like: a short move, a pause while it measures its light, the pass, and the way back.", other, off),
+             commands=("start8300", "scan8300:1200")),
+        Step("cancel", "Scan and stop early", "drive", "The driver ends a scan at 1200 dpi by itself after a quarter of it, and the carriage has to come home. No recording shows how an 8300i takes that. The driver ends a scan the same way when anything goes wrong in it, so this has to be known before the longer scans.",
+             ("Only if Scan at 1200 dpi went well. This one is on no recording: stay beside the scanner, with a hand near its switch.", _HOLDER, start, _QUIET.format("Scan and stop early"),
+              "The pass should end soon after it has begun, and the carriage should come home within about three seconds. The scanner then reads as ready.",
+              "If it does not read as ready, switch it off, wait 30 seconds, switch it on, and leave the steps after this one out.", other, off),
+             commands=("start8300", "scan8300:cancel")),
+        Step("longer", "Scan with twice the light", "drive", "The frame at 1200 dpi with every line exposed twice as long, about 20 seconds, and an ordinary scan right after it. The recordings have four times the light, not twice, and a scan after a long one is where an 8300i once hung.",
+             ("Only if Scan and stop early went well.", _HOLDER, start, _QUIET.format("Scan with twice the light"), "Then press Scan at 1200 dpi. It should sound as it did before.",
+              "If the second scan stands still and says nothing for half a minute, cut the power.", other, off),
+             commands=("start8300", "scan8300:exposure2", "scan8300:1200")),
+        Step("infraredlow", "Infrared at 1200 dpi", "drive", "The frame by infrared light, which dust removal needs. The colour lamp stays dark in the pass. About 15 seconds.",
+             ("Only if Scan and stop early went well.", _HOLDER, start, _QUIET.format("Infrared at 1200 dpi"), other, off), commands=("start8300", "scan8300:infrared1200")),
+        Step("plain", "Scan at 3600 dpi", "drive", "The scan OptiScan would make, slower than the others: about half a minute.",
+             ("Only if Scan and stop early went well.", _HOLDER, start, _QUIET.format("Scan at 3600 dpi"), other, off), commands=("start8300", "scan8300:3600")),
     ]
 
 
@@ -152,8 +209,8 @@ def trials(m: Model) -> list[Step]:
     """The trials of OptiScan's own driver, from the least to the most that is asked of the scanner. Every command is
     started by the person, and writes only when the scanner reads as it does in the recordings."""
     if not m.loader:
-        return _trials_8200i()
-    watch = "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button."
+        return _trials_8300i() if m is MODELS[0x181F] else _trials_8200i()
+    watch = _WATCH
     # a start is on record from power-on with no holder, and after a quit, with the holder left at the slot or taken out:
     # not from power-on with a holder in the slot; after an eject the quit comes first
     fresh = "take the holder out, switch the scanner off, wait 30 seconds, switch it on and press Read the state again"
@@ -166,7 +223,9 @@ def trials(m: Model) -> list[Step]:
     wait = "Press {} and wait. Do not touch the holder."
     film = "Put a strip of colour negative film into the holder."
     way = "Bring the holder out"
-    ran = "It has gone through on one 135i: tick it if yours has not done it. "
+    ran = "It has gone through on one 135i: skip it if yours has done it. "
+    never = "Our driver has never done it on a real 135i. "
+    stops = "If one of them stops half-way, press the button that is highlighted then, and write in the note what you saw and heard."
     return [
         Step("state", "Read the scanner's state", "drive", "Reads a few registers and writes nothing: it tells whether the scanner answers our driver at all and where it stands.",
              ("Press Read the state.",), commands=("stage",)),
@@ -181,6 +240,12 @@ def trials(m: Model) -> list[Step]:
              commands=("start", "load", "quit")),
         Step("slot", "Start with the holder in the slot, and close", "drive", ran + "What OptiScan does when it is opened and closed again without a scan. The holder is not taken in.",
              ("Leave the holder in the slot as the step before left it.", start, out.format(way), watch), usual=False, commands=("start", "quit")),
+        Step("slotted", "Switch on with the holder in the slot", "drive", "Many people leave the holder in the slot and switch the scanner on. The driver then moves it an inch out first and takes it in after that. " + never,
+             ("Take the holder out and switch the scanner off. Wait 30 seconds, put the holder into the slot, about 10 to 15 mm deep, without pushing it further, and switch the scanner on.",
+              "Press Read the state, then Move the holder an inch out. The motor turns for a moment, and the holder stays in the slot or slides out a little.",
+              "If Take the holder in is highlighted now, take the holder out, press the button and push the holder in until the scanner pulls it in. If Move the holder an inch out is highlighted again, "
+              "the step ends here: take the holder out, switch the scanner off, wait 30 seconds, switch it on, and press Skip.",
+              out.format(way), leave, failed, watch), commands=("out", "load", "quit")),
         Step("ejected", "Scan, eject, and the next strip", "drive", "A scan at 1200 dpi (about a minute) and the eject as the scanner's button does it, then the same again without switching the scanner off. After an eject our driver could not go on before.",
              (film, start, load, wait.format("Scan at 1200 dpi"), out.format("Eject the holder"),
               "Then press Bring the holder out once more: it closes the scanner, and the holder does not move.",
@@ -192,19 +257,35 @@ def trials(m: Model) -> list[Step]:
         Step("low", "Two strips in a row at 1200 dpi", "drive", ran + "Calibration, one pass over the strip and the way back, twice.",
              (film, start, load, wait.format("Scan at 1200 dpi"), out.format(way), "Now the same once more: Start the scanner, Take the holder in, scan, Bring the holder out.", failed, watch),
              usual=False, commands=("start", "load", "scan:1200", "quit"), rounds=2),
+        Step("twice", "Two scans with the holder left inside", "drive", "Plustek's program scans again without bringing the holder out. " + never + "About three minutes.",
+             ("Only if a scan at 1200 dpi went well on your scanner.", film, start, load, wait.format("Scan at 1200 dpi"),
+              "When it is done the holder stays inside. " + wait.format("Scan again at 1200 dpi") + " It should sound like the first: a few seconds in place, the pass, the way back.",
+              out.format(way), leave, stops, failed, watch), commands=("start", "load", "scan:1200", "again:1200", "quit")),
+        Step("stopagain", "A scan after a stopped one", "drive", "The driver ends a scan at 3600 dpi by itself after a quarter of it, the holder comes home and stays inside, and the next scan starts from there. " + never,
+             ("Only if the two scans before it went well.", film, start, load, wait.format("Scan and stop early"), wait.format("Scan again at 1200 dpi"), out.format(way), leave, stops, failed, watch),
+             commands=("start", "load", "scan:cancel", "again:1200", "quit")),
+        Step("next", "The next strip straight after an eject", "drive", "After an eject the next strip is taken in at once, without Bring the holder out and Start the scanner in between. A recording of Plustek's program has it. " + never,
+             ("Only if Scan, eject, and the next strip went well.", film, start, load, wait.format("Scan at 1200 dpi"), out.format("Eject the holder"),
+              "Take the holder out and change the strip if you have another. Press Take the next strip in, and push the holder gently into the slot until the scanner pulls it in.",
+              wait.format("Scan the next strip"), out.format(way), leave, stops, failed, watch),
+             commands=("start", "load", "scan:1200", "eject", "reload", "scan:next", "quit")),
         Step("plain", "Scan at 3600 dpi", "drive", ran + "The full scan as Plustek's program makes it (about three minutes, 1.1 GB on disk).",
              (film, start, load, wait.format("Scan at 3600 dpi"), out.format(way), failed, watch), usual=False, commands=("start", "load", "scan:3600", "quit")),
         Step("infrared", "Scan with infrared", "drive", ran + "The scan with an infrared line after every colour line (about five minutes, 2.3 GB on disk).",
              (film, start, load, wait.format("Scan with infrared"), out.format(way), failed, watch), usual=False, commands=("start", "load", "infrared", "quit")),
         Step("strip", "Make a preview", "drive", ran + "The first of OptiScan's own passes, which Plustek's program does not make: quickly over the whole strip to its far end, a stop there, and the way home. It sounds different from the scans before.",
              (film, start, load, wait.format("Make a preview"), out.format(way), failed, watch), usual=False, commands=("start", "load", "strip:preview", "quit")),
+        Step("previews", "Two previews in a row", "drive", "What OptiScan does when Preview is pressed again: a second preview with the holder left inside. " + never + "About a minute.",
+             ("Only if the preview and the two scans with the holder left inside went well.", film, start, load, wait.format("Make a preview"),
+              wait.format("Make another preview") + " It should sound like the first.", out.format(way), leave, stops, failed, watch),
+             commands=("start", "load", "strip:preview", "again:preview", "quit")),
         Step("frames", "Scan two frames", "drive", "How OptiScan scans: a preview to the far end, then frame 5 and frame 2 on the way back, frame 2 a second time forwards (about three minutes). The holder changes direction several times. In the first run the edge of frame 2 was cut off; the plan of the passes was corrected, and this shows whether it is right now.",
              (film, start, load, wait.format("Scan two frames"), out.format(way), failed, watch),
              commands=("start", "load", "strip:frames", "quit")),
-        Step("six", "Scan six frames", "drive", "A whole strip as OptiScan scans it: a preview, then the six frames one after another on the way back, with a stop between them (about five minutes, 1.2 GB on disk). Never run on a real 135i.",
+        Step("six", "Scan six frames", "drive", "A whole strip as OptiScan scans it: a preview, then the six frames one after another on the way back, with a stop between them (about five minutes, 1.2 GB on disk). It has never run on a real 135i.",
              ("Only if the two frames before it went well.", "Put a strip of six frames into the holder if you have one.", start, load, wait.format("Scan six frames"), out.format(way), failed, watch),
              commands=("start", "load", "strip:six", "quit")),
-        Step("sweeps", "Scan a frame three times", "drive", "A preview, then frame 5 three times with longer and longer light, back, forth and back, and frame 2 once (about seven minutes, 1 GB on disk). OptiScan joins such scans into one with less noise. Never run on a real 135i.",
+        Step("sweeps", "Scan a frame three times", "drive", "A preview, then frame 5 three times with longer and longer light, back, forth and back, and frame 2 once (about seven minutes, 1 GB on disk). OptiScan joins such scans into one with less noise. It has never run on a real 135i.",
              ("Only if the two frames before it went well.", film, start, load, wait.format("Scan a frame three times"), out.format(way), failed, watch),
              commands=("start", "load", "strip:sweeps", "quit")),
         Step("light", "Scan a frame and its infrared", "drive", ran + "A preview, one frame in colour and then the same frame by infrared light alone (about two minutes): the faster way to find dust.",
@@ -213,6 +294,17 @@ def trials(m: Model) -> list[Step]:
         Step("stopstrip", "Preview and stop early", "drive", ran + "The driver ends a preview by itself after a quarter of it, and the scanner has to bring the holder home. OptiScan's Stop button does the same.",
              ("Only if the preview went well.", film, start, load, wait.format("Preview and stop early"), out.format(way), failed, watch), usual=False,
              commands=("start", "load", "strip:cancel", "quit")),
+        Step("deep", "Switch off with the holder inside", "drive", "What happens when the power goes in the middle of a scan: the holder stays inside, and the driver has to bring it out an inch at a time. On one 135i it did so after a scan that had stopped.",
+             ("Only if Switch on with the holder in the slot went well. An empty holder is best.", start, load,
+              "When the motor is quiet, switch the scanner off with the holder inside. Wait 30 seconds and switch it on.",
+              "Press Read the state, then Move the holder an inch out. The holder moves outwards for a moment.",
+              "Take the holder if it comes easily. If not, press the button again, up to ten times. Do not pull it by force.",
+              "When it is out, switch the scanner off, wait 30 seconds and switch it on.", failed, watch), commands=("start", "load", "out")),
+        Step("ultra", "Scan at 7200 dpi", "drive", "The highest resolution, with both rows of the sensor. The holder goes very slowly: about ten minutes, and the scan takes 4.6 GB on your disk. Only a small piece of it goes into the file you send. "
+             "Plustek's program makes such a scan. " + never,
+             ("Only if Scan at 3600 dpi went well.", "See that 6 GB are free on your disk. Connect the Mac to its power supply and do not let it sleep.", film, start, load,
+              wait.format("Scan at 7200 dpi"), out.format(way), leave, "If you have to end it, press Stop the scan: the scanner brings the holder home.", stops, failed, watch),
+             commands=("start", "load", "scan:7200", "quit")),
         Step("stuck", "Only if the holder stays inside", "drive", "Skip this step when the holder has come out. It moves a holder that a stopped command left inside an inch outwards at a time. On one 135i it brought the holder out.",
              ("Do not pull the holder by force.", "Switch the scanner off, wait 30 seconds and switch it on again, with the holder as it is.",
               "Press Read the state. If Move the holder an inch out is highlighted then, press it.",

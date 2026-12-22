@@ -13,6 +13,13 @@ runs along the film is in a few blocks and falls out; so does a scratch on the
 film that runs through fewer than half of the frames (it is on the film, not
 in the scanner, and is not corrected here).
 
+All this holds for a pass whose pixels across are the pixels of the sensor. A
+frame of a scanner whose holder is pushed by hand (models.BY_HAND) is kept
+turned, a pixel across it is a line of the carriage: what stays the same over
+two such frames is the pictures, and taking it out put 0.3 % of one frame's
+shapes into the other, up to 1.8 % (two frames of film at 3600). The editor
+does not ask for the gains of those.
+
 `gains(data)` gives the factor per pixel and colour that takes the streaks
 out. A colour of a pixel that is more than 5 % off is taken for dead, hot or
 stuck: no factor mends it, and it is drawn from the pixels on either side
@@ -47,14 +54,16 @@ def smooth(v: np.ndarray, reach: int = REACH, skip: int = SKIP) -> np.ndarray:
     return (wide - near) / (2 * (reach - skip))
 
 
-def streaks(data: np.ndarray, dpi: int = frames.DPI) -> np.ndarray | None:
+def streaks(data: np.ndarray, dpi: int = frames.DPI, film: tuple | None = None) -> np.ndarray | None:
     """Per pixel of the sensor and colour, the logarithm of how much lighter
     than its neighbours the pixel reads over the pass; None if the pass holds
     too little film. `data`: lines x pixels x 3 as the scanner gave them (the
-    colours need not be on the same line)."""
+    colours need not be on the same line). `film`: the pixels between which the
+    film lies in the holder (models.Profile.across of the model that scanned;
+    the 135's, frames.ACROSS, when not said)."""
     scale = max(1, dpi // frames.DPI)
     k = max(1, data.shape[1] // frames.WIDTH)  # a wide pass has k times the pixels across
-    a, b = frames.ACROSS[0] * k, frames.ACROSS[1] * k
+    a, b = (v * k for v in film or frames.ACROSS)
     found = []
     for first in range(0, data.shape[0] - BLOCK * scale + 1, BLOCK * scale):
         block = data[first : first + BLOCK * scale : STEP * scale]
@@ -70,12 +79,12 @@ def streaks(data: np.ndarray, dpi: int = frames.DPI) -> np.ndarray | None:
     return out
 
 
-def gains(data: np.ndarray, dpi: int = frames.DPI) -> np.ndarray:
+def gains(data: np.ndarray, dpi: int = frames.DPI, film: tuple | None = None) -> np.ndarray:
     """Factor per pixel of the sensor and colour (pixels x 3) that takes the
     streaks out of the pass; ones where there is nothing to go by. A pixel
     whose colour is further off than MOST is not a matter of a factor (dead,
     hot or stuck): it gets NaN, and `apply` fills it in from its neighbours."""
-    s = streaks(data, dpi)
+    s = streaks(data, dpi, film)
     if s is None:
         return np.ones((data.shape[1], 3), dtype=np.float32)
     out = np.exp(-s).astype(np.float32)

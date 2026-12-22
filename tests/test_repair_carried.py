@@ -1,4 +1,4 @@
-"""A repair made in a scan of a film goes along when frames are added to the film (app/scanner.py carry_repair): the
+"""A repair made in a scan of a film goes along when frames are added to the film (app/joins.py carry_repair): the
 frame of the new scan takes it when it is developed to the very same picture (app/dust.py Marks.adopt), and not when the
 picture or the marks are others."""
 
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dust  # noqa: E402
-import scanner  # noqa: E402
+import joins  # noqa: E402
 import test_dustexport as bed  # noqa: E402  (the made-up pass and the scan opened on it)
 
 
@@ -36,7 +36,7 @@ class Carried(bed.Bed):
     def carry(self):
         count = len(self.scan.windows)
         numbers = list(range(1, count + 1))
-        scanner.carry_settings(self.base, self.folder, numbers, numbers)
+        joins.carry_settings(self.base, self.folder, numbers, numbers)
         self.scan = self.open()
 
     def left(self):
@@ -87,7 +87,7 @@ class Carried(bed.Bed):
     def test_a_frame_scanned_again_carries_nothing(self):
         count = len(self.scan.windows)
         numbers = list(range(1, count + 1))
-        scanner.carry_settings(self.base, self.folder, numbers, numbers, {1})
+        joins.carry_settings(self.base, self.folder, numbers, numbers, {1})
         self.assertFalse((self.folder / "dust-marks").exists() and self.left())
 
 

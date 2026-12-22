@@ -139,7 +139,7 @@ class Busy(Exception):
 
 
 def vendor_app_running() -> bool:
-    """True when QuickScan Plus runs, and also when `ps` cannot say (the check fails closed)."""
+    """True when QuickScan Plus runs, and also when the system cannot say (the check fails closed)."""
     return scan_app_running(("quickscan",)) != ""
 
 
@@ -148,17 +148,27 @@ def vendor_app_running() -> bool:
 SCAN_APPS = {"quickscan": "QuickScan Plus", "vuescan": "VueScan", "silverfast": "SilverFast"}
 
 
+def running_programs() -> list:
+    """The names of the programs that run, as `ps` gives them, on Windows `tasklist` (without a console window of its
+    own flashing up); OSError or CalledProcessError when the system cannot say."""
+    windows = sys.platform == "win32"
+    command = ["tasklist", "/FO", "CSV", "/NH"] if windows else ["ps", "-axo", "comm="]
+    out = subprocess.run(command, capture_output=True, text=True, errors="replace", check=True,
+                         **({"creationflags": 0x08000000} if windows else {})).stdout  # CREATE_NO_WINDOW
+    lines = [line.split('","')[0].lstrip('"') for line in out.splitlines() if line.startswith('"')] if windows else out.splitlines()
+    if not lines:
+        raise OSError(f"{command[0]} names no program")  # this one runs, so the list is not to be believed
+    return lines
+
+
 def scan_app_running(names=tuple(SCAN_APPS)) -> str:
-    """The name of a scanning program that runs (SCAN_APPS), "" when none does; when the process
-    list cannot be read, a name too (the check fails closed)."""
-    cmd = ["tasklist", "/FO", "CSV", "/NH"] if sys.platform == "win32" else ["ps", "-axo", "comm="]
+    """The name of a scanning program that runs (SCAN_APPS), "" when none does; when the system cannot say, a name too
+    (the check fails closed)."""
     try:
-        out = subprocess.run(
-            cmd, capture_output=True, text=True, check=True
-        ).stdout
+        programs = running_programs()
     except (OSError, subprocess.CalledProcessError):
         return "a scanning program"  # fail closed: if the process list cannot be read, one may be running
-    for line in out.splitlines():
+    for line in programs:
         low = line.lower()
         for key in names:
             if key in low:
@@ -192,7 +202,12 @@ class ScanOptions(NamedTuple):
     sensor_speed: int = 2  # 1: optiscan/widescan.py, lines of 10368 pixels in sensor.raw
 
 
-EJECT_BYTE = 0x44            # the Eject button, on the interrupt endpoint (docs/protocol.md, "Interrupt bytes and the eject")
+# The buttons of the scanners, by the byte each sends on the interrupt endpoint (docs/protocol.md, "Interrupt bytes and
+# the eject"): 44, 20, 40 and 04 on the 135 and on the first owner's 135i. A third owner's 135i sends 48 for Eject and 28
+# for the last (2026-12-20, "buttons": its program moved the holder out half a second after the 48). They are bytes of
+# their own and not the others with the holder's bit 08 set: without it 48 would be Negative.
+BUTTONS = {0x44: "eject", 0x20: "positive", 0x40: "negative", 0x04: "custom", 0x48: "eject", 0x28: "custom"}
+EJECT_BYTES = frozenset(byte for byte, name in BUTTONS.items() if name == "eject")
 BUTTON_LOOK_SECONDS = 0.3
 EJECT_PRESSED = "cancelled; Eject pressed on the scanner"
 ROOM_SPARE = 512 * 2**20  # bytes free on the disk after a pass's files, for what the editor writes beside them
@@ -250,14 +265,22 @@ def close_all(files: list) -> None:
             pass
 
 
+def calibration_files(run) -> dict:
+    """{file name: bytes} of the still lines the calibration of a run took."""
+    return {name.replace(",", "").replace(" ", "-") + ".bin": data for name, data in {**run.lines, **run.blocks}.items()}
+
+
+def table_level(run) -> list:
+    """The shading table's level a run is made with (a 135i has its own), for optiscan/meter.py."""
+    return list(getattr(run, "flat", scan_seq.FLAT)[1])
+
+
 def still_lines(out: Path, run, files: dict | None = None) -> None:
     """What a pass that is over leaves beside its data, into `out`: the still lines of the calibration, or `files`
     ({name: bytes}). A disk that refuses them (the full one that ended the pass, most likely) is told of in the log and
     does not take the place of what ended it; where they are needed (the join of the rows) they are then missed."""
-    if files is None:
-        files = {name.replace(",", "").replace(" ", "-") + ".bin": data for name, data in {**run.lines, **run.blocks}.items()}
     try:
-        for name, data in files.items():
+        for name, data in (calibration_files(run) if files is None else files).items():
             (out / name).write_bytes(data)
     except OSError as e:
         print("the calibration lines of the pass are not kept: %s" % e, file=sys.stderr)
@@ -290,7 +313,11 @@ def whole_pass(raw: Path, preview: dict) -> None:
 
 
 class Driver:
+    joins_ahead = True  # its frames may be made while the next ones are read (`ahead`)
+    ahead = None        # app/ahead.py Ahead, for one run of frames: told when the calibration is over, asked which passes are made already
     _widened = False  # the lines of a pass are kept as the scanner's own two rows (a 135i's are made as wide: driver135i.py)
+    _adopted = None  # what `_connected` changed in making this the driver of another model (`close` puts it back)
+    longest_exposure = max(framescan.ChannelPasses.exposures)  # of a pass of a scan of frames
 
     def __init__(self, report=None, open_io=UsbIo.open, app_running=scan_app_running, sleep=time.sleep,
                  clock=time.monotonic):
@@ -334,25 +361,38 @@ class Driver:
         return self._connected()
 
     def _connected(self) -> dict:
+        made = None
         if self._model() is models.OF135I and type(self) is Driver:
             # the same calls with a 135i's sequences, its gate and its log: the editor keeps the driver it made
-            from .driver135i import Driver135i
-
-            self.__class__ = Driver135i
-            self._adopt()
-        elif self._model() is models.OF8200I and type(self) is Driver:
-            # opened only where the caller looks for it (editor8200i.known_models): the editor's frame by frame calls
-            from .editor8200i import Driver8200i
-
-            self.__class__ = Driver8200i
+            from .driver135i import Driver135i as made
+        elif self._model().key in models.BY_HAND and type(self) is Driver:
+            # an 8200i or 8300i, opened only where the caller looks for one (editor8200i.known_models): the editor's frame by frame calls
+            from .editor8200i import Driver8200i as made
+        if made:
+            self._adopted = {"_frames_class": self._frames_class, "_wide_frames_class": self._wide_frames_class}
+            self.__class__ = made
             self._adopt()
         return self.status()
 
     def close(self) -> None:
-        if self.io is not None and self._owns:
-            self.io.close()
-        self.io, self._owns = None, False
+        io, self.io, owned, self._owns = self.io, None, self._owns, False
         self._strip = None  # a new connection reads the holder's state afresh
+        if self._adopted:  # and the scanner it finds may be of another model: a 135 is not sent a 135i's sequences
+            self.__dict__.update(self._adopted)
+            self.__class__, self._adopted = Driver, None
+        if io is not None and owned:
+            io.close()
+
+    def limits(self) -> dict:
+        """What a scan of frames may ask of this scanner, so that the application offers nothing that would be refused.
+        "dpis": the lines per inch along the holder (1800 is made of a scan at 3600); "longest_exposure" of a pass;
+        "whole_pass": whether `scan` makes a pass over the whole holder. {} for a model scanned a frame at a time by hand
+        (editor8200i.py has its own). Nothing is read from the scanner."""
+        profile = models.PROFILES.get(self._model().product_id)
+        if profile is None:
+            return {}
+        return {"dpis": sorted({1800} | {dpi for dpi in profile.pass_dpis if dpi >= 3600}), "longest_exposure": self.longest_exposure,
+                "whole_pass": not profile.vendor_only}
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -369,14 +409,19 @@ class Driver:
     def _eject_pressed(self) -> bool:
         """While a pass delivers its lines, with `eject_button` set: one look at the interrupt endpoint every
         BUTTON_LOOK_SECONDS (a read that waits 1 ms; nothing is written). True when the Eject button of the scanner
-        (byte 44) was pressed: the pass is then ended as a cancel ends it, and the chip brings the holder home. Other
+        (EJECT_BYTES) was pressed: the pass is then ended as a cancel ends it, and the chip brings the holder home. Other
         bytes are dropped. Not the vendor's (its driver drops every byte that comes during a scan); run on the
         scanner 2026-12-10 (a whole pass)."""
         look = getattr(self.io, "read_interrupt", None)
         if not self.eject_button or look is None or self._clock() - self._looked < BUTTON_LOOK_SECONDS:
             return False
         self._looked = self._clock()
-        return look(1) == EJECT_BYTE
+        return look(1) in EJECT_BYTES
+
+    def _may_stop(self, run, number: int, lines: int) -> bool:
+        """Whether pass `number` of `run` may be ended here, `lines` of it read, when the person asks for it: anywhere on
+        a 135. Where it may not, the wish is kept until it may (_recorded)."""
+        return True
 
     # helpers
 
@@ -561,6 +606,61 @@ class Driver:
         finally:
             self._lock.release()
 
+    def _after(self) -> dict:
+        """The registers a report shows as they are after a pass."""
+        return self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
+
+    def _recorded(self, out: Path, run, do, captured: list, of_lines: int, line_bytes: int, first: int = 0, on_data=None) -> tuple:
+        """What every pass and run of passes has in common: `do`, which has `run` make its passes, with the data of pass
+        number `first` + i in the file captured[i], `of_lines` lines of `line_bytes` in all, and the still lines of the
+        calibration in `out`. `on_data(number, data)`: the data as it comes (it is in the file already). Returns
+        (the run's result, the lines got). Raises Refused before anything is sent (no room, a file that cannot be
+        opened), Stopped when the sequence stopped or the person cancelled, and whatever else went wrong as it is."""
+        total, got, wish = of_lines * line_bytes, 0, None  # `wish`: why the pass is to be ended
+        reason = room_problem(out, total * 3 // 2 if line_bytes == widescan.LINE_BYTES else total)  # both rows: the averaged pass is written beside
+        if reason:
+            raise Refused(reason, "disk")
+        files, of_pass = open_all(captured), [0] * len(captured)
+
+        def sink(number: int, data: bytes) -> None:
+            nonlocal got, wish
+            if self.ahead and not got:  # the calibration is over
+                self.ahead.began(lambda folder: self._known_rows(folder, run))
+            written(files[number - first], data)
+            got += len(data)
+            of_pass[number - first] += len(data)
+            if on_data:
+                on_data(number, data)
+            self._emit("scan", "data", got=got, total=total)
+            if wish is None and self._cancel.is_set():
+                wish = "cancelled"
+            elif self._eject_pressed():
+                wish = EJECT_PRESSED
+            if wish and self._may_stop(run, number, of_pass[number - first] // line_bytes):
+                raise Cancelled(wish)
+
+        if hasattr(run, "frame_sink"):
+            run.frame_sink = sink
+        else:  # a whole pass (scan.Scan)
+            run.sink = lambda data: sink(first, data)
+        self._emit("scan", "begin", total=total)
+        r, stopped = None, None
+        try:
+            r = do()
+        except Aborted as e:
+            stopped = e
+        finally:
+            close_all(files)
+        still_lines(out, run)
+        kept = stopped is None and wish and not getattr(run, "open", False)  # to the last line, and the holder is home
+        if stopped is not None or kept:
+            after = self._after()
+            self._emit("scan", "stopped")
+            cancelled = kept or isinstance(stopped, Cancelled)
+            raise Stopped(wish if kept else str(stopped), run.status, after, bool(cancelled), captured[0], got // line_bytes, of_lines,
+                          home=bool(kept or cancelled and getattr(run, "home", False))) from stopped
+        return r, got // line_bytes
+
     def scan(self, out: Path, options: ScanOptions = ScanOptions(), on_data=None) -> dict:
         """The scan of optiscan/scan.py up to the files of the pass: pass.raw and
         the calibration .bin files in `out`. The frames are cut by the caller
@@ -601,44 +701,18 @@ class Driver:
             out.mkdir(parents=True, exist_ok=True)
             raw = out / ("sensor.raw" if wide else "pass.raw")
             line_bytes = widescan.LINE_BYTES if wide else session.LINE_BYTES
-            total = of_lines * line_bytes
-            reason = room_problem(out, total * 3 // 2 if wide else total)  # at speed 1 the averaged pass is written beside
-            if reason:
-                raise Refused(reason, "disk")
-            got = 0
-            r = None
-            stopped = None
-            self._emit("scan", "begin", total=total)
-            files = open_all([raw])
 
-            def sink(data: bytes) -> None:
-                nonlocal got
-                written(files[0], data)
-                got += len(data)
-                if on_data:
-                    on_data(data)
-                self._emit("scan", "data", got=got, total=total)
-                if self._cancel.is_set():
-                    raise Cancelled("cancelled")
-                if self._eject_pressed():
-                    raise Cancelled(EJECT_PRESSED)
+            def note(lines: int) -> None:
+                if wide:
+                    still_lines(out, run, {"sensor.json": json.dumps({**widescan.info(run), "lines": lines}, indent=1).encode()})
 
-            run.sink = sink
             try:
-                r = run.run()
-            except Aborted as e:
-                stopped = e
-            finally:
-                close_all(files)
-            still_lines(out, run)
-            after = self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
-            lines = got // line_bytes
-            if wide:
-                still_lines(out, run, {"sensor.json": json.dumps({**widescan.info(run), "lines": lines}, indent=1).encode()})
-            if stopped is not None:
-                self._emit("scan", "stopped")
-                raise Stopped(str(stopped), run.status, after, isinstance(stopped, Cancelled), raw, lines, of_lines,
-                              home=isinstance(stopped, Cancelled) and run.home) from stopped
+                r, lines = self._recorded(out, run, run.run, [raw], of_lines, line_bytes, on_data=on_data and (lambda number, data: on_data(data)))
+            except Stopped as e:
+                note(e.lines)
+                raise
+            after = self._after()
+            note(lines)
             self._emit("scan", "done")
             return {**r, "calibration_lines": r["lines"], "raw": raw, "line_bytes": line_bytes, "lines": lines, "of_lines": of_lines, "after": after}
         finally:
@@ -693,50 +767,19 @@ class Driver:
             line_bytes = widescan.LINE_BYTES if wide else session.LINE_BYTES
             paths = [out / f"frame-{n}.raw" for n in range(1, len(passes) + 1)]
             captured = [out / f"frame-{n}-sensor.raw" for n in range(1, len(passes) + 1)] if wide else paths
-            total = sum(p["lines"] for p in passes) * line_bytes
-            reason = room_problem(out, total * 3 // 2 if wide else total)
-            if reason:
-                raise Refused(reason, "disk")
-            files = open_all(captured)
-            got, r, stopped = 0, None, None
-
-            def sink(number: int, data: bytes) -> None:
-                nonlocal got
-                written(files[number], data)
-                got += len(data)
-                if on_data and not wide:
-                    on_data(number, data)
-                self._emit("scan", "data", got=got, total=total)
-                if self._cancel.is_set():
-                    raise Cancelled("cancelled")
-                if self._eject_pressed():
-                    raise Cancelled(EJECT_PRESSED)
-
-            run.frame_sink = sink
-            self._emit("scan", "begin", total=total)
+            of_lines = sum(p["lines"] for p in passes)
             more = {"sensor_speed": 1, "averaged": average} if wide else {}
             try:
-                r = run.run()
-            except Aborted as e:
-                stopped = e
-            except Exception:  # a USB error, a full disk: the passes read whole before it are told of all the same
-                close_all(files)
+                r, lines = self._recorded(out, run, run.run, captured, of_lines, line_bytes, on_data=None if wide else on_data)
+            except Refused:  # nothing was begun
+                raise
+            except Exception:  # stopped, a USB error, a full disk: the passes read whole before it are told of all the same
                 self._note_whole(out, run, passes, captured, line_bytes, {"dpi": dpi, **more})
                 raise
-            finally:
-                close_all(files)
-            still_lines(out, run)
-            after = self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
-            lines, of_lines = got // line_bytes, total // line_bytes
-            if stopped is not None:
-                self._note_whole(out, run, passes, captured, line_bytes, {"dpi": dpi, **more})
-                self._emit("scan", "stopped")
-                raise Stopped(str(stopped), run.status, after, isinstance(stopped, Cancelled), captured[0], lines, of_lines,
-                              home=isinstance(stopped, Cancelled) and getattr(run, "home", False)) from stopped
+            after = self._after()
             if stay and run.open:
                 self._strip = (run, out)  # the holder waits where the last pass stopped
-            record = {"dpi": dpi, "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
-                      "table_level": list(scan_seq.FLAT[1]), **more}
+            record = {"dpi": dpi, "passes": passes, "done": r["passes"], "gains": list(r["gains"]), "table_level": table_level(run), **more}
             if wide:
                 self._developed(out, run, passes, captured, paths, average, record)
             else:
@@ -778,45 +821,15 @@ class Driver:
         return bool(last.get("preview") and not last.get("reverse")) or self.strip_position >= session.pass_lines(3600)
 
     def _strip_part(self, out: Path, run, do, captured: list, lines: int, first: int = 0, on_data=None):
-        """One part of a strip's run (`do`), its data into the files `captured` (of the passes numbered from `first`);
-        the still lines of the calibration into `out`. Returns (result, lines got); raises Stopped as scan_frames does, and the run is then given up."""
-        total, got, r, stopped = lines * widescan.LINE_BYTES, 0, None, None
-        reason = room_problem(out, total * 3 // 2)
-        if reason:
-            raise Refused(reason, "disk")
-        files = open_all(captured)
-
-        def sink(number: int, data: bytes) -> None:
-            nonlocal got
-            written(files[number - first], data)
-            got += len(data)
-            if on_data:
-                on_data(data)
-            self._emit("scan", "data", got=got, total=total)
-            if self._cancel.is_set():
-                raise Cancelled("cancelled")
-            if self._eject_pressed():
-                raise Cancelled(EJECT_PRESSED)
-
-        run.frame_sink = sink
-        self._emit("scan", "begin", total=total)
+        """One part of a strip's run (_recorded, at sensor speed 1). One that was begun and did not end well leaves no
+        strip: the run is given up, and after a USB error or any other failure it is not known where the holder stands."""
         try:
-            r = do()
-        except Aborted as e:
-            stopped = e
-        except BaseException:
-            self._strip = None  # a USB error or any other failure: where the holder stands is no longer known
+            return self._recorded(out, run, do, captured, lines, widescan.LINE_BYTES, first, on_data and (lambda number, data: on_data(data)))
+        except Refused:
             raise
-        finally:
-            close_all(files)
-        still_lines(out, run)
-        if stopped is not None:
+        except BaseException:
             self._strip = None
-            after = self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
-            self._emit("scan", "stopped")
-            raise Stopped(str(stopped), run.status, after, isinstance(stopped, Cancelled), captured[0], got // widescan.LINE_BYTES,
-                          lines, home=isinstance(stopped, Cancelled) and getattr(run, "home", False)) from stopped
-        return r, got // widescan.LINE_BYTES
+            raise
 
     def strip_preview(self, out: Path, after_pass: bool = False, on_data=None) -> dict:
         """The preview of a strip scanned without idle moves, from where the holder stands. At the home sensor: the
@@ -831,60 +844,72 @@ class Driver:
         backward pass gives the far end first)."""
         self._enter(True)
         try:
-            io, rq = self.io, start_seq.BREQUEST
             out = Path(out)
-            if self.strip_open:
+            back = self.strip_open
+            preview = self._preview_pass(back)
+            if back:
                 run, _ = self._strip
                 if not self.strip_far:
                     raise Refused("the holder stands at line %d, not at the far end: strip_home first" % self.strip_position)
-                status = io.read_reg(0x101, rq)
-                if status & (LOADER | MOTORENB):
-                    raise Refused("reg 0x101 reads %02x: the holder is not where the preview left it" % status)
-                preview = framescan.strip_preview_back()
-                try:
-                    run._checked([preview], run.passes[-1])
-                except ValueError as e:
-                    raise Refused(str(e)) from e
-                out.mkdir(parents=True, exist_ok=True)
-                r, lines = self._strip_part(out, run, lambda: run.more([preview]), [out / "sensor.raw"], preview["lines"],
-                                            len(run.passes), on_data)
-                self._strip = None  # the chip brought the holder home
+                self._still_there()
             else:
-                state = tuple(io.read_reg(reg, rq) for reg in calibrate.AFTER_LOAD_REGS)
-                reg03, status = io.read_reg(0x03, rq), io.read_reg(0x101, rq)
-                reason = (calibrate.after_pass_problem if after_pass else calibrate.after_load_problem)(state, reg03, status)
+                reason, reg03 = self._loaded_problem(after_pass)
                 if reason:
                     raise Refused(reason)
-                preview = framescan.strip_preview()
-                run = self._wide_frames_class(io, None, [preview], sleep=self._sleep, clock=self._clock, lamp_on=reg03 == 0x30,
-                                              after_pass=after_pass, dpi=3600, open_end=True)
-                io.join()
-                out.mkdir(parents=True, exist_ok=True)
+            try:
+                if back:
+                    run._checked([preview], run.passes[-1])
+                else:
+                    run = self._wide_frames_class(self.io, None, [preview], sleep=self._sleep, clock=self._clock, lamp_on=reg03 == 0x30,
+                                                  after_pass=after_pass, dpi=3600, open_end=True)
+            except ValueError as e:
+                raise Refused(str(e)) from e
+            if not back:
+                self.io.join()
+            out.mkdir(parents=True, exist_ok=True)
+            if back:
+                r, lines = self._strip_part(out, run, lambda: run.more([preview]), [out / "sensor.raw"], preview["lines"], len(run.passes), on_data)
+                self._strip = None  # the chip brought the holder home
+            else:
                 self._strip = None
                 r, lines = self._strip_part(out, run, run.run, [out / "sensor.raw"], preview["lines"], 0, on_data)
                 self._strip = (run, out)
-            back = bool(preview.get("reverse"))
             self._emit("scan", "develop")
             with developing():
-                from .picture import wide
-                (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
-                raw = wide.develop(out, report=lambda text: None, exposure=preview["exposure"], average=True, dpi=preview["dpi"],
-                                   reverse=back)
+                raw = self._develop_preview(out, run, preview)
                 (out / "sensor.raw").unlink()
                 if back:
                     whole_pass(raw, preview)
-                # the white line of the front end as a pass of 5184 pixels has it, for optiscan/meter.py
-                line = out / "white-line.bin"
-                if line.exists() and line.stat().st_size == widescan.LINE_BYTES:
-                    import numpy as np
-                    pairs = np.frombuffer(line.read_bytes(), dtype="<u2").reshape(-1, 2, 3).astype(np.float32)
-                    line.write_bytes(np.rint(pairs.mean(axis=1)).astype("<u2").tobytes())
             self._emit("scan", "done")
             return {**r, "raw": raw, "lines": lines, "of_lines": preview["lines"], "away": not back,
-                    "position": framescan.far_end() if not back else 0,
-                    "after": self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))}
+                    "position": framescan.far_end() if not back else 0, "after": self._after_preview()}
         finally:
             self._lock.release()
+
+    def _preview_pass(self, back: bool) -> dict:
+        return framescan.strip_preview_back() if back else framescan.strip_preview()
+
+    def _develop_preview(self, out: Path, run, preview: dict) -> Path:
+        """pass.raw of a preview's sensor.raw, and what optiscan/meter.py needs beside it."""
+        import numpy as np
+        from .picture import wide
+        (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
+        raw = wide.develop(out, report=lambda text: None, exposure=preview["exposure"], average=True, dpi=preview["dpi"],
+                           reverse=bool(preview.get("reverse")))
+        line = out / "white-line.bin"  # of the front end: as a pass of 5184 pixels has it
+        if line.exists() and line.stat().st_size == widescan.LINE_BYTES:
+            pairs = np.frombuffer(line.read_bytes(), dtype="<u2").reshape(-1, 2, 3).astype(np.float32)
+            line.write_bytes(np.rint(pairs.mean(axis=1)).astype("<u2").tobytes())
+        return raw
+
+    def _after_preview(self) -> dict:
+        return self._after()
+
+    def _still_there(self) -> None:
+        """Refuses when the holder of the open strip is not where its last pass left it."""
+        status = self.io.read_reg(0x101, start_seq.BREQUEST)
+        if status & (LOADER | MOTORENB):
+            raise Refused("reg 0x101 reads %02x: the holder is not where the last pass left it" % status)
 
     def strip_frames(self, out: Path, passes: list, average: bool = True) -> dict:
         """The passes of framescan.from_where (or any that begin with a "here" pass) after strip_preview, with its
@@ -895,10 +920,8 @@ class Driver:
         try:
             if not self.strip_open:
                 raise Refused("no strip is open: strip_preview comes first")
-            run, before = self._strip
-            status = self.io.read_reg(0x101, start_seq.BREQUEST)
-            if status & (LOADER | MOTORENB):
-                raise Refused("reg 0x101 reads %02x: the holder is not where the preview left it" % status)
+            run, _ = self._strip
+            self._still_there()
             try:
                 run._checked(list(passes), run.passes[-1])
             except ValueError as e:
@@ -909,6 +932,8 @@ class Driver:
             of_lines = sum(p["lines"] for p in passes)
             try:
                 r, lines = self._strip_part(out, run, lambda: run.more(passes), captured, of_lines, len(run.passes))
+            except Refused:  # nothing was begun
+                raise
             except Exception:  # stopped, or failed: the passes read whole before it are told of (the files are closed)
                 self._note_whole(out, run, passes, captured, widescan.LINE_BYTES,
                                  {"dpi": max(p.get("dpi", 3600) for p in passes), "sensor_speed": 1, "averaged": average, "from_far_end": True})
@@ -917,11 +942,11 @@ class Driver:
                 self._strip = None
             self._developed(out, run, passes, captured, paths, average,
                             {"dpi": max(p.get("dpi", 3600) for p in passes), "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
-                             "table_level": list(getattr(run, "flat", scan_seq.FLAT)[1]), "sensor_speed": 1, "averaged": average,
+                             "table_level": table_level(run), "sensor_speed": 1, "averaged": average,
                              "from_far_end": True})
             self._emit("scan", "done")
             return {**r, "frames": paths, "line_bytes": widescan.LINE_BYTES, "lines": lines, "of_lines": of_lines,
-                    "after": self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))}
+                    "after": self._after()}
         finally:
             self._lock.release()
 
@@ -932,16 +957,18 @@ class Driver:
             if not self.strip_open:
                 raise Refused("no strip is open")
             run, _ = self._strip
-            status = self.io.read_reg(0x101, start_seq.BREQUEST)
-            self._strip = None  # refused or not, the strip is over; a refusal leaves the state to be read afresh
-            if status & (LOADER | MOTORENB):
-                raise Refused("reg 0x101 reads %02x: the holder is not where the strip left it" % status)
+            try:
+                self._still_there()
+            except Refused:  # the strip is over all the same: the state is to be read afresh
+                self._strip = None
+                raise
+            self._strip = None
             try:
                 r = run.home_now()
             except Aborted as e:
-                after = self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
+                after = self._after()
                 raise Stopped(str(e), run.status, after, isinstance(e, Cancelled)) from e
-            return {"passes": r["passes"], "after": self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))}
+            return {"passes": r["passes"], "after": self._after()}
         finally:
             self._lock.release()
 
@@ -953,14 +980,18 @@ class Driver:
         the run is what the caller hears of."""
         try:
             whole = [n for n, (p, path) in enumerate(zip(passes, captured), 1) if path.stat().st_size == p["lines"] * line_bytes]
-            for name, data in {**run.lines, **run.blocks}.items():
-                (out / (name.replace(",", "").replace(" ", "-") + ".bin")).write_bytes(data)
+            for name, data in calibration_files(run).items():
+                (out / name).write_bytes(data)
             if about.get("sensor_speed") == 1:
-                (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
+                self._note_rows(out, run, passes, captured, whole)
             (out / "passes.json").write_text(json.dumps({**about, "passes": passes, "whole": whole, "stopped": True,
-                                                         "table_level": list(scan_seq.FLAT[1])}, indent=1) + "\n")
+                                                         "table_level": table_level(run)}, indent=1) + "\n")
         except Exception as e:
             print("the passes read whole are not kept: %r" % e, file=sys.stderr)  # stopped before the calibration was over, or the disk is gone: nothing is kept; the log says why, as before
+
+    def _note_rows(self, out: Path, run, passes: list, captured: list, whole: list) -> None:
+        """What develop_whole needs to make frame-N.raw of the passes `whole`."""
+        self._rows_info(out, run)
 
     def _developed(self, out: Path, run, passes: list, captured: list, paths: list, average: bool, record: dict) -> None:
         """passes.json (`record`) and frame-N.raw (_develop_frames) of a run read to its last line. Until the last of
@@ -970,20 +1001,35 @@ class Driver:
             path = out / "passes.json"
             atomic.write(path, json.dumps({**record, "whole": list(range(1, len(passes) + 1)),
                                            **({"widened": True} if self._widened else {})}, indent=1) + "\n")
-            self._develop_frames(out, run, passes, captured, paths, average)
-            atomic.write(path, json.dumps(record, indent=1) + "\n")
+            if not self._develop_frames(out, run, passes, captured, paths, average):
+                atomic.write(path, json.dumps(record, indent=1) + "\n")
 
-    def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> None:
+    def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> set:
         """frame-N.raw of every frame-N-sensor.raw of a scan frame by frame at sensor speed 1 (optiscan/picture/wide.py),
-        the sensor files removed once averaged. Nothing is sent to the scanner."""
+        the sensor files removed once averaged. Returns the passes `ahead` had made (their sensor files stay, and
+        passes.json names them as whole, until the caller has taken them over). Nothing is sent to the scanner."""
         from .picture import wide  # numpy is needed only here
-        (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
+        self._rows_info(out, run)
         self._emit("scan", "develop")
-        for p, source, path in zip(passes, captured, paths):
+        made = self.ahead.settled(out) if self.ahead else set()
+        for n, (p, source, path) in enumerate(zip(passes, captured, paths), 1):
+            if n in made:
+                continue
             wide.develop(out, report=lambda text: None, sensor=source.name, out=path.name, exposure=p["exposure"], average=average,
                          reverse=bool(p.get("reverse")), dpi=p.get("dpi"))
             if average:
                 source.unlink()
+        return made
+
+    @staticmethod
+    def _rows_info(out: Path, run) -> None:
+        (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
+
+    def _known_rows(self, out: Path, run) -> None:
+        """What the rows of a pass are joined by, as far as `run` has it now: the still lines and sensor.json."""
+        for name, data in calibration_files(run).items():
+            (out / name).write_bytes(data)
+        self._rows_info(out, run)
 
     def eject(self) -> dict:
         """The eject of optiscan/quit.py: the quit move without the standby."""

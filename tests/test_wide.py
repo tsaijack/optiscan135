@@ -9,7 +9,7 @@ from unittest import mock
 import numpy as np
 
 from optiscan import shading
-from optiscan.picture import wide
+from optiscan.picture import threads, wide
 
 PIXELS, STILL = 16, 8
 TARGETS = [40000.0, 30000.0, 20000.0]
@@ -169,6 +169,26 @@ class Develop(unittest.TestCase):
                 with mock.patch.object(wide, "CHUNK", chunk):
                     wide.develop(out, lambda s: None)
                 self.assertEqual((out / "pass.raw").read_bytes(), one, chunk)
+
+    def test_threads_change_nothing(self):
+        rng = np.random.default_rng(3)
+        d, out = directory_with(rng.integers(0, 65536, (90, PIXELS, 3)), np.full((PIXELS, 3), 200), np.full((PIXELS, 3), 20200))
+        with d, mock.patch.object(wide, "CHUNK", 4):
+            made = []
+            for workers in (1, 4):
+                with mock.patch.object(threads, "WORKERS", workers):
+                    wide.develop(out, lambda s: None, average=True, reverse=True)
+                made.append((out / "pass.raw").read_bytes())
+            self.assertEqual(made[0], made[1])
+
+    def test_a_block_that_fails_leaves_no_pass(self):
+        d, out = self.scene(lines=40)
+        with d, mock.patch.object(wide, "CHUNK", 4):
+            real = wide.corrected
+            with mock.patch.object(wide, "corrected", side_effect=lambda s, y0, *a: (_ for _ in ()).throw(MemoryError()) if y0 == 20 else real(s, y0, *a)):
+                with self.assertRaises(MemoryError):
+                    wide.develop(out, lambda s: None)
+            self.assertEqual(list(out.glob("pass*")), [])
 
     def test_values_clip(self):
         dark, white = np.full((PIXELS, 3), 0), np.full((PIXELS, 3), 100)
