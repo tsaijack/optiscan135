@@ -263,12 +263,12 @@ export function openSettings() {
 // off) and "infrared_mode" ("toggle" or "separate"); read by scanner.infrared_choice on the server.
 async function drawInfrared() {
   const rows = [$("set-infrared-row"), $("set-infrared-mode-row")];
-  $("set-infrared").checked = pref("infrared", true) !== false;
+  $("set-infrared").checked = $("sc-infrared").checked = pref("infrared", true) !== false;
   $("set-infrared-mode").value = pref("infrared_mode", "toggle") === "separate" ? "separate" : "toggle";
   $("set-infrared-dpi").value = String([3600, 1800].includes(pref("infrared_dpi", 3600)) ? pref("infrared_dpi", 3600) : 3600);
   let offered = false;
   try { offered = (await (await fetch("/api/infrared")).json()).offered === true; } catch (e) { /* no answer: not shown */ }
-  rows[0].hidden = !offered;
+  rows[0].hidden = $("sc-infrared-row").hidden = !offered;
   rows[1].hidden = !offered || !$("set-infrared").checked;
   showInfraredDpi(offered);
 }
@@ -276,7 +276,23 @@ async function drawInfrared() {
 function showInfraredDpi(offered = !$("set-infrared-row").hidden) {
   $("set-infrared-dpi-row").hidden = !offered || !$("set-infrared").checked || $("set-infrared-mode").value !== "separate";
 }
-$("set-infrared").onchange = () => { setPref("infrared", $("set-infrared").checked); $("set-infrared-mode-row").hidden = !$("set-infrared").checked; showInfraredDpi(); };
+// The switch is here and above Scan (local addition: it was not found here): one choice, both show it.
+function setInfrared(on) {
+  $("set-infrared").checked = $("sc-infrared").checked = on;
+  setPref("infrared", on);
+  $("set-infrared-mode-row").hidden = $("set-infrared-row").hidden || !on;
+  showInfraredDpi();
+}
+for (const id of ["set-infrared", "sc-infrared"]) $(id).onchange = () => setInfrared($(id).checked);
+let infraredOf;  // the scanner the row above Scan was last asked for
+window.addEventListener("optiscan:snapshot", (e) => {
+  const s = e.detail;
+  $("sc-infrared").disabled = !!s.busy;
+  $("sc-infrared-note").hidden = !s.infrared_missed || !!s.busy || $("sc-infrared-row").hidden;
+  if (infraredOf !== (s.model || "")) { infraredOf = s.model || ""; drawInfrared(); }
+});
+window.addEventListener("optiscan:opened", drawInfrared);
+drawInfrared();
 $("set-infrared-mode").onchange = () => { setPref("infrared_mode", $("set-infrared-mode").value); showInfraredDpi(); };
 $("set-infrared-dpi").onchange = () => setPref("infrared_dpi", Number($("set-infrared-dpi").value));
 $("set-close").onclick = () => dialog.close();

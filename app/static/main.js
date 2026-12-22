@@ -55,6 +55,17 @@ function setFilm(to) {
   updateUi(); requestRedraw();
   if (detailView) detailView.request(0);
 }
+// Where the colours start: the film's own grey line or a fresh film's (Scan.set_own_line on the server). Local addition.
+function showFilmLine() {
+  $("film-line").hidden = film !== "colour" || !state.scan;
+  document.querySelectorAll("#film-line button").forEach((b) => b.classList.toggle("on", !!state.scan && (b.dataset.own === "1") === (state.scan.own === true)));
+}
+document.querySelectorAll("#film-line button").forEach((b) => b.addEventListener("click", () => {
+  if (!state.scan?.ready || (b.dataset.own === "1") === (state.scan.own === true)) return;
+  fetch("/api/film-line", { method: "POST", body: JSON.stringify({ own: b.dataset.own === "1" }) })
+    .then((r) => r.json()).then((said) => { if (said.error) $("message").textContent = said.error; else if (said.anew) location.reload(); })
+    .catch(() => { $("message").textContent = "The server did not take the start of the colours"; });
+}));
 const frameInfo = () => state.scan.frames[state.frame - 1];
 const sectors = () => state.scan.sectors[state.mode];
 
@@ -370,6 +381,7 @@ function refreshThumb(n) {
 // ---------- controls ----------
 function updateUi() {
   const s = cur();
+  showFilmLine();
   for (const [id, kind, off, now, tip] of [["reset", "reset", "Reset frame", "Undo reset", ["Reset every correction of this frame", "Put back the corrections this frame had before the reset"]], ["copy", "copy", "Copy to all frames", "Undo copy", ["Copy the corrections of this frame to all frames", "Put back the corrections every frame had before the copy"]]]) {
     const on = undo?.kind === kind;
     $(id).setAttribute("aria-label", on ? now : off);  // the button shows an icon only: its name is read from here and the title

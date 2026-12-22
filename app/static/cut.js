@@ -223,7 +223,19 @@ const AUTO_KEY = "cut_auto";  // in prefs.js: the scan and the windows of the la
 let scanName = "";
 const autoMark = (windows) => `${scanName}|${JSON.stringify(windows)}`;
 let edited = false;  // the boxes were changed by hand since the table opened: no longer what the program found
-function commit() { pending = true; edited = true; send(); }
+function commit() { pending = true; edited = true; showTrim(null); sayUncropped(false); send(); }
+// "Trim the edges" says what Auto crop has taken off the frames of this scan; null: it has not run, or not on what is there now.
+let trimBefore = "";
+function showTrim(trim) {
+  trimBefore = trim === null ? "" : String(trim);
+  $("cut-trim").value = trimBefore;
+}
+const UNCROPPED = "Auto crop has not run on this scan yet";
+function sayUncropped(yes) {
+  const note = $("cut-note"), trim = +pref("cut_trim", "0");
+  if (yes && !note.textContent) note.textContent = `${UNCROPPED}${trim ? `; it will take ${trim} % off the edges` : ""}.`;
+  else if (!yes && note.textContent.startsWith(UNCROPPED)) note.textContent = "";
+}
 async function send() {
   if (sending) return;
   sending = true;
@@ -248,7 +260,7 @@ async function send() {
           auto = data;
           // the frames are as Auto crop left them, unless a change by hand waits to be sent; the server calls every kept
           // cut the person's, so the page remembers which windows Auto crop made
-          if (!pending) { edited = false; if (cut) { cut.custom = false; setPref(AUTO_KEY, autoMark(data.windows)); } }
+          if (!pending) { showTrim(data.trim); edited = false; if (cut) { cut.custom = false; setPref(AUTO_KEY, autoMark(data.windows)); } }
           count ??= document.querySelectorAll("#strip-box .win").length;
           if (!pending) setBoxes(data.windows);
           const moved = data.found.map((f, i) => [i + 1, Math.max(f[0], f[1])]).filter(([, most]) => most > 30).map(([n]) => window.optiscanLabel?.(n) ?? n);
@@ -256,7 +268,7 @@ async function send() {
             + (data.unsure.length ? ` Frame ${data.unsure.map((n) => window.optiscanLabel?.(n) ?? n).join(", ")}: no picture told from clear film, left whole.` : "");
         }
       }
-      if (!res.ok) { $("cut-note").textContent = data.error || "Could not cut"; return; }
+      if (!res.ok) { $("cut-note").textContent = data.error || "Could not cut"; if (!pending) $("cut-trim").value = trimBefore; return; }
       window.optiscanStale = true;
     }
     if (count === null) return;
@@ -300,7 +312,10 @@ async function start() {
     if (c.error || !scan.strip || !scan.ready) { setTimeout(watch, 1000); return; }
     if ((scan.name || "") !== scanName) { auto = null; edited = false; }  // another scan opened in place: nothing of the last one's Auto crop or hand work
     cut = c; strip = scan.strip; scanName = scan.name || "";
-    if (c.custom && scanName && pref(AUTO_KEY) === autoMark(c.windows)) c.custom = false;
+    const marked = c.custom && scanName && pref(AUTO_KEY) === autoMark(c.windows);
+    if (c.made || marked) c.custom = false;  // Auto crop's windows, or those the scan came with: nobody set them by hand
+    if (!pending && !sending) showTrim(c.made?.by === "auto" ? c.made.trim : marked && !c.made ? pref("cut_trim", "0") : null);
+    sayUncropped(!c.custom && !trimBefore);
     layer = document.createElement("div");
     layer.id = "cut-layer";
     layer.addEventListener("pointerdown", down);
@@ -335,12 +350,10 @@ watch();
 
 // Auto crop: the server finds the picture inside every window of the holder and keeps that as the cut.
 const trimmedWindow = ([x0, x1, y0, y1], trim) => { const dx = Math.round(((x1 - x0) * trim) / 100), dy = Math.round(((y1 - y0) * trim) / 100); return [x0 + dx, x1 - dx, y0 + dy, y1 - dy]; };
-$("cut-auto").onclick = () => { pending = { trim: +$("cut-trim").value }; send(); };
-$("cut-trim").value = pref("cut_trim", "0");  // the person's choice is the default from then on
-let trimBefore = $("cut-trim").value;
+$("cut-auto").onclick = () => { pending = { trim: +($("cut-trim").value || pref("cut_trim", "0")) }; send(); };  // the person's last choice, where this scan has none yet
+showTrim(null);
 $("cut-trim").onchange = () => {  // the boxes move at once; the frames are cut again behind
   if ((edited || cut?.custom) && !confirm("Auto crop will cut the frames again and drop the frames you set by hand. Go on?")) { $("cut-trim").value = trimBefore; return; }
-  trimBefore = $("cut-trim").value;
   setPref("cut_trim", $("cut-trim").value);
   const trim = +$("cut-trim").value;
   if (auto && layer) setBoxes(auto.windows_untrimmed.map((w) => trimmedWindow(w, trim)));

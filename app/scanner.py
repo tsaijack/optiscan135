@@ -271,6 +271,7 @@ class Station:
                     "scanned": {str(d): list(n) for d, n in self._scanned.items()},
                     "advice": self._advice,  # an 8200i: of the frame previewed last, till it is scanned
                     "infrared_ready": self._seen is not None,
+                    "infrared_missed": self._infrared_missed(),
                     "by_hand": bool(getattr(self._driver, "by_hand", False)),  # an 8200i: a frame at a time (Station.frame)
                     "folder": str(self._folder) if self._folder else None, "folder_text": home_text(self._folder) if self._folder else None}
 
@@ -694,6 +695,21 @@ class Station:
 
     def _cancelled(self) -> bool:
         return bool(getattr(self._driver, "cancelled", False))
+
+    def _straightened(self, out: Path) -> str:
+        """A 135i's holder swings where it turns round at the far end: the frames it did that in are straightened (app/strips.py).
+        The words for the person, "" when there was nothing to do. The scan is whole without it: a failure here costs none."""
+        with self._lock:
+            model = (self._status or {}).get("usb", {}).get("model")
+        if model != models.OF135I.name:
+            return ""
+        try:
+            import strips
+            return strips.straightened(out)
+        except Exception as e:
+            traceback.print_exc()
+            self._say(f"Not straightened: {type(e).__name__}: {e}")
+            return ""
 
     def _eject_if_asked(self) -> None:
         """An Eject pressed while a job ran but no pass was reading (the way home before a scan, the join, the
@@ -1661,6 +1677,15 @@ class Station:
         driver.infrared_separate = wanted
         return choice["dpi"] if wanted else None
 
+    def _infrared_missed(self) -> bool:
+        """Whether a scan of frames from where the holder waits would be made without infrared although it is switched on:
+        the preview was made while it was off (_infrared_dpi), and only another preview helps. For the page. Local addition."""
+        driver = self._driver
+        if driver is None or not hasattr(driver, "infrared_separate") or not self._strip_open() or getattr(driver, "strip_infrared", False):
+            return False
+        choice = infrared_choice(self.scans, (self._status or {}).get("usb", {}).get("model") or "")
+        return bool(choice["capture"] and choice["mode"] == "separate")
+
     def _strip_of(self, name: str) -> str:
         """The preview a scan of frames goes back to: `name`, or the preview its frames were previewed from (scan.json
         "of"), so that every pass made from the frames of one holder adds up whichever of them is open."""
@@ -2086,6 +2111,7 @@ class Station:
                 elif speed == 1:  # nothing came live: the strip is made from the pass now (the frames left out as they were)
                     self._strip_from(out / "pass.raw", whole, width, k, kf, passes)
                 write_atomic(out / "scan.json", json.dumps({**about, "frames": said}, indent=1))
+                swung = "" if preview or ultra else self._straightened(out)
                 if not preview:
                     with self._lock:
                         self._scanned[out_dpi] = sorted(f["number"] for f in said)
@@ -2120,6 +2146,8 @@ class Station:
                                  if kept is not None else "a new half resolution scan of the strip.")) if half else "Scan done." if not ultra else (
                     "Scan done: ultra resolution, added to the earlier ultra scan of this film." if kept is not None else
                     "Scan done: ultra resolution, a new ultra scan of the strip (no earlier ultra frames of this film to add to).")
+                if swung:
+                    self._message += f" {swung}"
                 if waits:
                     self._message += " The holder waits where it stopped for the next scan."
 
@@ -2397,7 +2425,8 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list) -> list
             if mine[0].get("backward"):  # the only pass of the frame ran backwards: its lines turned round along the holder
                 size = mine[0]["path"].stat().st_size // max(1, passes[mine[0]["number"] - 1]["lines"])
                 lines = np.fromfile(mine[0]["path"], dtype="u1").reshape(-1, size)
-                lines[::-1].tofile(out / f"part-{frame}.raw")
+                np.ascontiguousarray(lines[::-1]).tofile(out / f"part-{frame}.raw")  # tofile writes an array that is not in one piece value by value: 15 times as long
+                del lines
                 mine[0]["path"].unlink()
             else:
                 mine[0]["path"].rename(out / f"part-{frame}.raw")
@@ -2491,7 +2520,7 @@ def infrared_across(out: Path, count: int, width: int, late: dict) -> dict:
         shifts = infrared.across_shifts(one[a + d:b + d], part[a:b])
         seen[n] = {"shifts": shifts, "late": d}
         if shifts:
-            infrared.moved_across(one, shifts).tofile(out / (INFRARED_PART % n))
+            np.ascontiguousarray(infrared.moved_across(one, shifts)).tofile(out / (INFRARED_PART % n))
     if seen:
         write_atomic(out / "infrared.json", json.dumps({"frames": seen}, indent=1))
     return seen
@@ -2759,6 +2788,10 @@ def carry_settings(base: Path, out: Path, was: list, now: list, again=()) -> Non
                 if marks[str(m)].get("repaired"):
                     carry_repair(base / "dust-marks", out / "dust-marks", i, m)
     except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        pass
+    try:  # local addition: the start of the colours the filters were set on (app/server.py, Scan.set_own_line)
+        write_atomic(out / "film-line.json", json.dumps({"own": json.loads((base / "film-line.json").read_text())["own"]}))
+    except (OSError, ValueError, KeyError, TypeError):
         pass
     for file, key in (("edit.json", "frames"), ("turns.json", None)):
         try:
@@ -3103,7 +3136,7 @@ class SimulatedDriver:
         if stored:  # the stored preview with its lines turned round, as a backward pass gives them
             out.mkdir(parents=True, exist_ok=True)
             self.preview_raw = out / "backward.tmp"
-            np.fromfile(stored, dtype="u1").reshape(-1, size)[::-1].tofile(self.preview_raw)
+            np.ascontiguousarray(np.fromfile(stored, dtype="u1").reshape(-1, size)[::-1]).tofile(self.preview_raw)
         try:
             r = self.scan(out, options, on_data=on_data, average=True)
         finally:
@@ -3112,7 +3145,7 @@ class SimulatedDriver:
                 self.preview_raw = stored
                 raw = out / "pass.raw"
                 if raw.exists():
-                    np.fromfile(raw, dtype="u1").reshape(-1, size)[::-1].tofile(raw)
+                    np.ascontiguousarray(np.fromfile(raw, dtype="u1").reshape(-1, size)[::-1]).tofile(raw)
         return {**r, "away": False, "position": 0}
 
     def strip_frames(self, out: Path, passes: list, average: bool = True) -> dict:

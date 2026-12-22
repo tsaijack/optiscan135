@@ -110,11 +110,41 @@ def unpure(d: np.ndarray) -> np.ndarray:
     return (d + k * d.mean(axis=-1, keepdims=True)) / (1.0 + k)
 
 
-def film_balance(low, high) -> np.ndarray:
+OWN_FULL, OWN_NONE = 0.65, 0.85  # slope of blue on green: at and under the first the film's own line is taken, over the second none of it
+
+
+def own_line(pictures, low, high) -> tuple:
+    """The grey line of this very film, (a, b, c, d) as AUTO_LINE. Local addition (Film-scanner, 2026-12-22), not upstream.
+    On three old strips (1995 to 2000) the density of blue grows by 0.4 to 0.5 for 1 of green in every frame, straight
+    from the base to the densest place, where Kodak Gold's grows by 1.19: with AUTO_LINE all of them came out deep
+    yellow. So where blue is that far off (OWN_FULL, OWN_NONE) its slope is taken from the strip: the middle density of
+    blue at every density of green, every frame counted alike. Red differs with what is in the pictures as much as with
+    the film: it goes half the way. A film that is as a film should be keeps AUTO_LINE to the last digit: matched to its
+    pictures it would lose the colour of a warm room (see measure_auto)."""
+    top = np.log10(np.maximum(np.asarray(high, dtype=np.float64), 1.0))
+    green, red, blue = [], [], []
+    for p in pictures:
+        d = top - np.log10(np.maximum(negative.inner(p).reshape(-1, 3), 1.0))
+        for t in np.arange(0.15, 1.5, 0.05):
+            there = np.abs(d[:, 1] - t) < 0.025
+            if there.sum() > max(60, 0.004 * len(d)):
+                green.append(t), red.append(np.median(d[there, 0])), blue.append(np.median(d[there, 2]))
+    if len(green) < 6 or max(green) - min(green) < 0.2:
+        return AUTO_LINE  # hardly any tones to tell a slope from
+    g = np.array(green)
+    r, b = (float((np.array(v) * g).sum() / (g * g).sum()) for v in (red, blue))
+    share = float(np.clip((OWN_NONE - b) / (OWN_NONE - OWN_FULL), 0.0, 1.0))
+    if share <= 0 or b <= 0.1:
+        return AUTO_LINE
+    own = ((AUTO_LINE[0] + r) / 2, AUTO_LINE[1] / 2, b, 0.0)
+    return tuple(float(x + share * (y - x)) for x, y in zip(AUTO_LINE, own))
+
+
+def film_balance(low, high, line=None) -> np.ndarray:
     """The balance table (negative.bend) of measure_auto between `low` and `high`: one row per density of green, the
     densities of red and blue that AUTO_LINE gives a grey place there, each as a share of its own span. The offsets
     of the line come in over the foot of the film (AUTO_FOOT), so the base itself is 0 in the three."""
-    a, b, c, d = AUTO_LINE
+    a, b, c, d = line or AUTO_LINE
     span = np.log10(np.asarray(high, dtype=np.float64) / np.asarray(low, dtype=np.float64))
     top = max(span[1], (span[0] - b) / a, (span[2] - d) / c)  # so that the densest place of every colour is in the table
     green = top * np.linspace(0.0, 1.0, 33) ** 2  # closer together at the foot
@@ -128,7 +158,7 @@ def auto_density(picture: np.ndarray, numbers: dict, shift: float = 0.0) -> np.n
     return np.clip(d + shift, 0.0, 1.0)
 
 
-def measure_auto(pictures, strip: dict | None = None) -> dict:
+def measure_auto(pictures, strip: dict | None = None, own: bool = False) -> dict:
     """measure() with nothing matched between the colours at the tones of the pictures: the film itself says what is
     grey. The base of the film, the clearest place of each colour in the strip (negative.levels), is density 0 of
     that colour; above it red and blue of a grey place follow green as the film's layers do (AUTO_LINE,
@@ -140,7 +170,8 @@ def measure_auto(pictures, strip: dict | None = None) -> dict:
     is taken from the strip, and a frame scanned alone takes it from the preview of its strip (`strip`).
     Brightness: the exposure puts the middle of the strip at AUTO_MIDDLE, and each frame is then moved so that its
     own middle comes there (its "shift" of density): frames of mostly sky came out too light.
-    `strip`: numbers of the whole film measured this way: its base, table and exposure are taken."""
+    `strip`: numbers of the whole film measured this way: its base, table and exposure are taken.
+    `own`: an old film's own grey line where it is far from AUTO_LINE (own_line; local addition)."""
     pics = [negative.film_only(p) for p in pictures]
 
     def exposure_of(ds):
@@ -152,7 +183,8 @@ def measure_auto(pictures, strip: dict | None = None) -> dict:
     else:
         low, high = negative.levels(pics)
         low = np.minimum(low, np.asarray(high) / 2.0)  # a strip with nothing on it: a span all the same
-        out = {"auto": True, "low": np.asarray(low).tolist(), "high": np.asarray(high).tolist(), "balance": film_balance(low, high).tolist()}
+        out = {"auto": True, "low": np.asarray(low).tolist(), "high": np.asarray(high).tolist(),
+               "balance": film_balance(low, high, own_line(pics, low, high) if own else None).tolist()}
         ds = [auto_density(p, out) for p in pics]
         out["exposure"] = exposure_of(ds)
     out["frames"] = []
@@ -165,7 +197,7 @@ def measure_auto(pictures, strip: dict | None = None) -> dict:
     return out
 
 
-def measure(pictures, strip: dict | None = None, positive: bool = False, stock: str | None = None, auto: bool = False) -> dict:
+def measure(pictures, strip: dict | None = None, positive: bool = False, stock: str | None = None, auto: bool = False, own: bool = False) -> dict:
     """The numbers of a strip from its pictures (one per frame, in order, as
     `negative.window` gives them): the densest place and the film base per
     channel, the balance of the channels, the exposure, and per frame the black
@@ -184,7 +216,7 @@ def measure(pictures, strip: dict | None = None, positive: bool = False, stock: 
     if positive:
         return measure_slide(pictures, strip)
     if auto:
-        return measure_auto(pictures, strip)
+        return measure_auto(pictures, strip, own)
     pics = [negative.film_only(p) for p in pictures]
     if strip:
         low, high, balance = (np.asarray(strip[k]) for k in ("low", "high", "balance"))

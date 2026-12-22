@@ -191,7 +191,7 @@ class StripNumbers(unittest.TestCase):
         from optiscan.picture import develop, negative
         s = self.opened(self.preview)
         data = np.fromfile(self.preview / "pass.raw", "<u2").reshape(-1, s.width, 3)
-        self.assertEqual(s.numbers, develop.measure([negative.window(data, *w, 300, False, s.gains) for w in s.windows], auto=True))
+        self.assertEqual(s.numbers, develop.measure([negative.window(data, *w, 300, False, s.gains) for w in s.windows], auto=True, own=s.own))
 
     def test_the_table_is_made_again_for_other_numbers(self):
         s = self.opened(self.preview)

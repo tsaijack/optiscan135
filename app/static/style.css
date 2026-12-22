@@ -25,6 +25,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .card img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .card span { position: absolute; left: 3px; bottom: 1px; font-size: 11px; text-shadow: 0 0 3px #000; }
 .card.on { border-color: var(--accent); }
+#ex-unread { color: #e0a100; } #ex-unread[hidden] { display: none; }
+/* repaired.js: the dust of the frame is repaired, or has to be again */
+.mended { position: absolute; left: 0; top: 0; padding: 1px 5px; font-size: 11px; font-style: normal; border-radius: 0 0 5px 0; pointer-events: none; }
+.mended.current { background: #2c6b3a; color: #fff; } .mended.changed { background: #e0a100; color: #000; }
 h2 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin: 14px 0 8px; }
 section { padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
 #controls > * { flex: none; }  /* a section keeps its height: the column scrolls instead of squeezing text over the lines */
@@ -434,4 +438,8 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #cell-tags.off, #compass.off { display: none; }
 
 /* ---- Infrared (settings, General): the two rows are there only for an OpticFilm 135i (settings.js drawInfrared) ---- */
-#set-infrared-row[hidden], #set-infrared-mode-row[hidden], #set-infrared-dpi-row[hidden] { display: none; }
+#sc-infrared-row[hidden], #sc-infrared-note[hidden], #set-infrared-row[hidden], #set-infrared-mode-row[hidden], #set-infrared-dpi-row[hidden] { display: none; }
+#film-line { align-items: center; }
+#film-line[hidden] { display: none; }
+#film-line .seg { flex: 1; }
+#film-line .seg button { flex: 1; }

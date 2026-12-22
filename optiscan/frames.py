@@ -38,6 +38,9 @@ ACROSS = (942, 4432)
 THRESHOLD = 1500   # between the holder (about 620) and film
 SEARCH_LINES = 120  # how far from its place an edge is looked for; the bars are about 260 lines
 SEARCH_PIXELS = 60
+# Local addition (Film-scanner, 2026-12-22): the holder of our 135i lies at 875 to 4297, up to 135 pixels off ACROSS (a 135's).
+# An edge that is not within SEARCH_PIXELS is looked for this far, and a window too dark to show one takes that of the others.
+FAR_PIXELS = 200
 
 # A pass at sensor speed 1 (optiscan/picture/wide.py) has lines of WIDTH * 2
 # pixels, 7200 per inch across, and says so in pass.json beside it. Positions
@@ -151,8 +154,26 @@ def find_windows(samples, dpi: int = DPI, width: int = WIDTH) -> list[tuple[int,
         def across(p: int) -> float:
             return sum(samples[((i + lag[GREEN]) * width + p) * 3 + GREEN] for i in along_rows) / len(along_rows)
 
-        found.append((x0, x1, *_edges(across, a, b, SEARCH_PIXELS * k)))
-    return found
+        found.append((x0, x1, *_edges(across, a, b, SEARCH_PIXELS * k), *_far_edges(across, a, b, k)))
+    seen = [[w[i] for w in found if w[i] is not None] for i in (4, 5)]
+    common = [sorted(v)[len(v) // 2] if v else None for v in seen]
+    out = []
+    for x0, x1, y0, y1, left, right in found:
+        left, right = common[0] if left is None else left, common[1] if right is None else right
+        out.append((x0, x1, y0 if left is None or abs(left - a) <= SEARCH_PIXELS * k else left, y1 if right is None or abs(right - b) <= SEARCH_PIXELS * k else right))
+    return out
+
+
+def _far_edges(level, first: int, last: int, k: int) -> tuple:
+    """Where the holder's window begins and ends across, within FAR_PIXELS of `first` and `last`: the first and the last place
+    from which the light stays above THRESHOLD for 20 pixels; None for an edge that is not seen."""
+    far, run = FAR_PIXELS * k, 20 * k
+    left = right = None
+    if level(first - far) < THRESHOLD:
+        left = next((i for i in range(first - far, first + far) if level(i) >= THRESHOLD and level(i + run) >= THRESHOLD), None)
+    if level(last + far) < THRESHOLD:
+        right = next((i + 1 for i in range(last + far, last - far, -1) if level(i) >= THRESHOLD and level(i - run) >= THRESHOLD), None)
+    return left, right
 
 
 def picture_steps(dpi: int, width: int = WIDTH) -> tuple[int, int]:

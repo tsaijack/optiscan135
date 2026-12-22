@@ -453,16 +453,19 @@ class EditAndExportControlsTests(unittest.TestCase):
         stops = re.findall(r"await [^;]+;\s*(if \(turn != opening\) return;)?", body)
         self.assertEqual(len(stops), 2)
         self.assertTrue(all(stops), body)
-        self.assertLess(body.index("if (turn != opening) return;\n  finding = false; marks = kept.marks"), body.index("picture = img"))
+        self.assertLess(body.index("if (turn != opening) return;\n  take(kept);"), body.index("picture = img"))
         self.assertIn(".then(i => { if (turn == opening)", body)
-        self.assertIn("finding ? 'Finding dust in infrared…'", page)
-        self.assertIn("finding = !!info.infrared", body)
+        self.assertIn("if (irRead) openInfrared(n, turn);", body)  # the infrared is read when the person asks for it (local addition)
+        self.assertNotIn("API + 'read", body)
         # the other waits of the page: what comes back is of the frame that asked, or is dropped
-        for name in ("repair", "redoInfrared"):
-            tail = re.search(rf"async function {name}\(\) \{{(.*?)\n\n", page, re.S).group(1).split("const turn = opening;")[1]
-            self.assertTrue(tail.startswith(" if (frame != n) return;"))
-            waits = re.findall(r"await [^;]+;\s*(if \(turn != opening\) return;)?", tail)
-            self.assertTrue(waits and all(waits), tail)
+        tail = re.search(r"async function redoInfrared\(\) \{(.*?)\n\n", page, re.S).group(1).split("const turn = opening;")[1]
+        self.assertTrue(tail.startswith(" if (frame != n) return;"))
+        waits = re.findall(r"await [^;]+;\s*(if \(turn != opening\) return;)?", tail)
+        self.assertTrue(waits and all(waits), tail)
+        shown = re.search(r"async function showRepaired\(n\) \{ const turn = opening, (.*?)\n\n", page, re.S).group(1)
+        waits = re.findall(r"await [^;]+;\s*(if \(turn != opening\) return false;)?", shown)
+        self.assertTrue(waits and all(waits), shown)
+        self.assertIn("await told();\n  if (frame != n) return;", page)  # and it is only asked for the frame that is open
         save = re.search(r"async function save\(\) \{(.*?)\}\n", page, re.S).group(1)
         self.assertIn("m = marks.length, k = checked.length", save.split("await")[0])
         self.assertIn("info.marked[n] = m; info.checked[n] = k", save.split("await")[1])

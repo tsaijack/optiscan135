@@ -37,6 +37,8 @@
       <div id="sc-frame-list"></div>
       <div id="sc-frames-note" class="note" data-fit="elide"></div>
       <div id="sc-replace" class="note warn" hidden></div>
+      <label id="sc-infrared-row" class="field" hidden title="An infrared picture is taken with the frames; the Dust window finds dust and scratches in it. It takes about 10 to 22 seconds more a frame. Off: none is taken, and Repair all in the Dust window reads none by itself. The same switch as in Settings, General">Infrared (for dust) <input type="checkbox" id="sc-infrared"></label>
+      <div id="sc-infrared-note" class="note warn" hidden>This preview was made without infrared: press Preview again, or the scan has none</div>
       <div class="row"><button id="sc-frames-go" class="big" title="Scan the chosen frames, each with its exposure, from where the holder stands: one calibration, quick crossings at 300 dpi over what is not scanned, the exposures of frames next to each other back and forth over them. They are added to the last scan of frames of this film; the frames scanned before stay. The holder then waits where it stopped for the next Scan (home after 10 minutes, on Eject or on closing)">Scan</button></div>
     </section>
     <section id="sc-hand">
@@ -63,7 +65,7 @@
       <h3 title="Where each frame is cut out of the pass: a box over the pass for each one">Frames</h3>
       <div id="cut-count" class="note"></div>
       <div class="row"><button id="cut-auto" title="Auto crop: find the windows of the holder again and bring each in to its picture. The sliver of clear film that shows when the film lies a little off, and the shadow of the holder's edge, are left out">Auto crop</button><button id="cut-reset" title="Forget the boxes you set and let the program find the frames again">Find again</button></div>
-      <label class="field" title="Trim: how much more Auto crop takes off every side of a frame, in per cent of its length and height, for a clean edge whatever the film did">Trim the edges <select id="cut-trim" title="Trim: how much more Auto crop takes off every side of a frame, in per cent of its length and height, for a clean edge whatever the film did"><option value="0">No trim</option><option value="1">1 %</option><option value="2">2 %</option><option value="3">3 %</option><option value="5">5 %</option></select></label>
+      <label class="field" title="Trim: how much more Auto crop takes off every side of a frame, in per cent of its length and height, for a clean edge whatever the film did">Trim the edges <select id="cut-trim" title="What Auto crop has taken off the frames of this scan. Not yet: Auto crop has not run on it, or frames were set by hand since; choose a value to run it. Trim: how much more Auto crop takes off every side of a frame, in per cent of its length and height, for a clean edge whatever the film did"><option value="" disabled hidden>Not yet</option><option value="0">No trim</option><option value="1">1 %</option><option value="2">2 %</option><option value="3">3 %</option><option value="5">5 %</option></select></label>
       <div id="cut-note" class="note"></div>
       <h3 title="The frame whose box is yellow: click a box in the pass or a picture below to choose another">Chosen frame</h3>
       <div id="cut-chosen" class="note"></div>
@@ -80,6 +82,7 @@
       <div class="slider" title="Brightness of the whole frame. Double click: back to the default"><span>Brightness</span><input id="brightness" type="range" min="-60" max="60" step="1"><output></output></div>
       <div class="slider" title="Contrast of the positive. Double click: back to the default"><span>Contrast</span><input id="contrast" type="range" min="1" max="3" step="0.05"><output></output></div>
       <div class="slider" title="Saturation of the colours; 0 is black and white. Double click: back to the default"><span>Saturation</span><input id="saturation" type="range" min="0" max="2" step="0.05"><output></output></div>
+      <div class="row" id="film-line" title="Where the colours start. Measured: the grey of this very film, read from the whole strip; for old films whose blue layer has faded. Standard: the grey of a fresh Kodak film. The CMY values are kept for each of the two"><span>Start colours</span><div class="seg"><button data-own="1">Measured</button><button data-own="0">Standard</button></div></div>
       <div class="pack" id="pack" title="The colour correction of the frame: cyan, magenta, yellow"></div>
       <div class="row"><button id="rot-left" data-icon="left" data-act="rotate-left" title="Rotate left">Rotate left</button><button id="rot-right" data-icon="right" data-act="rotate-right" title="Rotate right">Rotate right</button><button id="reset" data-icon="reset" data-act="reset" title="Reset every correction of this frame">Reset frame</button><button id="copy" data-icon="copy" title="Copy the corrections of this frame to all frames">Copy to all frames</button></div>
     </section>
@@ -103,6 +106,7 @@
       <div class="step-head"><h3 class="step" title="What is written for every ticked frame: each ticked format into its own folder, one after another">2 &middot; Formats</h3><button id="ex-add" title="One more format, with a folder and options of its own">+ Format</button></div>
       <div id="ex-targets"></div>
       <h3 class="step" title="Writes the ticked frames in every ticked format">3 &middot; Export</h3>
+      <div id="ex-unread" class="note warn" hidden></div>
       <div class="row"><button id="ex-go" class="big" title="Export the ticked frames in every ticked format">Export</button></div>
       <div id="ex-progress" hidden><progress max="1" value="0"></progress><div class="what"></div><div class="frame" data-fit="elide"></div><div class="time"></div><div class="dust"></div></div>
       <div id="ex-note" class="note"></div>
@@ -163,7 +167,7 @@
     <label class="field" title="The correction step the program starts with">Start step <select id="set-step"><option>2.5</option><option>5</option><option>10</option><option>20</option></select></label>
     <label class="field" title="How the program looks: as a Mac program, or black with yellow and strong contrast">Look <select id="set-look"><option value="mac">Mac</option><option value="contrast">High Contrast</option></select></label>
     <label class="field" title="Frames nobody has turned yet are put upright when a scan is opened or new frames come in. A frame you turned yourself is never turned again; a frame the program is not sure about stays as it lies">Turn frames upright <input type="checkbox" id="set-autoturn"></label>
-    <label class="field" id="set-infrared-row" hidden title="OpticFilm 135i: an infrared picture is taken with every scan, and the Dust window marks what it shows as dust when a frame is first opened there. Off: no infrared picture is taken, and none is used for marks">Infrared capture <input type="checkbox" id="set-infrared"></label>
+    <label class="field" id="set-infrared-row" hidden title="OpticFilm 135i: an infrared picture is taken with every scan, and the Dust window marks what it shows as dust when you press Read there. Off: no infrared picture is taken, and Repair all reads none by itself">Infrared capture <input type="checkbox" id="set-infrared"></label>
     <label class="field" id="set-infrared-mode-row" hidden title="How the infrared picture is taken. One pass: infrared and colour lines alternate, as in the vendor's program; it takes about twice as long as a plain pass. Separate pass: one more pass over every frame by the infrared light alone, at its own resolution and the shortest exposure, whatever the exposure of the colour; not tried on a scanner yet">Infrared is taken in <select id="set-infrared-mode"><option value="toggle">One pass (lines alternate)</option><option value="separate">Separate pass</option></select></label>
     <label class="field" id="set-infrared-dpi-row" hidden title="Lines per inch along the film of the separate infrared pass. 3600 finds the finest dust and takes about 22 s a frame; 1800 takes half of that and misses the smallest faint specks. Across, the line is always whole">Infrared resolution <select id="set-infrared-dpi"><option value="3600">3600 (finest dust)</option><option value="1800">1800 (faster, larger dust)</option></select></label>
     <label class="field" title="The exposure a pass starts with, in units of the vendor's exposure (1 to 3). Kept as the default; no pass takes it from here yet">Start exposure <select id="set-exposure"><option>1</option><option>2</option><option>3</option></select></label>
@@ -188,6 +192,7 @@
 <script type="module" src="scanner.js"></script>
 <script type="module" src="fold.js"></script>
 <script type="module" src="quality.js"></script>
+<script type="module" src="strips.js"></script>
 <script type="module" src="calibration.js"></script>
 <script type="module" src="cut.js"></script>
 <script type="module" src="icons.js"></script>
@@ -196,6 +201,7 @@
 <script type="module" src="cutview.js"></script>
 <script type="module" src="scanview.js"></script>
 <script type="module" src="export.js"></script>
+<script type="module" src="repaired.js"></script>
 <dialog id="project-ask" aria-labelledby="project-ask-title">
   <h3 id="project-ask-title">Delete project?</h3>
   <div id="project-ask-text" class="note"></div>

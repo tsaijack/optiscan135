@@ -82,7 +82,7 @@ function findSource() {
     const W = stripImg.naturalWidth, H = stripImg.naturalHeight, dpi = info.dpi || 3600;
     const lines = info.lines || cutInfo?.lines || H * fineStep(dpi), pixels = info.pixels || cutInfo?.pixels || 5184;
     next = { key: `scan|${info.name}|${info.mirror ? "m" : "p"}`, live: false, el: stripImg, W, H, kl: info.dpi ? fineStep(dpi) : Math.max(1, Math.round(lines / H)), kp: Math.max(1, Math.ceil(pixels / W)), dpi, lines, pixels,
-      raw: info.raw !== false, ver: `${info.name}-${info.mirror ? "m" : "p"}` };
+      raw: info.raw !== false, ver: `${info.name}-${info.mirror ? "m" : "p"}-${info.written ?? 0}` };
   }
   if (next?.key !== src?.key) {
     dropTiles();
