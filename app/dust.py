@@ -1327,6 +1327,7 @@ class Marks:
 
 _open: dict | None = None  # the folder of a scan -> the Marks of the scan the editor made of it last
 _open_lock = threading.Lock()
+open_still = lambda folder: False  # whether the editor has the strip in `folder` open beside others (app/desk.py); set by server.py  # noqa: E731
 
 
 def marks_of(scan) -> Marks:
@@ -1343,7 +1344,7 @@ def marks_of(scan) -> Marks:
         m = getattr(scan, "dust_marks", None)  # kept on the scan, and let go with it: a table of them here would hold every scan made
         if last is None or m is None or m.shared is not last.shared:
             m = scan.dust_marks = Marks(scan, last)
-        _open = {k: v for k, v in _open.items() if v.job["running"] or v.mending.locked()}
+        _open = {k: v for k, v in _open.items() if v.job["running"] or v.mending.locked() or open_still(k)}
         _open[key] = m.shared["latest"]
         return m
 

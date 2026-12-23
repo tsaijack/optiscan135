@@ -65,6 +65,13 @@ def straightened(folder: Path, numbers=None) -> str:
     return "" if not done else "Straightened: frame " + ", ".join(str(f["number"]) for f in done) + "."
 
 
+def held(handler, folder: Path):
+    """The scan the editor has open of `folder`, whether or not the request is about it; None when it has none (app/desk.py)."""
+    desk = getattr(handler, "desk", None)
+    scan = desk.of(folder) if desk else None
+    return scan or (handler.scan if handler.scan is not None and getattr(handler.scan, "dir", None) == folder else None)
+
+
 def in_use(scan) -> bool:
     """Whether an export or a dust job reads the scan: neither its pass nor what its colours start from may change under it."""
     marks = getattr(scan, "dust_marks", None)
@@ -98,8 +105,8 @@ def _alone(handler, folders: list):
             after.callback(lock.release)
         if not after.enter_context(handler.station.holding()):
             raise No("The scanner is busy: when it is done.")
-        early, scan = handler.early, handler.scan
-        if scan is not None and scan.dir in folders:
+        early = handler.early
+        for scan in filter(None, (held(handler, folder) for folder in folders)):
             if not scan.ready and not scan.error:
                 raise No("This strip is still being opened: try again in a moment.")
             scan.straightening = True  # no dust job begins from here on (server.py)
@@ -107,7 +114,7 @@ def _alone(handler, folders: list):
             if not scan.export_lock.acquire(blocking=False):
                 raise No("Busy: when the export is done.")
             after.callback(scan.export_lock.release)
-        if early is not None and early is not scan and early.dir in folders and not early.ready and not early.error:
+        if early is not None and early is not held(handler, early.dir) and early.dir in folders and not early.ready and not early.error:
             raise No("This strip is still being opened: try again in a moment.")
         if any(folder in exports.AT_WORK for folder in folders):  # also of a strip that is not open any more
             raise No("Busy: when the export is done.")
@@ -117,10 +124,10 @@ def _alone(handler, folders: list):
 
 
 def _to_bin(handler, folder: Path, reopen) -> bool:
-    """One folder into the Recycle Bin: whether it was the strip open, which is closed first (Windows moves no folder with a
+    """One folder into the Recycle Bin: whether it was the strip the page shows. One that is open is closed first (Windows moves no folder with a
     file open in it) and opened again when it could not go. recycle.Refused says why it did not."""
     import dust
-    scan = handler.scan if handler.scan is not None and handler.scan.dir == folder else None
+    scan, shown = held(handler, folder), handler.scan is not None and handler.scan.dir == folder
     if scan is not None and scan.ready:
         scan.settled()
         scan.kept.wait(20)  # its own cache files are written before they go
@@ -135,7 +142,7 @@ def _to_bin(handler, folder: Path, reopen) -> bool:
                 reopen(scan)
         raise
     handler.station.forget(folder)
-    return scan is not None
+    return shown
 
 
 def about(folder: Path, scans: Path, rows: list, station) -> dict:
@@ -213,7 +220,7 @@ def _delete_previews(handler, scans: Path, rows, body: dict, reopen) -> dict:
 def _clear(handler, scans: Path, body: dict) -> dict:
     folder = clearing.folder_of(scans, body.get("confirm"))
     with _alone(handler, [folder]):
-        scan = handler.scan if handler.scan is not None and handler.scan.dir == folder else None
+        scan = held(handler, folder)
         if scan is not None and scan.ready:
             scan.settled()
             scan.kept.wait(20)  # its cache files are not written while they are taken away
@@ -271,7 +278,7 @@ def route(handler, method: str, parts: list, query: dict, scan, scans: Path, ent
             marks = getattr(scan, "dust_marks", None)
             if not exporting or (marks is not None and (marks.job["running"] or marks.mending.locked())):
                 return handler.json({"error": "Busy: when the export or the dust repair is done."}, 409)
-            if handler.scan is not scan:
+            if (held(handler, scan.dir) or handler.scan) is not scan:
                 return handler.json({"error": "Another scan was opened."}, 409)
             scan.settled()
             scan.kept.wait(20)  # its own cache files are written before they are taken away
@@ -286,7 +293,7 @@ def route(handler, method: str, parts: list, query: dict, scan, scans: Path, ent
                 scan.dropped = True
                 dust.marks_of(scan).infrared_unread(places.values())
                 _forget_pictures(scan.dir)
-                if handler.scan is scan:  # not when the person opened another meanwhile
+                if held(handler, scan.dir) is scan:  # not when it was opened anew meanwhile
                     reopen(scan)
             return handler.json({"frames": numbers, "marked": _marked(scan.dir, places)})
         finally:

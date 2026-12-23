@@ -31,7 +31,7 @@ import orient  # noqa: E402  (app/orient.py)
 import scanner  # noqa: E402  (app/scanner.py)
 from exports import Exports  # noqa: E402  (app/exports.py)
 from joins import CUT_FILE  # noqa: E402
-from projects import folder_text, link_inside, linked  # noqa: E402  (app/projects.py)
+from projects import folder_text, link_inside, linked, scan_label  # noqa: E402  (app/projects.py)
 
 STRIP_PIXELS = 43  # every 43rd pixel of the sensor: 120 wide
 BACKGROUND = True  # work done ahead in a thread once a scan is open (Scan._warm); the tests switch it off
@@ -306,9 +306,16 @@ class Densities:
             raise KeyError(n)
         with self._locks[n]:  # two requests for a frame: it is developed once
             if n not in self._made:
-                self._made[n] = self._develop(n, self._from[n])
-                del self._from[n]  # the preview is not needed again: only the density stays in memory
+                self._made[n] = self._develop(n, self._from.get(n))
+                self._from.pop(n, None)  # the preview is not needed again: only the density stays in memory
             return self._made[n]
+
+    def rest(self) -> None:
+        """What was developed goes from memory; the next to ask has it made again, of the preview in the cache (None is given
+        for it: Scan._preview_again). Local addition."""
+        for n in list(self._made):
+            with self._locks[n]:
+                self._made.pop(n, None)
 
     def __setitem__(self, n: int, d: np.ndarray) -> None:
         self._locks.setdefault(n, threading.Lock())
@@ -339,9 +346,10 @@ class Scan(Exports):
         self.cache = directory / "app-cache"
         self.lock = threading.RLock()  # the settings and who turned a frame; taken again by the turn that writes both
         self.ready, self.error, self.stage, self.done, self.total = False, None, "starting", 0, 0
+        self.written = self._written()  # which lines are opened here (desk.same); local addition
         self.export_lock = threading.Lock()
         self.levels, self.stats, self.windows, self.edits = {}, {}, [], {}
-        self.density = Densities(lambda n, preview: develop.density(preview, self.numbers, n))
+        self.density = Densities(lambda n, preview: develop.density(self._preview_again(n) if preview is None else preview, self.numbers, n))
         self.shown = False  # the film's numbers are known: frames can be shown one by one before `ready` (info)
         self.turning, self.turned = False, []  # the automatic turn is at work after `ready`; the frames it has turned
         # until that turn has ended: the frames whose settings the page has saved (left alone). From the start: a frame
@@ -391,6 +399,45 @@ class Scan(Exports):
                 edit.rename(aside)
                 print(f"{directory.name}: edit.json cannot be read ({e}); kept as {aside.name}", file=sys.stderr)
         self.own = not self.by_hand and self._own_line().get("own", True)  # local addition: the colours start from the film's own grey line (develop.own_line)
+
+    # ---- one of several strips open (app/desk.py; local addition) ----
+    def _written(self) -> tuple:
+        try:
+            now = (self.dir / "pass.raw").stat()
+        except OSError:
+            return ()
+        return now.st_mtime_ns, now.st_size
+
+    @property
+    def id(self) -> str:
+        """What the pages call this strip: its folder in the scans folder, else the whole path."""
+        return self.dir.name if self.dir.parent == scanner.SCANS.resolve() else str(self.dir)
+
+    def named(self) -> dict:
+        """For the page: which strip this is, in short (static/strip.js)."""
+        return {"id": self.id, "preview": jsonfile.read(self.dir / "scan.json").get("dpi") == scanner.meter.PRESCAN_DPI,
+                "label": scan_label(self.dir.name, 0, self.width).split(" · ")[0]}
+
+    def rest(self) -> None:
+        """Nobody has asked for this strip for a while: its large pictures go from memory, the small ones stay. The frames are
+        developed again of the previews in the cache when they are asked for."""
+        if not self.ready or not self.kept.is_set() or self.turning:
+            return
+        self.density.rest()
+        with self.lock:
+            self.levels.clear()
+        with self.crops_lock:
+            self.crops.clear()
+        if self.detail_lock.acquire(blocking=False):  # else the whole frame is being made just now
+            self.fit_cache.clear()
+            self.detail_lock.release()
+
+    def _preview_again(self, n: int) -> np.ndarray:
+        """The preview of frame n after `rest`: from the cache, or made of the pass as _build makes it when its file is gone."""
+        try:
+            return np.load(self.cache / f"preview-{n}-{self.tag()}.npy")
+        except UNREADABLE:
+            return self.with_pass(lambda samples, data: negative.binned(negative.window(data, *self.windows[n - 1], self.dpi, self.mirror, self.gains), 3))
 
     def _own_line(self) -> dict:
         """film-line.json of the scan: {"own": bool, "cmy": the filter packs of the frames under the other choice}. Without it:
@@ -1256,7 +1303,7 @@ class Scan(Exports):
         first ones, in order, with the numbers they keep; "count" says how many there will be): the page shows them
         while the others are made; the strip and the fill of the whole scan come with "ready". "turning": the
         automatic turn is still at work, "turned" the frames it has turned since the scan was opened."""
-        out = {"name": self.dir.name, "path": str(self.dir), "where": folder_text(self.dir), "elsewhere": self.dir.parent != scanner.SCANS.resolve(), "custom_cut": self.cut is not None,
+        out = {**self.named(), "name": self.dir.name, "path": str(self.dir), "where": folder_text(self.dir), "elsewhere": self.dir.parent != scanner.SCANS.resolve(), "custom_cut": self.cut is not None,
                "found": self.found, "holder": self.holder,
                "mirror": self.mirror, "by_hand": self.by_hand, "bw": self.bw, "film": self.film, "own": self.own, "ready": self.ready,
                "error": None if self.dropped else self.error,  # one given up for a newer cut: that one is told next

@@ -363,6 +363,13 @@ class Station(LivePicture):
             names = {name for name, _, _ in self._previewed} | ({self._strip_root} if self._strip_root else set())
             return names | ({self._plan[1]["name"]} if self._plan and (self._holder or self._strip_open()) else set())
 
+    def holds_other(self, folder: Path) -> bool:
+        """Whether what is known of the film in the scanner (its preview, the frames scanned so far) is of another strip than
+        the scan in `folder` (app/desk.py)."""
+        with self._lock:
+            known = {n for n in (self._plan and self._plan[1]["name"], self._strip_root) if n}
+        return bool(known) and self._strip_of(folder.name) not in {self._strip_of(n) for n in known}
+
     def forget(self, folder: Path) -> None:
         """The scan in `folder` is gone from the disk: the next frames are not laid over it, and the frames only it had are not
         scanned any more."""

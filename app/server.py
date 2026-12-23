@@ -16,6 +16,7 @@ scanner with a simulation that replays that stored pass: no USB at all."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import shutil
 import sys
@@ -32,8 +33,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from optiscan import atomic, frames, models  # noqa: E402
 from optiscan.picture import chain, defects, infrared  # noqa: E402
+import desk  # noqa: E402  (app/desk.py)
 import desktop  # noqa: E402  (app/desktop.py)
 import dust  # noqa: E402  (app/dust.py)
+import framelist  # noqa: E402  (app/framelist.py)
 import handover  # noqa: E402  (app/handover.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import scanner  # noqa: E402  (app/scanner.py)
@@ -135,14 +138,21 @@ class BodyTooLarge(ValueError):
     """A request body outside the allowed size (answered 413)."""
 
 
+# Below /api, about no strip (or about one its body names): asked with the name of a strip that is gone, they answer all the
+# same. Local addition: Handler.strip
+NO_STRIP = {"frames", "scans", "prefs", "update", "link", "report", "reveal", "open", "open-folder", "export-folder", "page-error"}
+NO_STRIP_TOO = {("strips", "delete"), ("strips", "clear"), ("strips", "previews"), ("strips", "picture.jpg")}
+
+
 class Handler(BaseHTTPRequestHandler):
-    scan: Scan | None = None
+    scan: Scan | None = None  # the one opened last; of a handler, while it answers: the one the request is about (route)
     station: scanner.Station
     mirror = False  # the default for an opened scan that has no scan.json
     early = None    # the scan of a pass whose lines are all in, made while the holder is on its way back (lines_in)
     handed = None   # (key, Scan) opened for GET /api/scanner/negative (app/handover.py), not shown by the page
     handed_lock = threading.Lock()
     cut_lock = threading.Lock()  # a change of the cut and the scan opened for it: one at a time (cut_route)
+    desk = desk.Desk(lambda: Handler.scan)  # the strips open at the same time; local addition
 
     def log_message(self, *args):
         pass
@@ -176,6 +186,43 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("the body must be a JSON object")
         return obj
 
+    # ---- which strip a request is about (app/desk.py; local addition) ----
+    def strip(self, method: str, query: dict) -> "Scan | None":
+        """The strip a request is about: the one it names (`scan`), else the one opened last. desk.Closed when the one named
+        is not open, and for a change that names none while several are: it could be of any of them."""
+        on = query.get("scan")
+        if on == desk.NOTHING:
+            return None
+        if on:
+            return self.scan if self.scan is not None and self.scan.id == on else Handler.desk.find(on)
+        if method != "GET" and Handler.desk.others():
+            raise desk.Closed("", "Not saved: several strips are open and this page does not say which one it shows. Load the page anew.")
+        return self.scan
+
+    @staticmethod
+    def now(scan: "Scan | None") -> "Scan | None":
+        """The scan open now of the strip `scan` is of: it may have been opened anew since the request came. None when it was
+        put away."""
+        if scan is None or scan is Handler.scan:
+            return scan
+        return Handler.desk.of(scan.dir) or (None if scan.dropped else scan)
+
+    @staticmethod
+    def put(scan: "Scan") -> None:
+        """`scan` in place of the one open of the same folder, whichever strip was opened last."""
+        with Handler.desk.lock:
+            Handler.desk.look()
+            if Handler.scan is not None and Handler.scan.dir == scan.dir:
+                Handler.scan = scan
+            Handler.desk.hold(scan)
+
+    @staticmethod
+    def reopen(scan: "Scan") -> None:
+        """The strip `scan` opened anew, with what was chosen for it since."""
+        new = Scan(scan.dir, scan.mirror)
+        Handler.put(new)
+        threading.Thread(target=new.load, daemon=True).start()
+
     def route(self, method: str):
         url = urlparse(self.path)
         parts = url.path.strip("/").split("/")
@@ -184,17 +231,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.page(url.path)
         if parts[1:2] == ["scanner"]:
             return self.scanner_route(method, parts[2:], query)
+        if parts[1] not in NO_STRIP and tuple(parts[1:3]) not in NO_STRIP_TOO and query.get("source") != "live":
+            try:
+                self.scan = Handler.strip(self, method, query)
+            except desk.Closed as e:  # static/strip.js opens the strip again and asks once more
+                with contextlib.suppress(ValueError):
+                    self.body()  # read, and not used: an answer sent over a body still coming can be lost
+                return self.json({"error": str(e), "closed": e.on}, 409)
         if parts[1:2] == ["strips"]:  # the strips scanned before, and a holder that swung (app/strips.py)
             return strips.route(self, method, parts[2:], query, self.scan, scanner.SCANS, lambda: scan_list(scanner.SCANS)[0], self.recut)
         if parts[1:] == ["raw", "crop.jpg"] and method == "GET":
             return self.raw_crop(query)
         if parts[1:2] == ["dust"]:
             scan = self.scan
-            if scan is not None and method in ("PUT", "POST"):
-                if query.get("scan", scan.dir.name) != scan.dir.name:  # marks made on the scan that was open before
-                    return self.json({"error": f"another scan is open: {scan.dir.name}"}, 409)
-                if method == "POST" and getattr(scan, "straightening", False):
-                    return self.json({"error": "The strip is being straightened."}, 409)
+            if scan is not None and method == "POST" and getattr(scan, "straightening", False):
+                return self.json({"error": "The strip is being straightened."}, 409)
             return dust.route(self, method, parts[2:], self.scan)
         answer = PROGRAM.get((method, *parts[1:]))
         return answer(self, query) if answer else self.scan_route(method, parts, query)
@@ -219,11 +270,16 @@ class Handler(BaseHTTPRequestHandler):
         return self.json(project_info(self.scan.dir, scanner.SCANS))
 
     def project_deleted(self, query: dict):
-        status, doc = delete_project(self.scan.dir if self.scan is not None else None, self.body().get("confirm"), scanner.SCANS,
+        scan = self.scan
+        if scan is not None and strips.in_use(scan):  # it may have been started before another strip was looked at
+            return self.json({"error": "An export or a dust repair of this strip is running."}, 409)
+        another = scan is not None and Handler.station.holds_other(scan.dir)  # asked while the folder is there
+        status, doc = delete_project(scan.dir if scan is not None else None, self.body().get("confirm"), scanner.SCANS,
                                      Handler.station.snapshot().get("busy"))
         if status == 200:
-            Handler.scan = Handler.early = None
-            Handler.station.new_strip()
+            Handler.put_away(scan.dir)
+            if not another:  # the preview of the next strip and what was scanned of it stay
+                Handler.station.new_strip()
         return self.json(doc, status)
 
     @staticmethod
@@ -234,6 +290,10 @@ class Handler(BaseHTTPRequestHandler):
             if scan is not None and scan.dir == folder:
                 scan.dropped = True  # what still works on it stops at the next frame
                 setattr(Handler, name, None)
+        kept = Handler.desk.of(folder)
+        if kept is not None:
+            kept.dropped = True
+            Handler.desk.forget(folder)
         with Handler.handed_lock:
             if Handler.handed and Handler.handed[1].dir.resolve() == folder:
                 Handler.handed = None
@@ -274,21 +334,19 @@ class Handler(BaseHTTPRequestHandler):
         film = self.body().get("film")
         if film not in FILMS:
             return self.json({"error": "film: one of " + ", ".join(FILMS)}, 400)
-        anew = Handler.scan is not None and Handler.scan.set_film(film)
+        scan = Handler.now(self.scan)
+        anew = scan is not None and scan.set_film(film)
         if anew:  # the numbers of a positive are not those of a negative: the scan is opened anew with them
-            Handler.scan = Scan(Handler.scan.dir, Handler.scan.mirror)
-            threading.Thread(target=Handler.scan.load, daemon=True).start()
+            Handler.reopen(scan)
         return self.json({"film": film, "anew": anew})
 
     def film_line(self, query: dict):
         """Which grey line the colours start from: the film's own or the standard one. Local addition: Scan.set_own_line."""
         own = self.body().get("own") is True
         with Handler.cut_lock:  # as cut_route: from the scan in force, and nothing reads it meanwhile
-            scan = Handler.scan
+            scan = Handler.now(self.scan)
             if scan is None or not scan.ready:
                 return self.json({"error": "Open a scan first."}, 409)
-            if query.get("scan", scan.dir.name) != scan.dir.name:
-                return self.json({"error": f"another scan is open: {scan.dir.name}"}, 409)
             if strips.in_use(scan):
                 return self.json({"error": "An export or a dust repair is running."}, 409)
             scan.settled()  # the turns of a scan just opened are written first
@@ -304,8 +362,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "no scan"}, 503)
         if parts[1:] == ["scan"] and method == "GET":
             return self.json({**scan.info(), **without_infrared(scan)})
-        if method == "PUT" and query.get("scan", scan.dir.name) != scan.dir.name:  # a correction made on the scan that was open before
-            return self.json({"error": f"another scan is open: {scan.dir.name}"}, 409)
         # a frame that can be shown (Scan.info) answers what the Edit window asks of it while the others are made
         frame = len(parts) == 4 and parts[1] == "frame" and parts[2].isdigit() and int(parts[2]) in scan.density
         # a cut changed again while the last one is still made: taken at once, the newer opening takes the other's place
@@ -460,7 +516,7 @@ class Handler(BaseHTTPRequestHandler):
         station = self.station
         if method == "GET" and parts == []:
             return self.json(station.snapshot())  # what is stored; never touches USB
-        if method == "GET" and parts == ["plan"] and "scan" in query:  # the frames of the preview named (NegPy's backend)
+        if method == "GET" and parts == ["plan"] and scanner.plain_name(query.get("scan")) and query["scan"] != desk.NOTHING:  # the frames of the preview named (NegPy's backend)
             if not scanner.plain_name(query["scan"]):
                 return self.json({"error": "Which preview?"}, 400)
             plan = station.plan(station.scans / query["scan"])
@@ -468,7 +524,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and parts == ["negative"]:  # a frame as a linear 16-bit TIFF for another program (NegPy)
             return self.negative(query)
         if method == "GET" and parts == ["plan"]:  # the frames of the open scan, when it is a preview; reads its file only
-            return self.json(station.plan(Handler.scan.dir) if Handler.scan is not None else {"error": "No scan is open."})
+            scan = Handler.strip(self, method, query)
+            return self.json(station.plan(scan.dir) if scan is not None else {"error": "No scan is open."})
         if method == "GET" and parts == ["strip"]:
             fine = query.get("fine") == "1"  # the picture the Scan window shows large
             if "changed_after" in query:  # the rows a later pass of a frame rewrote after that revision: one span
@@ -490,7 +547,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.asked("new-strip")
                 if not station.new_strip():
                     return self.json({"error": "The scanner is busy: try again when it is done."}, 409)
-                Handler.scan = Handler.early = None
+                with Handler.desk.lock:  # it stays open for a page that edits it (app/desk.py)
+                    Handler.desk.look()
+                    Handler.scan = Handler.early = None
                 return self.json(station.snapshot())
             jobs = {"connect": station.connect, "prepare": station.prepare, "start": station.start, "load": station.load, "eject": station.eject,
                     "calibrate": station.calibrate}
@@ -556,8 +615,8 @@ class Handler(BaseHTTPRequestHandler):
     def handed_scan(self, folder: Path) -> "Scan":
         """The scan in `folder`, opened and ready: the one the page has open when it is that one, else one opened here
         (kept while its files stay as they are). RuntimeError when it does not open."""
-        shown = Handler.scan
-        if shown is not None and shown.dir.resolve() == folder.resolve() and shown.ready:
+        shown = Handler.desk.of(folder.resolve())
+        if shown is not None and shown.ready:
             shown.settled()
             return shown
         key = tuple((folder / f).stat().st_mtime_ns if (folder / f).exists() else 0 for f in ("pass.raw", "scan.json", "cut.json"))
@@ -592,7 +651,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "source must be live or scan"}, 400)
         line, pixel, lines, pixels, step = (numbers[k] for k in ("line", "pixel", "lines", "pixels", "step"))
         if source == "scan":
-            scan = Handler.scan
+            scan = self.scan
             if scan is None or not scan.ready:
                 return self.json({"error": "No scan is open." if scan is None else "The scan is not ready."}, 409)
             body, got = scan.raw_crop(line, pixel, lines, pixels, step)
@@ -724,11 +783,10 @@ class Handler(BaseHTTPRequestHandler):
         """POST /api/cut/holder: the holder was named anew on the page (editor.json "holder"). The open scan is opened
         again, so its frames are found with that holder at once, unless its windows were set in Cut (a cut of the
         person's, Auto crop included): those stay. {"recut": true} when the scan is opened again."""
-        scan = Handler.scan
+        scan = Handler.now(getattr(self, "scan", Handler.scan))
         if scan is None or scan.cut or scan.holder == scanner.holder_choice(scanner.SCANS):
             return self.json({"recut": False, "kept": scan is not None and bool(scan.cut)})
-        Handler.scan = Scan(scan.dir, scan.mirror)
-        threading.Thread(target=Handler.scan.load, daemon=True).start()
+        Handler.reopen(scan)
         return self.json({"recut": True, "kept": False})
 
     def not_ready(self, scan: "Scan | None"):
@@ -748,7 +806,7 @@ class Handler(BaseHTTPRequestHandler):
         # One change at a time, from the scan in force when its turn comes: two that crossed would each open a scan of
         # their own, and the one left behind (not dropped) would go on, write its cache and take the other's away.
         with Handler.cut_lock:
-            scan = Handler.scan
+            scan = Handler.now(self.scan)
             if scan is None or not scan.total or scan.error:  # opened anew since this request came: asked again (cut.js)
                 return self.not_ready(scan)
             # An export or a dust job reads this scan's windows and frame settings while it runs; a cut would change them under it
@@ -789,7 +847,7 @@ class Handler(BaseHTTPRequestHandler):
         scan.dropped = True
         new = Scan(scan.dir, scan.mirror, prior=scan)
         new.first = list(moved or [])
-        Handler.scan = new
+        Handler.put(new)
         threading.Thread(target=new.load, daemon=True).start()
 
     def calibrate_from(self, body: dict):
@@ -807,10 +865,9 @@ class Handler(BaseHTTPRequestHandler):
             doc = self.station.store_calibration(d, name)
         except ValueError as e:
             return self.json({"error": str(e)}, 400)
-        scan = self.scan
+        scan = Handler.now(self.scan)
         if scan is not None:  # the open scan is made again with the new columns left out
-            Handler.scan = Scan(scan.dir, scan.mirror)
-            threading.Thread(target=Handler.scan.load, daemon=True).start()
+            Handler.reopen(scan)
         return self.json({**doc, "applied": None})
 
     @staticmethod
@@ -872,14 +929,23 @@ class Handler(BaseHTTPRequestHandler):
         else:  # the person turned the film over in the page: the scan keeps it
             if jsonfile.read(d / "scan.json").get("mirror") != bool(mirror):
                 jsonfile.change(d / "scan.json", mirror=bool(mirror))
-        early, Handler.early = Handler.early, None
-        if early is not None and early.dir == d.resolve() and early.mirror == bool(mirror) and not early.error:
-            Handler.scan = early  # made while the holder was on its way back: ready, or nearly
-        else:
-            scan = Scan(d.resolve(), bool(mirror))
+        new = Scan(d.resolve(), bool(mirror))
+        with Handler.desk.lock:
+            early, kept = Handler.early, Handler.desk.of(new.dir)
+            if early is not None and early.dir == new.dir:
+                Handler.early = None
+            else:  # of another strip, which is opened later: it waits
+                early = None
+            if early is not None and early.mirror == new.mirror and not early.error:
+                scan = early  # made while the holder was on its way back: ready, or nearly
+            elif kept is not None and desk.same(kept, new):  # open already, with the export or the repair that runs on it
+                scan = kept
+            else:
+                scan = new
+                threading.Thread(target=scan.load, daemon=True).start()
             Handler.scan = scan
-            threading.Thread(target=scan.load, daemon=True).start()
-        return self.json({"name": d.name, "path": str(d.resolve()), "mirror": bool(mirror)})
+            Handler.desk.hold(scan)
+        return self.json({**scan.named(), "name": d.name, "path": str(d.resolve()), "mirror": bool(mirror)})
 
     def do_GET(self):
         self.guarded("GET")
@@ -903,6 +969,8 @@ class Handler(BaseHTTPRequestHandler):
             self.route(method)
         except BodyTooLarge as e:
             self.reply_error(str(e), 413)
+        except desk.Closed as e:  # of a question to the scanner about a strip (its plan)
+            self.json({"error": str(e), "closed": e.on}, 409)
         except (KeyError, ValueError, TypeError, IndexError, AttributeError) as e:  # what the request carried was not usable
             if not isinstance(e, ValueError):  # a ValueError is how a handler refuses; the others may be a fault of the server's own
                 traceback.print_exc()          # code as well: the trace goes to the log, so one is not taken for a bad request
@@ -926,6 +994,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # What route answers without a scan open: (method, the path below /api) -> the answer of a handler to a query.
 PROGRAM = {
+    ("GET", "frames"): framelist.route,  # the frames of several strips in one row; local addition
     ("GET", "project"): Handler.project,
     ("POST", "project", "delete"): Handler.project_deleted,
     ("GET", "prefs"): lambda h, query: h.prefs("GET"),
@@ -949,6 +1018,9 @@ PROGRAM = {
     ("POST", "export-folder"): lambda h, query: h.export_folder(h.body()),
     ("POST", "cut", "holder"): lambda h, query: h.holder_changed(),
 }
+
+
+dust.open_still = lambda folder: Handler.desk.has(folder)  # the marks of every strip that is open are kept; local addition
 
 
 class Server(ThreadingHTTPServer):
