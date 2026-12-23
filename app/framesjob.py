@@ -88,7 +88,8 @@ class FramesJob:
             self.passes = framescan.ultra_weave([{**f, **({"pixels": [2 * v for v in f["pixels"]]} if "pixels" in f else {})} for f in self.chosen],
                                                 start, stay=self.strip)
         else:
-            self.passes = framescan.from_where(self.chosen, start, stay=True, infrared=infrared, before=before if self.strip else [])
+            self.passes = framescan.from_where(self.chosen, start, stay=True, infrared=infrared, before=before if self.strip else [],
+                                               forward_last=self.swings and models.step_allowed(models.OF135I, "forward"))
         # "frame": from 1 among the chosen; "at_line": the first line of the pass in a whole pass at `dpi`
         first = {p["frame"]: p for p in self.passes if p["pass_of_frame"] == 0}
         if self.preview:  # where each frame lies in the scan's own lines
@@ -352,8 +353,6 @@ def put_together(job: FramesJob, scans: Path) -> dict:
     job.notes += [text for f, j in zip(chosen, joined) for text in told(f["number"], f["sweep"], j)]
     if swung := [f["number"] for f, j in zip(chosen, joined) if j.get("straightened")]:
         job.notes.append(f"Straightened: {frames_text(swung).lower()}.")
-    infrared_late = infrared_along(out, len(chosen), width, job.dpi)
-    infrared_across(out, len(chosen), width, infrared_late)
     if seen is not None:
         try:
             at = []
@@ -367,6 +366,8 @@ def put_together(job: FramesJob, scans: Path) -> dict:
             chosen, placed = [{**f, "first_line": a} for f, a in zip(chosen, at)], True
         except (OSError, ValueError):
             pass  # the frames stay where the arithmetic puts them
+    infrared_late = infrared_along(out, len(chosen), width, job.dpi, chosen, straight if placed else None)
+    infrared_across(out, len(chosen), width, infrared_late)
     if job.half:  # each frame at 1800 dpi: its pairs of lines averaged, its place and window in those lines
         for n in range(1, len(chosen) + 1):
             wide.halve(out / f"part-{n}.raw", width)

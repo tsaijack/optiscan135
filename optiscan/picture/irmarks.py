@@ -108,6 +108,7 @@ def _place(cv2, pool, a, b, reach) -> dict | None:
 
 
 NEAR, HALF = 8, 9    # pixels a speck may still lie off, and half the side of the piece around it that is compared
+AGAIN = 2            # times the specks are looked for again after a bend of more than half of NEAR
 WIDE, FINE = 260.0, 55.0  # lines over which the specks are drawn together: the slow part first, then what the motor does
 
 
@@ -236,6 +237,15 @@ def look(data, ir, window, dpi: int, shift, least=LEVEL) -> dict:
     bent = bend(specks(t, grey), size) if where else None
     if bent is not None:
         t = _laid(cv2, raw, where, size, REACH, bent=bent)
+        for _ in range(AGAIN):
+            if np.abs(bent).max() < NEAR / 2:
+                break
+            # specks near the end of NEAR were not seen, and those beside them pulled the line their way: once more from where they lie now
+            more = bend(specks(t, grey), size)
+            if more is None or np.abs(more).max() < 0.5:
+                break
+            bent = bent + more
+            t = _laid(cv2, raw, where, size, REACH, bent=bent)
         where["bend"] = round(float(np.abs(bent[:, :2]).max()), 1)
     del grey
     area = _laid(cv2, area.astype(np.uint8), where, size, REACH, nearest=True, bent=bent).astype(bool)

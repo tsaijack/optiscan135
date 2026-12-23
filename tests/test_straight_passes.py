@@ -139,11 +139,11 @@ class Passes(unittest.TestCase):
         self.assertAlmostEqual(said["infrared_straightened"], -48, delta=4)
         self.assertEqual(job.notes, ["Straightened: frame 6."])
         made = np.fromfile(out / "pass.raw", "<u2").reshape(-1, WIDTH, 3)
-        first = int(np.flatnonzero(made[:, 2500, 0])[0])
-        self.assertLess(abs(first - AT), 6)
-        made = made[first:first + LINES]
+        # on the lines of the pass forward, which came 40 late: it begins so much earlier, and the picture lies where it belongs
+        self.assertLess(abs(int(np.flatnonzero(made[:, 2500, 0])[0]) - (AT - 40)), 6)
+        made = made[AT:AT + LINES]
         self.assertLessEqual(max(apart(self.true, made)), 3)
-        light = np.fromfile(out / "infrared.raw", "<u2").reshape(-1, WIDTH)[first:first + LINES]
+        light = np.fromfile(out / "infrared.raw", "<u2").reshape(-1, WIDTH)[AT:AT + LINES]
         for y in range(200, LINES - 400, 400):
             for a, b in zip(*(drift._edges(v, y, y + 200, 200)[0][1:] for v in (light[:, :, None], made))):
                 self.assertLess(abs(a - b), 3)
@@ -245,6 +245,182 @@ class Passes(unittest.TestCase):
             said = ahead.make(task)["said"]
         self.assertEqual(said, joined)
         self.assertEqual((at / "1" / "part-1.raw").read_bytes(), (plain / "part-1.raw").read_bytes())
+
+
+def barred(scene) -> np.ndarray:
+    """The scene with the cross bar of the holder's window at its far end, FAR lines into the frame."""
+    out = scene.copy()
+    out[400 + FAR:] = 40
+    return out
+
+
+FAR = LINES - 300
+
+
+def turned(n: int) -> np.ndarray:
+    """What the holder turns beyond the usual share of what it lies aside: nothing, then 16 lines from side to side at the end."""
+    return -0.008 * np.clip((np.arange(n) - 0.7 * n) / (0.15 * n), 0, 1)[:, None]
+
+
+@unittest.skipIf(cv2 is None, "cv2 is not installed")
+class AskewAtTheEnd(unittest.TestCase):
+    """Local addition (2026-12-24): frame 6 of the scan of 2026-12-23 23:32. Its pass back was turned otherwise at its far end than was
+    measured: across it lay right, nothing looked at the turn, and the straight pass was laid on it."""
+
+    @classmethod
+    def setUpClass(cls):
+        scene = barred(film())
+        cls.true = read(scene, np.zeros(LINES), seed=2)
+        cls.back = read(scene, -swing(LINES), turn=turned(LINES))
+        cls.ahead = read(scene, np.full(LINES, 3.0), gain=1.4, late=40, seed=3)
+        clear = np.where(scene > 1000, 52000.0, 200.0).astype(np.float32)
+        cls.light = read(clear, -swing(LINES)[::2], turn=turned(LINES)[::2], seed=4, per=2)
+        cls.seen = np.zeros((session.pass_lines(300), WIDTH, 3), "<u2")
+        cls.seen[AT // 12:(AT + LINES) // 12] = cls.true.reshape(LINES // 12, 12, WIDTH, 3).mean(1)
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.out = Path(folder.name)
+
+    def straight(self, lines, at=AT, infra=False) -> tuple:
+        """(what is said, the pass afterwards) of a pass back over the frame."""
+        path = self.out / "frame-1.raw"
+        np.ascontiguousarray(lines[::-1]).tofile(path)
+        dpi = 1800 if infra else 3600
+        said = drift.straighten_pass(path, lines.shape, True, lambda a: at * dpi // 3600, self.seen, dpi, lambda: drift.pass_gains([lines], dpi, infra), infra)
+        return said, np.fromfile(path, "<u2").reshape(lines.shape)[::-1]
+
+    def askew(self, lines, per=1) -> float:
+        """Lines from side to side the edge of the bar lies otherwise than in the true picture."""
+        ends = [drift._ends(v[:, :, 1], FAR // p, 12 // p, True) * p for v, p in ((lines, per), (self.true, 1))]
+        return 2000 * drift._line_through(np.array(drift.BAR_PLACES, float), ends[0] - ends[1])[1]
+
+    def test_what_the_holder_turned_by_itself_is_taken_out(self):
+        self.assertGreater(abs(self.askew(self.back)), 20)
+        said, made = self.straight(self.back)
+        self.assertEqual(said["state"], "straightened")
+        self.assertLess(said["left"]["turn"], 3)
+        self.assertLess(abs(self.askew(made)), 2)
+        self.assertLessEqual(max(apart(self.true, made)), 2)
+
+    def test_a_pass_whose_turn_was_measured_wrong_is_refused_and_not_touched(self):
+        found = drift._swing
+
+        def wrong(*a, **more):
+            m = found(*a, **more)
+            m["turn"][-900:] -= 0.0085  # 17 lines from side to side, as on 2026-12-23
+            return m
+        with mock.patch.object(drift, "_swing", wrong):
+            said, made = self.straight(self.back)
+        self.assertEqual(said["state"], "unknown")
+        self.assertRegex(said["why"], "did not come out straight: 1[0-9] lines off from side to side")
+        np.testing.assert_array_equal(made, self.back)
+
+    def test_an_infrared_pass_goes_by_the_bar(self):
+        """There is no picture in it: the usual share alone left 16 lines."""
+        said, made = self.straight(self.light, infra=True)
+        self.assertEqual((said["state"], said["matched"]), ("straightened", 1))
+        self.assertGreater(abs(self.askew(self.light, 2)), 20)
+        self.assertLess(abs(self.askew(made, 2)), 3)
+
+    def test_the_picture_lies_on_the_pass_that_needed_nothing(self):
+        """The longer exposure: the light is reckoned from the shortest as ever."""
+        passes = Passes.PASSES[:2]
+        for n, a in enumerate((self.back[::-1], self.ahead), 1):
+            np.ascontiguousarray(a).tofile(self.out / f"frame-{n}.raw")
+        (self.out / "passes.json").write_text(json.dumps({"dpi": 3600, "passes": passes}))
+        laid = joins.straight_passes(self.out, passes, [Passes.CHOSEN], self.seen)
+        self.assertEqual([laid[n]["state"] for n in (1, 2)], ["straightened", "straight"])
+        said = joins.join_passes(self.out, passes, 1, laid=laid)[0]
+        self.assertEqual(said["joined"], 2)
+        made = np.fromfile(self.out / "part-1.raw", "<u2").reshape(LINES, WIDTH, 3)
+        self.assertLessEqual(max(apart(self.ahead, made)), 1)
+        self.assertAlmostEqual(float(made[500:3000, 1500:3500].mean() / self.true[500:3000, 1500:3500].mean()), 1, delta=0.03)
+
+    def test_the_place_is_told_in_the_lines_of_the_preview(self):
+        """A frame's cut lies 97 lines after its window in the preview: that far the pass was held against other lines."""
+        cut = [v + 97 * (n < 2) for n, v in enumerate(Passes.CHOSEN["window"])]
+        path = self.out / "frame-1.raw"
+        np.ascontiguousarray(self.back[::-1]).tofile(path)
+        np.ascontiguousarray(self.ahead).tofile(self.out / "frame-2.raw")
+        asked = []
+        with mock.patch.object(drift, "straighten_pass", lambda path, shape, backward, at, *a: asked.append(at(self.true)) or {"state": "straight", "across": 0.0}):
+            joins.straight_passes(self.out, Passes.PASSES[:2], [{**Passes.CHOSEN, "cut": cut}], self.seen)
+        self.assertEqual(len(asked), 2)
+        self.assertLess(max(abs(a - AT) for a in asked), 6)
+
+    def scan(self) -> Path:
+        """The frame scanned by one pass, as it is stored before it is straightened."""
+        for name, about in (("before", {"dpi": 300}), ("scan", {"dpi": 3600, "of": "before", "frames": [{"number": 6, "window": [AT + 100, AT + FAR, 870, 4297]}]})):
+            d = self.out / name
+            d.mkdir()
+            (d / "pass.json").write_text(json.dumps({"dpi": about["dpi"], "line_pixels": WIDTH}))
+            (d / "scan.json").write_text(json.dumps(about))
+        self.seen.tofile(self.out / "before" / "pass.raw")
+        whole = np.zeros((AT + LINES + 100, WIDTH, 3), "<u2")
+        whole[AT:AT + LINES] = self.back
+        whole.tofile(d / "pass.raw")
+        return d
+
+    def test_the_only_pass_of_a_frame_is_measured_again_too(self):
+        d = self.scan()
+        said = drift.straighten(d)
+        self.assertEqual([f["number"] for f in said], [6])
+        self.assertLess(said[0]["left"]["turn"], 3)
+        made = np.fromfile(d / "pass.raw", "<u2").reshape(-1, WIDTH, 3)[AT:AT + LINES]
+        self.assertLess(abs(self.askew(made)), 2)
+        drift.undo(d)
+        before, found = (d / "pass.raw").read_bytes(), drift._swing
+
+        def wrong(*a, **more):
+            m = found(*a, **more)
+            m["turn"][-900:] -= 0.03
+            return m
+        with mock.patch.object(drift, "_swing", wrong):
+            self.assertEqual(drift.straighten(d), [])
+        self.assertEqual((drift.state(d), (d / "pass.raw").read_bytes()), ([], before))
+
+
+@unittest.skipIf(cv2 is None, "cv2 is not installed")
+class InfraredByTheBars(unittest.TestCase):
+    """drift.infrared_nodes, infrared_laid: the infrared part on the colour part of a negative, by the bars at both its ends."""
+
+    LINES, ENDS = 4000, (300, 3600)
+
+    def part(self, late=0.0, turn=0.0, aside=0) -> np.ndarray:
+        """One channel: dense film between two bars, `late` lines later at the first and twice that at the second."""
+        y, x = np.arange(self.LINES, dtype=np.float32)[:, None], np.arange(WIDTH, dtype=np.float32)[None]
+        a, b = (e + late * n + turn * (x - drift.MIDDLE) for n, e in enumerate(self.ENDS, 1))
+        light = np.clip(y - a + 0.5, 0, 1) * np.clip(b - y + 0.5, 0, 1) * np.clip(x - aside - 869.5, 0, 1) * np.clip(4297.5 + aside - x, 0, 1)
+        return 60 + 2500 * light
+
+    def test_along_and_turned(self):
+        colour, infra = np.repeat(self.part()[:, :, None], 3, 2).astype("<u2"), (18 * self.part(20, 0.004)).astype("<u2")
+        nodes = drift.infrared_nodes(infra, colour)
+        self.assertEqual(len(nodes), 2)
+        for (line, late, turn), end, there in zip(nodes, self.ENDS, (20, 40)):
+            self.assertLess(abs(line - end), 2)
+            self.assertLess(abs(late - there), 1)
+            self.assertLess(abs(turn - 0.004), 3e-4)
+        made = drift.infrared_laid(infra, nodes, 30)
+        for _, late, turn in drift.infrared_nodes(made, colour):
+            self.assertLess(abs(late - 30), 1)
+            self.assertLess(abs(turn), 3e-4)
+
+    def test_no_bar_says_nothing(self):
+        colour, infra = np.repeat(self.part()[:, :, None], 3, 2).astype("<u2"), (18 * self.part()).astype("<u2")
+        self.assertEqual(drift.infrared_nodes(infra[500:3400], colour[500:3400]), [])
+        self.assertEqual(len(drift.infrared_nodes(infra[500:], colour[500:])), 1)
+
+    def test_a_colour_part_that_lies_aside_still_does_not_say_it(self):
+        """The only pass of a swung frame is straightened after the join: the bar of the preview stands for its own."""
+        colour, infra = np.repeat(self.part()[:, :, None], 3, 2).astype("<u2"), (18 * self.part(20)).astype("<u2")
+        aside = np.roll(colour, 40, axis=1)
+        self.assertEqual(drift.infrared_nodes(infra, aside), [])
+        seen = colour[:3996].reshape(333, 12, WIDTH, 3).mean(1).astype("<u2")
+        nodes = drift.infrared_nodes(infra, aside, seen=seen, at=0)
+        self.assertEqual([round(late / 5) for _, late, _ in nodes], [4, 8])
 
 
 class Places(unittest.TestCase):
