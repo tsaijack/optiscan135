@@ -56,7 +56,8 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     made with its name in `OPTISCAN_TRIAL` (`TRIAL` of the builds): `calibrate`, `8200i-fine`, all of the 8300i. "First", "second", "third" are the owners schabert68,
     alfonscarpio and jlwilliamsomaha. The number in the last column is the order for an owner. All of them went
     through on the first owner's on 2026-12-22 (Scanner Tester 0.10.0; `docs/protocol.md`, "The second run of our driver on that
-    135i"). Left: a missed load asked for again, the app itself, a second unit.
+    135i"). Left: a missed load asked for again. A second unit ran the app on Windows 11, from the
+    sources with changes of its owner's (issue 26, 2026-12-23; the owner's report, no logs seen).
 
     | Step of a 135i | `OPTISCAN_TRIAL` | Written from | Ran on a real 135i | To try next, and what it tells |
     |---|---|---|---|---|

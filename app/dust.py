@@ -604,9 +604,9 @@ class Marks:
             with self.lock:
                 done = self.entry(n).get("repaired")
                 if isinstance(done, dict) and done.get("frame") == old and files[3].exists():
-                    files[3].replace(c / f"repaired-{n}.jpg")
+                    atomic.replace(files[3], c / f"repaired-{n}.jpg")
                     if files[4].exists():
-                        files[4].replace(c / f"repaired-{n}.tif")
+                        atomic.replace(files[4], c / f"repaired-{n}.tif")
                     done["frame"] = key
                     self.save()
         except Exception:

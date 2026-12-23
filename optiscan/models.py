@@ -274,6 +274,6 @@ PROFILES = {
         pins_vary=True,
         waits_for_holder=False,
         seconds_per_line=0.003735,  # 5364 lines at exposure 2 in 40.07 s, 5388 at 1 in 20.13 s (an owner's, 2026-12-21)
-        across=(978, 4420),         # two units: 976 to 984 and 4401 to 4440
+        across=(978, 4420),         # two units: 976 to 984 and 4401 to 4440; a third 870 to 4297 (frames.film_place)
     ),
 }

@@ -877,7 +877,7 @@ class Driver:
             self._emit("scan", "develop")
             with developing():
                 raw = self._develop_preview(out, run, preview)
-                atomic.remove(out / "sensor.raw")  # a file too many must not cost the preview
+                atomic.remove(out / "sensor.raw")
                 if back:
                     whole_pass(raw, preview)
             self._emit("scan", "done")

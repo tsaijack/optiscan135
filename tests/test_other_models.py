@@ -101,10 +101,31 @@ class Meter(unittest.TestCase):
 
     def test_the_windows_are_looked_for_where_the_model_has_its_film(self):
         samples = frames.words(strip_pass(1008, 4400).tobytes())  # an owner's film lay from 984; 24 pixels on
-        self.assertEqual({w[2] for w in frames.find_windows(samples, 300)}, {1008})  # found from the 135's place too (frames.FAR_PIXELS; local addition)
+        self.assertEqual({w[2] for w in frames.find_windows(samples, 300)}, {942})
         windows, about = meter.frame_windows(samples, 300, model=models.OF135I)
         self.assertEqual({w[2:] for w in windows}, {(1008, 4400)})
         self.assertEqual(len(windows), len(about["frames"]))
+
+    def test_a_holder_window_that_lies_elsewhere_on_a_unit(self):
+        """An owner's 135i has it at 870 to 4297 (issue 26, 2026-12-23): the profile's edges are too far off to be searched from."""
+        data = strip_pass(870, 4297)
+        x0, x1 = frames._windows(300)[2]
+        data[x0 : x1 + 2, 870:1100] = 700  # a frame dark along its edge does not move the place of the others
+        samples = frames.words(data.tobytes())
+        across = models.OF135I.profile.across
+        self.assertEqual(frames.film_place(samples, 300, film=across), (870, 4297))
+        windows, _ = meter.frame_windows(samples, 300, model=models.OF135I)
+        self.assertEqual([w[2:] for w in windows][:2], [(870, 4297)] * 2)
+        self.assertEqual(windows[2][2:], (870, 4297))
+        wide = frames.words(np.repeat(data, 2, axis=1).tobytes(), 2 * W)
+        self.assertEqual(frames.film_place(wide, 300, 2 * W, across), (870, 4297))
+
+    def test_the_place_of_the_window_when_there_is_nothing_to_tell_it_by(self):
+        samples, across = frames.words(strip_pass(870, 4297).tobytes()), models.OF135I.profile.across
+        self.assertEqual(frames.film_place(samples, 300, film=frames.ACROSS), frames.ACROSS)  # the 135's stays as it is
+        self.assertEqual(frames.film_place(samples, 300), frames.ACROSS)
+        self.assertEqual(frames.film_place(frames.words(np.full((3019, W, 3), 620, "<u2").tobytes()), 300, film=across), across)
+        self.assertEqual(frames.film_place(frames.words(np.full((9, W, 3), 620, "<u2").tobytes()), 300, film=across), across)
 
     def test_a_plan_by_the_models_own_numbers(self):
         samples = frames.words(strip_pass(984, 4440).tobytes())

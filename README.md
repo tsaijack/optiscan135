@@ -145,13 +145,13 @@ your own risk.** The project is not affiliated with Plustek.
 - Works: the OpticFilm 135 (USB `07b3:1422`) with the film strip holder.
 - Not tested: the slide holder.
 - Experimental, from 0.2.0 on: the **OpticFilm 135i** (`07b3:1436`) and the **OpticFilm 8200i**, SE and Ai
-  (`07b3:1825`). The author has neither: the commands were written from owners' recordings and have run on one
+  (`07b3:1825`). The author has neither: the commands were written from owners' recordings and have run on two
   135i and two 8200i. Stay beside the scanner, and tell us how it went.
 - Not supported: the **OpticFilm 8300i** (`07b3:181f`). A driver is written, but nothing of it has been sent to one
   yet. **If you own one,** the Scanner Tester (release `tester-latest`, sources in [tools/tester](tools/tester)) runs
   the steps one at a time and packs what it saw.
-- macOS is where it is made and used. Linux and Windows builds are made automatically and start, but
-  have not met a scanner yet ([docs/linux-windows.md](docs/linux-windows.md)).
+- macOS is where it is made and used. Linux and Windows builds are made automatically and start. On
+  Windows one owner has scanned with a 135i, from the sources; the builds themselves have not met a scanner yet ([docs/linux-windows.md](docs/linux-windows.md)).
 
 If the holder ever gets stuck: switch the scanner off, wait 30 seconds, switch it on and press Eject.
 

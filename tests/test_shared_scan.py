@@ -134,8 +134,8 @@ class StillOpen(unittest.TestCase):
             p = Path(t) / "frame-1.raw"
             p.write_bytes(b"x")
             with open(p, "rb"):
-                self.assertFalse(atomic.remove(p, 0.1))
-            self.assertTrue(atomic.remove(p) and atomic.remove(p))
+                self.assertFalse(atomic.remove(p, seconds=0.1))
+            self.assertTrue(atomic.remove(p) and atomic.remove(p, missing_ok=True))
 
 
 if __name__ == "__main__":

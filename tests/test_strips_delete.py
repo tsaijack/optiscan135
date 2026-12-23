@@ -321,7 +321,7 @@ class Cleared(Folders):
     @unittest.skipUnless(sys.platform == "win32", "only Windows keeps an open file from being removed")
     def test_a_file_in_use_stays_and_is_said(self):
         self.fill()
-        with open(self.S / "dust-marks" / "frame-1.json", "rb"), mock.patch.object(clearing.atomic, "remove", lambda p, s, does=clearing.atomic.remove: does(p, 0)), \
+        with open(self.S / "dust-marks" / "frame-1.json", "rb"), mock.patch.object(clearing.atomic, "remove", lambda p, does=clearing.atomic.remove, **_: does(p, missing_ok=True, seconds=0)), \
                 contextlib.redirect_stderr(io.StringIO()):
             got = self.ask("POST", "clear", confirm=self.S.name)[1]
         self.assertEqual(got["left"], ["frame-1.json", "frame-1.jpg", "frame-1.npy"])  # the picture is not left with a key and without itself

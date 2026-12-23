@@ -168,7 +168,7 @@ class Ahead:
                     (out / KEPT_PASSES).mkdir(exist_ok=True)
                     atomic.carry(kept, out / KEPT_PASSES / f"frame-{n}.raw")
                     shutil.copyfile(out / "passes.json", out / KEPT_PASSES / "passes.json")
-                atomic.remove(out / f"frame-{n}-sensor.raw")  # the live picture may still read it
+                atomic.remove(out / f"frame-{n}-sensor.raw", missing_ok=True)
         if self.made:  # passes.json named every pass as whole for as long as the sensor files were needed
             about = jsonfile.read(out / "passes.json")
             about.pop("whole", None)

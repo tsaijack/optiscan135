@@ -81,7 +81,7 @@ def _marked(folder: Path, places: dict) -> list:
 def _forget_pictures(folder: Path) -> None:
     for p in (folder / "app-cache").glob("*"):
         if p.is_file() and CACHED.fullmatch(p.name):
-            atomic.remove(p)
+            atomic.remove(p, missing_ok=True)
 
 
 # ---- strips taken away, and files that can be made again (clearing.py) ----

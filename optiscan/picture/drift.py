@@ -667,6 +667,6 @@ def undo(folder: Path) -> list:
     if at != len(kept):
         raise ValueError(f"{KEPT} does not fit {FILE}: nothing was changed")
     _put(folder, parts)
-    atomic.remove(folder / FILE)  # first: without it the scan counts as not straightened, whatever becomes of the other
-    atomic.remove(folder / KEPT)
+    atomic.remove(folder / FILE, missing_ok=True)  # first: without it the scan counts as not straightened, whatever becomes of the other
+    atomic.remove(folder / KEPT, missing_ok=True)
     return was

@@ -4,7 +4,8 @@
 
 The Linux and Windows builds are made automatically on GitHub and they
 start, but nobody has run a scanner with them yet: the author only has a
-Mac. If you own an OpticFilm 135 and try one, please report how it went,
+Mac. From the sources, with changes of their own, one owner has scanned with
+an OpticFilm 135i on Windows 11 (2026-12-23, issue 26). If you own an OpticFilm 135 and try one, please report how it went,
 good or bad, at https://github.com/sasha-nordiclab/optiscan135/issues
 
 ## Linux

@@ -16,60 +16,71 @@ import time
 from pathlib import Path
 
 
-def _beside(path: Path) -> Path:
-    return path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+WAITS = (0.02, 0.05, 0.1, 0.2, 0.4, 0.8) if os.name == "nt" else ()  # seconds between the tries of `patiently`
 
 
-def move(tmp: Path, path: Path, seconds: float = 2.0) -> None:
-    """`tmp` renamed to `path`. Windows refuses while another thread or a virus scanner has `path` open: tried again
-    for `seconds`, then the refusal is raised."""
+def _waits(seconds: float | None):
+    """WAITS, or as many short ones as `seconds` take (local addition); none where WAITS has none."""
+    if seconds is None:
+        yield from WAITS
+        return
     end = time.monotonic() + seconds
-    while True:
+    while WAITS and time.monotonic() < end:
+        yield 0.05
+
+
+def patiently(step, seconds: float | None = None):
+    """What step() gives. Windows refuses to rename over a file or to remove it while anything has it open (the page being
+    sent it, a virus scanner), which is over in a moment: there it is tried again for a second and a half, or for `seconds`.
+    Elsewhere an open file is no hindrance and a refusal is meant."""
+    for wait in _waits(seconds):
         try:
-            tmp.replace(path)
-            return
+            return step()
         except PermissionError:
-            if sys.platform != "win32" or time.monotonic() >= end:
-                raise
-            time.sleep(0.02)
+            time.sleep(wait)
+    return step()
 
 
-def remove(path: Path, seconds: float = 5.0) -> bool:
-    """A file that has done its work, removed. Windows refuses while another thread (the live picture) has it open: tried
-    again for `seconds`, then the file is left and said so; a file too many must not cost a scan. False when it is left."""
-    end = time.monotonic() + seconds
-    while True:
-        try:
-            Path(path).unlink(missing_ok=True)
-            return True
-        except PermissionError as e:
-            if sys.platform != "win32":
-                raise
-            if time.monotonic() >= end:
-                print(f"not removed, still in use: {path} ({e.strerror})", file=sys.stderr, flush=True)
-                return False
-            time.sleep(0.05)
+def replace(tmp: Path, path: Path, seconds: float | None = None) -> None:
+    """`tmp` renamed to `path`, over what is there."""
+    patiently(lambda: os.replace(tmp, path), seconds)
+
+
+def remove(path: Path, missing_ok: bool = False, seconds: float | None = 5.0) -> bool:
+    """The file `path` removed. Local addition: tried for `seconds`, then a file still in use is left and said so, because a
+    file too many must not cost a scan. False when it is left."""
+    try:
+        patiently(lambda: Path(path).unlink(missing_ok=missing_ok), seconds)
+        return True
+    except PermissionError as e:
+        if not WAITS:
+            raise
+        print(f"not removed, still in use: {path} ({e.strerror})", file=sys.stderr, flush=True)
+        return False
 
 
 def carry(src: Path, path: Path, seconds: float | None = None) -> None:
-    """`src` made into `path`, as `move` does, where something may still read `src`. Windows renames no file that is open, but it
-    lets it be read: refused for longer than `move` waits, `src` is copied, and removed when it is let go (`remove`). With a
-    `path` there already, which may be what is in use, the refusal is raised."""
+    """`src` made into `path`, as `replace` does, where something may still read `src` (local addition). Windows renames no file
+    that is open, but it lets it be read: refused for longer than `replace` waits, `src` is copied, and removed when it is let
+    go (`remove`). With a `path` there already, which may be what is in use, the refusal is raised."""
     src, path = Path(src), Path(path)
-    more = () if seconds is None else (seconds,)
     try:
-        return move(src, path, *more)
+        return replace(src, path, seconds)
     except PermissionError:
-        if sys.platform != "win32" or path.exists():
+        if not WAITS or path.exists():
             raise
     tmp = _beside(path.with_name(path.name + ".copy"))  # `path` is there whole or not at all, copied too
     try:
         shutil.copyfile(src, tmp)
-        move(tmp, path, *more)
+        replace(tmp, path, seconds)
     except BaseException:
-        remove(tmp, 0)
+        remove(tmp, missing_ok=True, seconds=0)
         raise
-    remove(src)
+    remove(src, missing_ok=True)
+
+
+def _beside(path: Path) -> Path:
+    return path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
 
 
 @contextlib.contextmanager
@@ -82,7 +93,7 @@ def writing(path: Path, mode: str = "wb"):
             yield fh
         carry(tmp, path)  # a virus scanner may look into the new file: that must not cost what was written
     except BaseException:
-        remove(tmp, 0)
+        remove(tmp, missing_ok=True, seconds=0)
         raise
 
 

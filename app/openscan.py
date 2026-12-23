@@ -40,7 +40,7 @@ TURNS_FILE = "turns.json"  # in the scan's folder: who turned each frame last, "
 SKY, SKY_SHARE, SKY_MORE = 0.85, 0.5, 0.4  # the upright guess: sky is above this share of the brightest; a side is the top when this share of it is sky, and this much more than of the side across
 TABLE_FINER = 4    # the picture of the pass on the cutting table: this many times finer than the strip
 FINE_SIDE = 2048   # pixels a side of a full-size part of the density sent to the page
-CACHE_VERSION = 8  # 8 = the holder's window across found up to 200 pixels off (frames.FAR_PIXELS; local); of the cached previews, strip and meta: 3 = streaks of the sensor taken out, the numbers of the strip kept in the meta; 4 = the width of the lines in the meta; 5 = a scan of some frames takes the numbers of its whole film; 6 = the numbers measured alike at any resolution (negative.inner, strip_numbers), without the lines of no pass, every scan of a preview takes its numbers
+CACHE_VERSION = 8  # 8 = the holder's window across found up to 200 pixels off (frames.film_place); of the cached previews, strip and meta: 3 = streaks of the sensor taken out, the numbers of the strip kept in the meta; 4 = the width of the lines in the meta; 5 = a scan of some frames takes the numbers of its whole film; 6 = the numbers measured alike at any resolution (negative.inner, strip_numbers), without the lines of no pass, every scan of a preview takes its numbers
 UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, EOFError)  # what reading a file of the cache raises when it is empty, cut short or something else
 HOLDER = 0.15      # the grey of the holder in the strip, encoded
 MAX_FRAMES = 40
@@ -641,7 +641,7 @@ class Scan(Exports):
     def reset_cut(self) -> None:
         """Back to the frames found in the pass (_find); the settings stay with the frame numbers. The base kept of a
         film scanned by hand is found anew too: the way back from one that was taken of something else than film."""
-        (self.dir / CUT_FILE).unlink(missing_ok=True)
+        atomic.remove(self.dir / CUT_FILE, missing_ok=True)
         if self.by_hand and "base" in jsonfile.read(self.dir / "scan.json"):
             jsonfile.change(self.dir / "scan.json", "base")
 
@@ -892,7 +892,7 @@ class Scan(Exports):
                 except UNREADABLE:
                     self.gains = None
             if self.gains is None or self.gains.shape != (data.shape[1], 3):
-                self.gains = gains = stripes.gains(data, dpi, self.model.profile.across)
+                self.gains = gains = stripes.gains(data, dpi, frames.film_place(samples, dpi, data.shape[1], self.model.profile.across))
                 keep_file(kept, lambda fh: np.save(fh, gains))  # the streaks alone: the bad columns are added after, whatever the calibration
             self.gains = self._with_defects(self.gains)
             numbers, counted = list(range(1, len(self.windows) + 1)), threading.Lock()
@@ -1049,7 +1049,7 @@ class Scan(Exports):
                     except UNREADABLE:
                         gains = None
                 if gains is None or gains.shape != (width, 3):
-                    gains = stripes.gains(data, dpi, self.model.profile.across)
+                    gains = stripes.gains(data, dpi, frames.film_place(samples, dpi, width, self.model.profile.across))
                 numbers = strip_numbers(data, windows, dpi, self.mirror, gains, positive=self.positive, own=self.own)
             return {k: numbers[k] for k in ("auto", "low", "high", "balance", "exposure") if k in numbers}
         except Exception:  # an unreadable neighbour is no reason not to open this scan: its own numbers then

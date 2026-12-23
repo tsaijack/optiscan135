@@ -1781,7 +1781,7 @@ class Station(LivePicture):
 
                 wide.develop(out, report=lambda text: None, average=not ultra)
                 if not ultra:
-                    atomic.remove(out / "sensor.raw")  # the two rows are in pass.raw, averaged
+                    atomic.remove(out / "sensor.raw", missing_ok=True)  # the two rows are in pass.raw, averaged
             except Exception as e:
                 self._fail("develop", f"Rows not joined: {type(e).__name__}: {e}. "
                                       f"sensor.raw is in {out.name}; tools/wide.py tries again.{room(e)}")

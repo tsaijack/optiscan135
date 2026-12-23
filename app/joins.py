@@ -307,16 +307,14 @@ def _group(merge, frame: int, mine: list, laid: dict, whole: bool) -> tuple:
     sound = [r for r in mine if state(r) == drift.STRAIGHT]
     lines_of = (min(sound, key=lambda r: (r["backward"], r["exposure"]))["number"]
                 if whole and sound and state(merge.reference_first(mine)[0]) == drift.STRAIGHTENED else None)
-    merged, entry, joiner = merge.join_group(frame, mine, log=lambda text: None, whole=whole, lines_of=lines_of)
-    del joiner  # it maps the files of the passes, and Windows removes no mapped file
+    merged, entry = merge.join_group(frame, mine, log=lambda text: None, whole=whole, lines_of=lines_of)[:2]  # the third holds the first pass open: Windows would not remove it
     first = next(r for r in mine if r["number"] == entry["reference"]["pass"])
     if entry["reference_only"] and entry["dropped"] and first["backward"] and state(first) is None and "does not lie" in entry["dropped"][0]["reason"]:
         # nothing said whether the backward pass is straight, and a forward one does not lie on it: the forward one is taken
         ahead = [r for r in mine if not r["backward"]]
         if ahead:
             out += [{"pass": first["number"], "reason": entry["dropped"][0]["reason"]}]
-            merged, entry, joiner = merge.join_group(frame, ahead, log=lambda text: None, whole=whole)
-            del joiner
+            merged, entry = merge.join_group(frame, ahead, log=lambda text: None, whole=whole)[:2]
     entry["dropped"] = out + entry["dropped"]
     return merged, entry
 
@@ -334,7 +332,6 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: d
                 size = mine[0]["path"].stat().st_size // max(1, passes[mine[0]["number"] - 1]["lines"])
                 lines = np.fromfile(mine[0]["path"], dtype="u1").reshape(-1, size)
                 np.ascontiguousarray(lines[::-1]).tofile(out / f"part-{frame}.raw")  # tofile writes an array that is not in one piece value by value: 15 times as long
-                del lines
                 atomic.remove(mine[0]["path"])
             else:
                 atomic.carry(mine[0]["path"], out / f"part-{frame}.raw")
@@ -348,11 +345,11 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: d
                      **({"dropped": [{"pass": passes[d["pass"] - 1].get("pass_of_frame", 0) + 1, "exposure": passes[d["pass"] - 1]["exposure"],
                                       "reason": d["reason"]} for d in entry["dropped"]]} if entry["dropped"] else {})})
         for r in mine:
-            atomic.remove(r["path"])  # the live picture may still have it open: that must not cost the scan
+            atomic.remove(r["path"])
     for r in recs:
         if passes[r["number"] - 1].get("crossing"):
-            atomic.remove(r["path"])  # the holder only passed there
-            atomic.remove(out / f"frame-{r['number']}-sensor.raw")  # kept by an ultra scan, not of a frame
+            atomic.remove(r["path"], missing_ok=True)  # the holder only passed there
+            atomic.remove(out / f"frame-{r['number']}-sensor.raw", missing_ok=True)  # kept by an ultra scan, not of a frame
     for n, lay in laid.items():
         infra, one = passes[n - 1].get("infrared"), said[passes[n - 1]["frame"] - 1]
         if not infra and any(d["pass"] == passes[n - 1]["pass_of_frame"] + 1 for d in one.get("dropped") or []):
@@ -413,7 +410,7 @@ def anew(path: Path, lines: np.ndarray) -> None:
     mapped, and lets it be replaced once it is let go."""
     tmp = path.with_name(path.name + ".tmp")
     np.ascontiguousarray(lines).tofile(tmp)
-    atomic.move(tmp, path, 20.0)  # nothing waits for this but the scan itself
+    atomic.replace(tmp, path, 20.0)  # nothing waits for this but the scan itself
 
 
 def infrared_parts(out: Path, passes: list, width: int) -> None:
@@ -696,7 +693,7 @@ def whole_frames(out: Path, passes: list, chosen: list) -> tuple | None:
     for n in range(1, len(passes) + 1):
         if n not in keep:
             for path in files(n):
-                atomic.remove(path)
+                atomic.remove(path, missing_ok=True)
     develop_whole(out, keep)  # frame-N.raw of the passes kept (the sensor files of the others are gone)
     keep = [n for n in keep if (out / f"frame-{n}.raw").exists()]
     if not colour <= set(keep):
@@ -710,7 +707,7 @@ def whole_frames(out: Path, passes: list, chosen: list) -> tuple | None:
         if new != n:
             for src, dst in zip(files(n), files(new)):
                 if src == files(n)[2] and about.get("averaged", True):
-                    atomic.remove(src, 0)  # its lines are in frame-N.raw: only a file still in use is there yet
+                    atomic.remove(src, missing_ok=True, seconds=0)  # its lines are in frame-N.raw: only a file still in use is there yet
                 elif src.exists():
                     atomic.carry(src, dst)
         less.append({**passes[n - 1], "frame": place[passes[n - 1]["frame"]]})
