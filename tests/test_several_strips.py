@@ -1,0 +1,457 @@
+"""One strip is edited, repaired and exported while the scanner makes the next (app/desk.py, app/static/strip.js; docs/several-strips.md):
+every request says which strip it is about, and nothing of one lands in the other. The scanner is the simulated one."""
+
+import http.client
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import test_dustexport as bed  # it sets the path to app/
+import desk
+import dust
+import scanner
+import server
+import simulated
+import strips
+
+STATIC = bed.ROOT / "app" / "static"
+OLD, NEW = "20261222-170000", "20261222-180000"
+SETTINGS = {"brightness": 0.25}
+
+
+class Several(bed.Bed):
+    """The editor's server over HTTP, with the strip OLD open in it."""
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.folder)
+        for target, name, value in ((server.Handler, "scan", None), (server.Handler, "early", None),
+                                    (server.Handler, "desk", desk.Desk(lambda: server.Handler.scan)),
+                                    (server.Handler, "station", None)):
+            p = mock.patch.object(target, name, value, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        self.station = scanner.Station(lambda report: simulated.SimulatedDriver(self.stored, report, 0.4, 0.05), self.scans)
+        self.stored = Path(self.tmp.name) / "stored.raw"
+        self.stored.write_bytes(bed.dusty_pass())
+        self.httpd = server.editor(self.station)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        self.make(OLD)
+        self.open_strip(OLD)
+
+    def make(self, name):
+        (self.scans / name).mkdir()
+        (self.scans / name / "pass.raw").write_bytes(bed.dusty_pass())
+        (self.scans / name / "scan.json").write_text(json.dumps({"dpi": 3600, "mirror": False}))
+
+    def ask(self, method, path, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            c.request(method, path, body=None if body is None else json.dumps(body), headers={"Host": f"127.0.0.1:{self.port}"})
+            r = c.getresponse()
+            data = r.read()
+            return r.status, json.loads(data) if "json" in r.getheader("Content-Type", "") else data
+        finally:
+            c.close()
+
+    def until(self, asked, what, seconds=60):
+        end = time.time() + seconds
+        while time.time() < end:
+            got = asked()
+            if what(got):
+                return got
+            time.sleep(0.02)
+        self.fail(f"it did not come: {got}")
+
+    def open_strip(self, name):
+        status, said = self.ask("POST", "/api/open", {"name": name})
+        self.assertEqual((status, said.get("id")), (200, name))
+        return self.until(lambda: self.ask("GET", f"/api/scan?scan={name}")[1], lambda s: s.get("ready") or s.get("error"))
+
+    def kept(self, name, file="edit.json"):
+        path = self.scans / name / file
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def mark(self, name, n=1):
+        return self.ask("PUT", f"/api/dust/marks/{n}?scan={name}", {"marks": [bed.MARK], "checked": []})
+
+    def job(self, name):
+        return self.ask("GET", f"/api/dust/repair?scan={name}")[1]
+
+    def scanner_does(self, what, body=None):
+        self.assertEqual(self.ask("POST", f"/api/scanner/{what}", body or {})[0], 202)
+        s = self.until(lambda: self.ask("GET", "/api/scanner")[1], lambda s: not s["busy"])
+        self.assertIsNone(s["error"])
+        return s
+
+
+class Saves(Several):
+    def test_a_late_save_lands_in_the_strip_it_was_made_on(self):
+        self.make(NEW)
+        self.open_strip(NEW)
+        self.assertEqual(self.ask("PUT", f"/api/frame/1/settings?scan={OLD}", SETTINGS)[0], 200)
+        self.assertEqual(self.mark(OLD), (200, {"kept": 1}))
+        self.assertEqual(self.kept(OLD)["frames"]["1"]["brightness"], 0.25)
+        self.assertEqual(len(self.kept(OLD, "dust-marks/marks.json")["frames"]["1"]["marks"]), 1)
+        self.assertIsNone(self.kept(NEW))
+        self.assertFalse((self.scans / NEW / "dust-marks" / "marks.json").exists())
+        self.assertEqual(self.ask("GET", f"/api/frame/1/settings?scan={NEW}")[1].get("brightness", 0), 0)
+
+    def test_a_save_for_a_strip_that_is_not_open_is_refused_and_writes_nothing(self):
+        for path, body in (("/api/frame/1/settings", SETTINGS), ("/api/dust/marks/1", {"marks": [bed.MARK]})):
+            status, said = self.ask("PUT", f"{path}?scan={NEW}", body)
+            self.assertEqual((status, said["closed"]), (409, NEW))
+        self.assertIsNone(self.kept(OLD))
+        self.assertFalse((self.scans / OLD / "dust-marks" / "marks.json").exists())
+
+    def test_a_save_that_names_no_strip_is_taken_only_while_one_is_open(self):
+        self.assertEqual(self.ask("PUT", "/api/frame/1/settings", SETTINGS)[0], 200)
+        self.make(NEW)
+        self.open_strip(NEW)
+        for path in ("/api/frame/1/settings", "/api/dust/marks/1"):
+            self.assertEqual(self.ask("PUT", path, {"marks": []})[0], 409)
+        self.assertIsNone(self.kept(NEW))
+
+    def test_a_cut_and_the_film_change_the_strip_named(self):
+        self.make(NEW)
+        self.open_strip(NEW)
+        self.assertEqual(self.ask("POST", f"/api/film?scan={OLD}", {"film": "positive"})[1]["anew"], True)
+        self.until(lambda: self.ask("GET", f"/api/scan?scan={OLD}")[1], lambda s: s["ready"])
+        windows = self.ask("GET", f"/api/cut?scan={OLD}")[1]["windows"]
+        self.assertEqual(self.ask("POST", f"/api/cut?scan={OLD}", {"windows": windows[:2]})[0], 200)
+        old = self.until(lambda: self.ask("GET", f"/api/scan?scan={OLD}")[1], lambda s: s["ready"])
+        new = self.ask("GET", f"/api/scan?scan={NEW}")[1]
+        self.assertEqual((len(old["frames"]), old["film"]), (2, "positive"))
+        self.assertEqual((len(new["frames"]), new["film"]), (len(windows), "colour"))
+        self.assertEqual(server.Handler.scan.id, NEW)  # the one opened last stays that
+
+
+class Jobs(Several):
+    def slow(self):
+        """The fill waits: a repair is at work until `go` is set."""
+        self.go, self.began = threading.Event(), threading.Event()
+        self.addCleanup(self.go.set)
+
+        def fill(tile, hidden):
+            self.began.set()
+            self.go.wait(60)
+            return self.fill(tile, hidden)
+        dust.marks_of(server.Handler.scan).fill = fill
+
+    def test_a_repair_goes_on_in_its_own_strip_while_the_next_is_scanned(self):
+        self.slow()
+        self.mark(OLD)
+        self.assertEqual(self.ask("POST", f"/api/dust/repair?scan={OLD}")[0], 200)
+        self.assertTrue(self.began.wait(30))
+        for step in ("new-strip",):  # as the person does it: the old strip is out, the next one goes in
+            self.assertEqual(self.ask("POST", f"/api/scanner/{step}", {})[0], 200)
+        self.assertEqual(self.ask("GET", "/api/scan")[0], 503)  # nothing is open for a page that names nothing
+        for step, body in (("connect", None), ("start", None), ("load", None), ("scan", {"dpi": 300, "exposure": 1, "mirror": False})):
+            s = self.scanner_does(step, body)
+        new = Path(s["last_scan"]).name
+        said = self.ask("POST", "/api/open", {"name": new})[1]
+        self.assertEqual((said["id"], said["preview"]), (new, True))
+        plan = self.until(lambda: self.ask("GET", f"/api/scanner/plan?scan={new}")[1], lambda p: p.get("frames"))
+        self.assertEqual(plan["name"], new)
+        self.assertNotIn("frames", self.ask("GET", f"/api/scanner/plan?scan={OLD}")[1])  # not the film in the scanner
+        self.assertTrue(self.job(OLD)["running"])
+        self.assertEqual(self.ask("PUT", f"/api/frame/2/settings?scan={OLD}", SETTINGS)[0], 200)
+        self.until(lambda: self.ask("GET", f"/api/scan?scan={new}")[1], lambda s: s["ready"])
+        self.assertFalse(self.job(new)["running"])
+        self.assertEqual(self.ask("POST", f"/api/dust/stop?scan={new}")[1], {"stopping": False})  # not the other strip's
+        self.go.set()
+        self.until(lambda: self.job(OLD), lambda j: not j["running"])
+        self.assertEqual((self.job(OLD)["error"], self.job(OLD)["batch"]["repaired"]), (None, [1]))
+        self.assertTrue((self.scans / OLD / "dust-marks" / "repaired-1.jpg").exists())
+        self.assertEqual(self.kept(OLD)["frames"]["2"]["brightness"], 0.25)
+        self.assertFalse(list((self.scans / new).glob("dust-marks/repaired-*")))
+        self.assertIsNone(self.kept(new))
+
+    def test_a_strip_opened_again_is_the_one_its_repair_and_export_run_on(self):
+        self.slow()
+        self.mark(OLD)
+        first = server.Handler.scan
+        said = []
+        export = threading.Thread(target=lambda: said.append(self.ask("POST", f"/api/export?scan={OLD}", {"frames": [1], "format": "jpeg"})))
+        export.start()
+        self.assertTrue(self.began.wait(30))
+        self.make(NEW)
+        self.open_strip(NEW)
+        self.assertFalse(self.ask("GET", f"/api/export?scan={NEW}")[1]["running"])
+        self.open_strip(OLD)
+        self.assertIs(server.Handler.scan, first)
+        self.assertTrue(self.ask("GET", f"/api/export?scan={OLD}")[1]["running"])
+        self.go.set()
+        export.join(60)
+        self.assertEqual(said[0][0], 200)
+        self.assertEqual(said[0][1]["dust"]["repaired"], [1])
+        self.assertTrue(list((self.scans / OLD / "export").rglob("*.jpg")))
+        self.assertFalse((self.scans / NEW / "export").exists())
+
+
+class Held(Several):
+    def test_a_strip_changed_on_the_disk_or_turned_over_is_opened_anew(self):
+        first = server.Handler.scan
+        self.open_strip(OLD)
+        self.assertIs(server.Handler.scan, first)
+        self.ask("POST", "/api/open", {"name": OLD, "mirror": True})
+        self.assertIsNot(server.Handler.scan, first)
+        second = server.Handler.scan
+        self.until(lambda: second.ready, bool)
+        with open(self.scans / OLD / "pass.raw", "r+b") as f:
+            f.write(b"\1\0")
+        self.open_strip(OLD)
+        self.assertIsNot(server.Handler.scan, second)
+
+    def test_only_a_few_are_held_but_never_without_one_at_work(self):
+        names = [OLD, *(f"2026122{i}-190000" for i in range(3, 7))]
+        job = dust.marks_of(server.Handler.scan).job
+        job["running"] = True
+        with mock.patch.object(desk, "KEEP", 3):
+            for name in names[1:]:
+                self.make(name)
+                self.open_strip(name)
+        held = [s.id for s in server.Handler.desk.scans.values()]
+        self.assertIn(OLD, held)
+        self.assertEqual(len(held), 3)
+        self.assertEqual(self.ask("GET", f"/api/scan?scan={names[1]}")[1]["closed"], names[1])
+        job["running"] = False
+
+    def test_deleting_a_strip_leaves_the_other(self):
+        self.make(NEW)
+        self.open_strip(NEW)
+        self.assertEqual(self.ask("POST", f"/api/project/delete?scan={OLD}", {"confirm": NEW})[0], 400)
+        self.assertEqual(self.ask("POST", f"/api/project/delete?scan={OLD}", {"confirm": OLD})[0], 200)
+        self.assertFalse((self.scans / OLD).exists())
+        self.assertEqual(self.ask("GET", f"/api/scan?scan={NEW}")[1]["id"], NEW)
+        self.assertEqual(self.ask("GET", f"/api/scan?scan={OLD}")[0], 409)
+
+    def test_a_strip_deleted_from_the_list_is_closed_and_the_other_stays(self):
+        """The Strips list deletes by name: also a strip that is open and is not the one this page shows (app/strips.py)."""
+        self.make(NEW)
+        self.open_strip(NEW)
+        gone = server.Handler.desk.of(self.scans.resolve() / OLD)
+        self.assertEqual(self.mark(OLD)[0], 200)
+        with mock.patch.object(strips.recycle, "trash", shutil.rmtree), mock.patch.object(strips.recycle, "room", return_value={"why": None, "crowded": False}):
+            with gone.export_lock:
+                self.assertEqual(self.ask("POST", f"/api/strips/delete?scan={NEW}", {"confirm": OLD})[0], 409)
+            status, said = self.ask("POST", f"/api/strips/delete?scan={NEW}", {"confirm": OLD})
+        self.assertEqual((status, said.get("open")), (200, False), said)
+        self.assertTrue(gone.dropped)
+        self.assertEqual(self.mark(OLD)[0], 409)
+        self.assertFalse((self.scans / OLD).exists())  # and no late save makes the folder anew
+        self.assertEqual(self.ask("PUT", f"/api/frame/1/settings?scan={NEW}", SETTINGS)[0], 200)
+
+    def test_straightening_is_of_the_strip_named_and_opens_that_one_anew(self):
+        self.make(NEW)
+        self.open_strip(NEW)
+        old, new = (server.Handler.desk.of(self.scans.resolve() / n) for n in (OLD, NEW))
+        done = []
+        with mock.patch.object(strips.drift, "straighten", lambda folder: done.append(folder.name) or [{"number": 1}]):
+            self.assertEqual(self.ask("POST", f"/api/strips/straighten?scan={OLD}", {})[0], 200)
+        self.assertEqual(done, [OLD])
+        self.assertIs(server.Handler.scan, new)
+        self.assertIsNot(server.Handler.desk.of(old.dir), old)
+        self.assertEqual(self.ask("POST", "/api/strips/straighten", {})[0], 409)  # of which?
+        self.until(lambda: self.ask("GET", f"/api/scan?scan={OLD}")[1], lambda s: s["ready"])
+
+    def test_two_pages_each_with_its_strip_and_one_strip_in_two_pages(self):
+        self.make(NEW)
+        self.open_strip(NEW)
+        wrong = []
+
+        def page(name, n, value):
+            for i in range(6):
+                self.ask("PUT", f"/api/frame/{n}/settings?scan={name}", {"brightness": value})
+                if self.ask("GET", f"/api/frame/{n}/settings?scan={name}")[1]["brightness"] != value:
+                    wrong.append((name, n))
+                if i == 2:
+                    self.ask("POST", "/api/open", {"name": name})
+        pages = [threading.Thread(target=page, args=a) for a in ((OLD, 1, 0.1), (OLD, 2, 0.2), (NEW, 1, 0.3))]
+        for p in pages:
+            p.start()
+        for p in pages:
+            p.join(60)
+        self.assertEqual(wrong, [])
+        got = {name: {n: s["brightness"] for n, s in self.kept(name)["frames"].items()} for name in (OLD, NEW)}
+        self.assertEqual(got, {OLD: {"1": 0.1, "2": 0.2}, NEW: {"1": 0.3}})
+
+    def test_marks_drawn_in_turn_on_two_strips_all_stay(self):
+        self.make(NEW)
+        self.open_strip(NEW)
+        records = [dust.marks_of(server.Handler.desk.of(self.scans.resolve() / n)).shared for n in (OLD, NEW)]
+        for n in (1, 2, 3):
+            for name in (OLD, NEW):
+                self.assertEqual(self.mark(name, n)[0], 200)
+        for name, record in zip((OLD, NEW), records):
+            self.assertEqual(sorted(self.kept(name, "dust-marks/marks.json")["frames"]), ["1", "2", "3"])
+            self.assertIs(dust.marks_of(server.Handler.desk.of(self.scans.resolve() / name)).shared, record)  # one record of a folder, with its locks and its job
+
+    def test_a_strip_at_rest_gives_the_same_pictures(self):
+        scan = server.Handler.scan
+        asked = [f"/api/frame/2/density?level={k}&scan={OLD}" for k in (0, 2)] + [f"/api/frame/2/thumb.jpg?scan={OLD}"]
+        before = [self.ask("GET", u) for u in asked]
+        scan.kept.wait(20)
+        for clear in (False, True):
+            scan.rest()
+            self.assertEqual((scan.density._made, scan.levels), ({}, {}))
+            scan.thumbs.clear()
+            if clear:  # "Free space" took the previews of the cache meanwhile: made of the pass again
+                for p in scan.cache.glob("preview-2-*.npy"):
+                    p.unlink()
+            self.assertEqual([self.ask("GET", u) for u in asked], before)
+
+    def test_only_strips_nobody_asks_for_go_to_rest(self):
+        for name in (NEW, "20261223-190000"):
+            self.make(name)
+            self.open_strip(name)
+        old = server.Handler.desk.of(self.scans.resolve() / OLD)
+        with mock.patch.object(old, "rest") as rest:
+            server.Handler.desk.tidy()
+            rest.assert_not_called()
+            server.Handler.desk.asked[old.dir] -= desk.REST + 1
+            with old.export_lock:
+                server.Handler.desk.tidy()
+            rest.assert_not_called()
+            server.Handler.desk.tidy()
+            rest.assert_called_once()
+
+    def test_another_program_asks_as_before(self):
+        """NegPy names no strip, or the scan it wants in the address of the negative (app/handover.py)."""
+        self.make(NEW)
+        self.open_strip(NEW)
+        self.assertEqual(self.ask("GET", "/api/scan")[1]["id"], NEW)
+        first = self.ask("GET", f"/api/scanner/negative?scan={OLD}&frame=1")
+        self.assertEqual(first[0], 200)
+        self.assertIsNone(server.Handler.handed)  # of the strip that is open, not opened twice
+
+    def test_the_strip_made_ready_behind_the_scanner_waits_for_its_own_page(self):
+        self.make(NEW)
+        early = server.Handler.early = server.Scan(self.scans.resolve() / NEW, False)
+        early.load()
+        self.open_strip(OLD)
+        self.assertIs(server.Handler.early, early)
+        self.open_strip(NEW)
+        self.assertIs(server.Handler.scan, early)
+
+    def test_a_page_that_shows_nothing_and_requests_about_no_strip(self):
+        self.assertEqual(self.ask("GET", "/api/scan?scan=-"), (503, {"error": "no scan"}))
+        self.assertEqual(self.ask("GET", "/api/scans?scan=gone")[0], 200)
+        self.assertEqual(self.ask("GET", "/api/scanner?scan=gone")[0], 200)
+
+
+PAGE = """
+const store = new Map(JSON.parse(process.argv[2])), calls = [], reloads = [];
+const answers = JSON.parse(process.argv[3]);
+globalThis.sessionStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+globalThis.location = { pathname: process.argv[4], search: process.argv[5], reload: () => reloads.push(1) };
+globalThis.document = { addEventListener() {}, getElementById: () => null };
+globalThis.window = globalThis;
+globalThis.fetch = async (u, init) => {
+  calls.push([init?.method || "GET", u, init?.body ?? null]);
+  const i = answers.findIndex(([m, p]) => m === (init?.method || "GET") && u.startsWith(p));
+  const [, , status, doc] = i < 0 ? [0, 0, 200, {}] : answers[i][4] ? answers[i] : answers.splice(i, 1)[0];
+  return new Response(JSON.stringify(doc), { status });
+};
+"""
+
+
+@unittest.skipIf(shutil.which("node") is None, "node is not installed")
+class Page(unittest.TestCase):
+    A, B, P = ({"id": OLD, "preview": False, "label": "old"}, {"id": NEW, "preview": False, "label": "new"}, {"id": "p", "preview": True, "label": "p"})
+
+    def run_page(self, does, kept=None, answers=(), path="/", search=""):
+        """strip.js in node, then `does`; {"calls", "reloads", "kept", "said"}. An answer: [method, path, status, document, again?]."""
+        store = [[k if k == "optiscan-tab" else "optiscan-strip" + k, v if isinstance(v, str) else json.dumps(v)] for k, v in (kept or {}).items()]
+        with tempfile.TemporaryDirectory() as t:
+            js = Path(t) / "page.js"
+            js.write_text(PAGE + (STATIC / "strip.js").read_text(encoding="utf-8") + "\n(async () => { const said = [];\n" + does
+                          + "\nawait new Promise((r) => setTimeout(r, 60));\nconsole.log(JSON.stringify({ calls, reloads: reloads.length, kept: Object.fromEntries(store), said })); process.exit(0); })();", encoding="utf-8")
+            r = subprocess.run(["node", str(js), json.dumps(store), json.dumps([list(a) for a in answers]), path, search], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_every_request_names_the_strip_of_the_page(self):
+        got = self.run_page('await fetch("/api/scan"); await fetch("/api/frame/1/detail.jpg?x=1"); await fetch(optiscanStrip.url("/api/frame/1/settings", "p"), { method: "PUT", body: "{}" }); said.push(optiscanStrip.url("/api/strip.jpg"), optiscanStrip.url("style.css"));', {"": self.A})
+        self.assertEqual([c[1] for c in got["calls"]], [f"/api/scan?scan={OLD}", f"/api/frame/1/detail.jpg?x=1&scan={OLD}", "/api/frame/1/settings?scan=p"])
+        self.assertEqual(got["said"], [f"/api/strip.jpg?scan={OLD}", "style.css"])
+
+    def test_a_page_with_no_strip_yet_takes_the_one_that_is_open(self):
+        got = self.run_page('await fetch("/api/scan"); await fetch("/api/cut");', answers=[["GET", "/api/scan", 200, self.A]])
+        self.assertEqual([c[1] for c in got["calls"]], ["/api/scan", f"/api/cut?scan={OLD}"])
+
+    def test_the_dust_page_is_of_the_strip_in_its_address(self):
+        got = self.run_page('await fetch("/api/dust/info"); said.push(optiscanStrip.id);', {"": self.B}, path="/dust.html", search=f"?123&scan={OLD}")
+        self.assertEqual((got["calls"][0][1], got["said"], json.loads(got["kept"]["optiscan-strip"])["id"]), (f"/api/dust/info?scan={OLD}", [OLD], NEW))
+
+    def test_a_strip_that_was_let_go_is_opened_again_and_the_save_sent_once_more(self):
+        got = self.run_page('const r = await fetch("/api/dust/marks/1", { method: "PUT", body: "{}" }); said.push(r.status);', {"": self.A},
+                            [["PUT", "/api/dust/marks", 409, {"closed": OLD}], ["POST", "/api/open", 200, self.A], ["GET", "/api/scan", 200, {"ready": True}]])
+        self.assertEqual([c[:2] for c in got["calls"]], [["PUT", f"/api/dust/marks/1?scan={OLD}"], ["POST", "/api/open"], ["GET", f"/api/scan?scan={OLD}"], ["PUT", f"/api/dust/marks/1?scan={OLD}"]])
+        self.assertEqual(got["said"], [200])
+
+    def test_a_save_for_a_strip_that_is_gone_stays_refused(self):
+        got = self.run_page('const r = await fetch("/api/dust/marks/1", { method: "PUT", body: "{}" }); said.push(r.status);', {"": self.A},
+                            [["PUT", "/api/dust/marks", 409, {"closed": OLD}, True], ["POST", "/api/open", 404, {}, True]])
+        self.assertEqual(got["said"], [409])
+        self.assertEqual(sum(c[0] == "PUT" for c in got["calls"]), 1)
+
+    def test_a_finished_pass_leaves_the_page_with_the_strip_being_edited(self):
+        made = f'said.push(optiscanStrip.made("{NEW}", false));'
+        for tab, mine, stays in (("edit", self.A, True), ("export", self.A, True), ("dust", self.A, True), ("scan", self.A, False), ("edit", self.P, False), ("edit", {"id": "-"}, False)):
+            got = self.run_page(made, {"": mine, "optiscan-tab": tab})
+            self.assertEqual((got["said"], got["reloads"], "optiscan-strip-ready" in got["kept"]), ([stays], 0, stays), (tab, mine))
+
+    def test_a_pass_that_ended_while_the_page_was_loaded_is_told_of_too(self):
+        for seen, told in (("p", True), (NEW, False), (None, False)):  # the first word of the scanner to a new page says nothing new by itself
+            got = self.run_page(f'optiscanStrip.missed("{NEW}", false); optiscanStrip.missed(undefined, false);', {"": self.A, "optiscan-tab": "edit", **({"-seen": json.dumps(seen)} if seen else {})})
+            self.assertEqual(("optiscan-strip-ready" in got["kept"], json.loads(got["kept"]["optiscan-strip-seen"])), (told, NEW), seen)
+
+    def test_the_windows_bring_their_strip(self):
+        opened = [["POST", "/api/open", 200, self.A]]
+        # from the preview of the next strip to Edit: the strip being edited; the preview is kept for the way back
+        got = self.run_page('said.push(optiscanStrip.turn("edit", "scan"));', {"": self.P, "-edit": self.A, "optiscan-tab": "scan"}, opened)
+        self.assertEqual((got["said"], got["reloads"], got["kept"]["optiscan-tab"]), ([True], 1, "edit"))
+        self.assertEqual([json.loads(got["kept"][k])["id"] for k in ("optiscan-strip", "optiscan-strip-scanner")], [OLD, "p"])
+        # and back; a scan made meanwhile comes first
+        for ready, to in ((None, "p"), (self.B, NEW)):
+            got = self.run_page('said.push(optiscanStrip.turn("scan", "edit"));', {"": self.A, "-edit": self.A, "-scanner": self.P, **({"-ready": ready} if ready else {}), "optiscan-tab": "edit"},
+                                [["POST", "/api/open", 200, ready or self.P]])
+            self.assertEqual((got["said"], got["calls"][0][2]), ([True], json.dumps({"name": to}, separators=(",", ":"))))
+        # a strip just scanned is edited, not the one before it; with one strip nothing changes
+        for mine, edit in ((self.B, self.A), (self.P, None), (self.A, self.A)):
+            got = self.run_page('said.push(optiscanStrip.turn("edit", "scan"));', {"": mine, **({"-edit": edit} if edit else {}), "optiscan-tab": "scan"})
+            self.assertEqual((got["said"], got["calls"]), ([False], []))
+
+    def test_new_strip_keeps_the_strip_just_scanned_for_editing(self):
+        got = self.run_page('await fetch("/api/scanner/new-strip", { method: "POST", body: "{}" });', {"": self.A, "optiscan-tab": "scan"})
+        self.assertEqual((json.loads(got["kept"]["optiscan-strip"])["id"], json.loads(got["kept"]["optiscan-strip-edit"])["id"]), ("-", OLD))
+
+    def test_another_strip_is_not_opened_over_a_change_that_was_not_saved(self):
+        got = self.run_page('globalThis.optiscanSave = async () => false; optiscanStrip.turn("scan", "edit");', {"": self.A, "-ready": self.B, "optiscan-tab": "edit"})
+        self.assertEqual((got["calls"], got["reloads"]), ([], 0))
+
+
+class Sources(unittest.TestCase):
+    def test_what_is_saved_names_the_strip_it_was_made_on(self):
+        main, dust_page = (STATIC / "main.js").read_text(encoding="utf-8"), (STATIC / "dust.html").read_text(encoding="utf-8")
+        send = main[main.index("async function send()"):main.index("function refreshThumb")]
+        self.assertIn("open = state.scan", send)
+        self.assertRegex(send, r"fetch\(`/api/frame/\$\{n\}/settings\?scan=\$\{encodeURIComponent\(open\.id\)\}.*\{ method: \"PUT\"")
+        self.assertLess(dust_page.index('src="strip.js"'), dust_page.index('type="module"'))
+
+    def test_no_picture_is_asked_for_without_the_strip(self):
+        for path in [*STATIC.glob("*.js"), STATIC / "dust.html"]:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if re.search(r"/api/frame/[^ ]*thumb\.jpg", line) and not line.lstrip().startswith("//"):
+                    self.assertRegex(line, r"optiscanStrip\.url\(|load\(", f"{path.name}: {line.strip()[:120]}")

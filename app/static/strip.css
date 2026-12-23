@@ -1,0 +1,7 @@
+/* The line about the other strip, at the end of the bar of windows (strip.js). Local addition, not upstream. */
+#strip-line { display: flex; align-items: center; gap: 8px; margin-left: auto; padding: 0 10px; min-width: 0; font-size: 12px; color: var(--text-hi); }
+#strip-line[hidden] { display: none; }
+#strip-line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tabs #strip-line button { flex: none; margin: 4px 0; padding: 0 12px; border-radius: 6px; background: var(--accent); color: #000; font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; }
+#tabs #strip-line button::before { content: none; }
+#tabs #strip-line button.drop { padding: 0 6px; background: none; color: inherit; }

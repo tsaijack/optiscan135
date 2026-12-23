@@ -499,7 +499,10 @@ function apply(s) {
   if (byHand() !== kind) putSide();  // another kind of scanner answers
   window.dispatchEvent(new CustomEvent("optiscan:snapshot", { detail: s }));
   applyLimits(s);
-  if (seenLast === undefined) { seenLast = s.last_scan; seenFrames = s.last_frames; }
+  if (seenLast === undefined) {
+    seenLast = s.last_scan; seenFrames = s.last_frames;
+    if (!s.error) optiscanStrip.missed(s.last_scan?.split(/[\\/]/).pop(), s.pass?.dpi === 300);
+  }
   if (before && s.loads !== before.loads) loadPlan();  // a holder loaded again: the frames of the open preview may be of other film
   const busy = s.busy;
   const status = $("sc-status");
@@ -590,7 +593,9 @@ function apply(s) {
     seenLast = s.last_scan;
     seenFrames = s.last_frames;
     if (s.by_hand) inPlace = true;  // the picture of the frame stays till its scan is there, also while an infrared pass goes on
-    pullRows().then(() => openOnServer({ name: s.last_scan.split(/[\\/]/).pop() })).then(() => openInPlace(s.by_hand && s.last_frames || 1)).catch(() => location.reload());
+    // the page stays with a strip being edited, which is told of the new one (strip.js)
+    if (optiscanStrip.made(s.last_scan.split(/[\\/]/).pop(), (s.pass || before?.pass)?.dpi === 300)) { inPlace = false; hideLive(); }
+    else pullRows().then(() => openOnServer({ name: s.last_scan.split(/[\\/]/).pop() })).then(() => openInPlace(s.by_hand && s.last_frames || 1)).catch(() => location.reload());
   }
 }
 

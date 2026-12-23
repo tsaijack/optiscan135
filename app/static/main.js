@@ -46,7 +46,7 @@ function setFilm(to) {
   film = to;
   bw = film === "bw";
   setPref("film", film);
-  fetch("/api/film", { method: "POST", body: JSON.stringify({ film }) })
+  fetch(optiscanStrip.url("/api/film", state.scan?.id), { method: "POST", body: JSON.stringify({ film }) })
     .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
     .then((said) => {
       if (said.anew) { location.reload(); return; }  // a positive has its own numbers: the server opens the scan anew
@@ -71,7 +71,7 @@ document.querySelectorAll("#film-line button").forEach((b) => b.addEventListener
   const name = state.scan.name;
   await window.optiscanSave();  // the filters set just now belong to the start they were set on
   if (between || state.scan?.name !== name) return;
-  fetch(`/api/film-line?scan=${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify({ own: b.dataset.own === "1" }) })
+  fetch(`/api/film-line?scan=${encodeURIComponent(state.scan.id)}`, { method: "POST", body: JSON.stringify({ own: b.dataset.own === "1" }) })
     .then((r) => r.json()).then((said) => { if (said.error) $("message").textContent = said.error; else if (said.anew) location.reload(); })
     .catch(() => { $("message").textContent = "The server did not take the start of the colours"; });
 }));
@@ -423,7 +423,7 @@ async function send() {
       let r, tries = 0;
       do {  // 503: the frames are being cut again, or the scan is only just opened
         if (tries) await new Promise((ok) => setTimeout(ok, 150));
-        r = await fetch(`/api/frame/${n}/settings?scan=${encodeURIComponent(open.name)}${was == null ? "" : `&was=${was}`}`, { method: "PUT", body: JSON.stringify(state.settings[n]) });
+        r = await fetch(`/api/frame/${n}/settings?scan=${encodeURIComponent(open.id)}${was == null ? "" : `&was=${was}`}`, { method: "PUT", body: JSON.stringify(state.settings[n]) });
       } while (r.status === 503 && state.scan === open && ++tries < 200);
       if (r.status === 409) return;  // another scan is open by now: the correction was of a frame no longer there
       if (!r.ok) throw new Error(String(r.status));
@@ -449,7 +449,7 @@ async function send() {
 }
 
 function refreshThumb(n) {
-  const src = `/api/frame/${n}/thumb.jpg?v=${version}`;
+  const src = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?v=${version}`);
   const card = document.querySelector(`.card[data-n="${n}"] img`);
   if (card) card.src = src;
   if (n === state.frame) $("nav-img").src = src;
@@ -674,7 +674,7 @@ function updateNavigator() {
     }
   }
   Object.assign($("nav-patch").style, { display: show ? "" : "none", left: `${cx * nw - mw / 2}px`, top: `${cy * nh - mh / 2}px`, width: `${mw}px`, height: `${mh}px`, borderRadius: round ? "50%" : "" });
-  const src = `/api/frame/${state.frame}/thumb.jpg?v=${version}`;
+  const src = optiscanStrip.url(`/api/frame/${state.frame}/thumb.jpg?v=${version}`);
   if (!$("nav-img").src.endsWith(src)) $("nav-img").src = src;
 }
 
@@ -793,7 +793,7 @@ function buildStrips(from = 0) {
   const { width, height } = state.scan.strip;
   for (const old of document.querySelectorAll(from ? "#strip-box .win" : "#strip-box .win, #filmstrip .card")) old.remove();
   if (state.scan.strip.ratio) $("strip-box").style.setProperty("--strip-ratio", state.scan.strip.ratio);  // the film's own shape (openscan.pass_ratio)
-  if (!state.scan.partial) $("strip-img").src = `/api/strip.jpg?v=${version}`;  // tabs.js picks the picture of the window shown; v: another scan is another picture
+  if (!state.scan.partial) $("strip-img").src = optiscanStrip.url(`/api/strip.jpg?v=${version}`);  // tabs.js picks the picture of the window shown; v: another scan is another picture
   for (const f of state.scan.partial ? [] : state.scan.frames) {
     const w = f.window, el = document.createElement("div");
     el.className = "win"; el.dataset.n = f.number; el.dataset.label = f.label ?? f.number; el.title = `Frame ${f.label ?? f.number}`;
@@ -806,7 +806,7 @@ function buildStrips(from = 0) {
     const card = document.createElement("div");
     const bare = state.scan.no_infrared?.includes(f.label ?? f.number);  // a frame fed by hand whose infrared pass was not made
     card.className = "card"; card.dataset.n = f.number; card.title = `Frame ${f.label ?? f.number}${bare ? ". No infrared picture of it: its dust is marked by hand" : ""}`;
-    card.innerHTML = `<img alt="" src="/api/frame/${f.number}/thumb.jpg?v=${version}"><span>${f.label ?? f.number}</span>${bare ? "<i>no infrared</i>" : ""}`;
+    card.innerHTML = `<img alt="" src="${optiscanStrip.url(`/api/frame/${f.number}/thumb.jpg?v=${version}`)}"><span>${f.label ?? f.number}</span>${bare ? "<i>no infrared</i>" : ""}`;
     card.onclick = () => show(f.number);
     $("filmstrip").append(card);
   }
@@ -937,6 +937,7 @@ window.optiscanSave = async () => {
   clearTimeout(saveTimer);
   await saving;  // a save already sent: the server may not have it yet
   if (dirty.size && !between) await save();  // the server develops with the saved settings
+  return !dirty.size;  // false: the server did not take them (strip.js)
 };
 
 // ---------- the check of the shader against the server's numpy render ----------

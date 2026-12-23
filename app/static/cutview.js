@@ -133,7 +133,7 @@ let sharpBox = null;
 // twice as long each.
 const SMALL = 960;
 let softWant = "", bigUrl = "", bigBusy = false;
-const smallOf = (n) => `/api/frame/${n}/thumb.jpg?size=${SMALL}&v=${stamp}`;
+const smallOf = (n) => optiscanStrip.url(`/api/frame/${n}/thumb.jpg?size=${SMALL}&v=${stamp}`);
 // The frames on either side, small, once the one looked at is whole: the server and the browser keep them, and the next
 // frame is there at the click.
 const ahead = new Map();
@@ -200,14 +200,14 @@ async function refresh(anew) {
     coming = false; busy();
     if (n !== chosen()) return later(0);
   }
-  const url = `/api/frame/${n}/thumb.jpg?size=2048&v=${stamp}`;
+  const url = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?size=2048&v=${stamp}`);
   if (n !== frame) { cx = cy = 0.5; }
   if (n !== frame || softWant !== url || size[0] !== full[0] || size[1] !== full[1]) {
     // this frame cut again or opened again: its picture of before stays until the new one has come
     const same = n === frame && size[0] === full[0] && size[1] === full[1] && soft.naturalWidth && soft.style.visibility !== "hidden";
     frame = n; full = size; softWant = url; bigUrl = ""; bigBusy = false;
     lAsk?.abort(); lbox = null; lWant = ""; lwait = false;
-    $("cut-nav-img").src = `/api/frame/${n}/thumb.jpg?v=${stamp}`;
+    $("cut-nav-img").src = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?v=${stamp}`);
     if (same) {  // the sharp part of the view first, laid over the picture of before; the soft one follows (wantBig)
       clearTimeout(sharpTimer); sharpAsk?.abort(); sharpUrl = ""; softBusy = false;
       nameIt(); place(); askSharp(1);

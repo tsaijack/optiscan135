@@ -79,10 +79,7 @@ class OfTheScanOpen(bed.Bed):
         with mock.patch.object(server.Handler, "scan", self.scan), mock.patch.object(server.Handler, "recut", lambda *a: said.append("anew")):
             h.recut = lambda *a: said.append("anew")
             h.film_line = lambda query: server.Handler.film_line(h, query)
-            if path.startswith("/api/film-line"):
-                server.Handler.film_line(h, dict([path.split("?")[1].split("=")]) if "?" in path else {})
-            else:
-                server.Handler.route(h, method)
+            server.Handler.route(h, method)
         return said
 
     def test_marks_of_the_scan_before_are_not_written_into_this_one(self):

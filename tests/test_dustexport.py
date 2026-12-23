@@ -599,7 +599,7 @@ class Page(unittest.TestCase):
 
     def test_the_export_asks_how_far_it_is_and_says_what_was_not_repaired(self):
         js = self.read("export.js")
-        self.assertIn('fetch("/api/export")', js)  # the state, while the POST is out
+        self.assertIn('fetch(optiscanStrip.url("/api/export", on))', js)  # the state, while the POST is out
         self.assertIn("setInterval", js)
         self.assertIn("clearInterval(poll)", js)
         self.assertIn("Repairing dust", js)

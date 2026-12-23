@@ -14,7 +14,7 @@ const PICTURE = { scan: "/api/strip.jpg?size=table&look=raw", cut: "/api/strip.j
 function stripPicture() {
   const src = strip.getAttribute("src") || "";
   if (!src.startsWith("/api/strip.jpg") || !PICTURE[now]) return;
-  const v = /[?&](v=\d+)/.exec(src)?.[1];  // main.js: which scan, so that another scan is asked for anew
+  const v = [/[?&](v=\d+)/.exec(src)?.[1], /[?&](scan=[^&]*)/.exec(src)?.[1]].filter(Boolean).join("&");  // main.js: which scan, so that another scan is asked for anew
   const want = v ? `${PICTURE[now]}${PICTURE[now].includes("?") ? "&" : "?"}${v}` : PICTURE[now];
   if (src !== want) strip.src = want;
 }
@@ -22,6 +22,7 @@ new MutationObserver(stripPicture).observe(strip, { attributes: true, attributeF
 
 function show(tab) {
   sessionStorage.setItem(KEPT, tab);
+  optiscanStrip.settle();
   if (window.optiscanStale === true && tab !== now && tab !== "cut") {  // the frames were cut again (cut.js): the other windows read them again, in place
     window.optiscanStale = null;
     const on = document.querySelector("#filmstrip .card.on");
@@ -37,10 +38,10 @@ function show(tab) {
     Promise.resolve(window.optiscanSave?.()).catch(() => {}).then(async () => {
       if (now !== "dust") return;  // another window was chosen meanwhile: nothing is developed for a hidden page
       const on = document.querySelector("#filmstrip .card.on");  // its data-n is the number of the frame in the scan; the text is the number on the film
-      const stays = await dust.contentWindow?.dustShown?.(on ? parseInt(on.dataset.n, 10) || 1 : 1).catch(() => false);
+      const stays = dust.contentWindow?.optiscanStrip?.id === optiscanStrip.id && await dust.contentWindow?.dustShown?.(on ? parseInt(on.dataset.n, 10) || 1 : 1).catch(() => false);
       if (now !== "dust") return;
       if (stays) { dust.contentWindow.focus(); return; }
-      dust.src = `dust.html?${Date.now()}#frame=${on ? parseInt(on.dataset.n, 10) || 1 : 1}`;
+      dust.src = `dust.html?${Date.now()}&scan=${encodeURIComponent(optiscanStrip.id || "")}#frame=${on ? parseInt(on.dataset.n, 10) || 1 : 1}`;
       dust.onload = () => { if (now === "dust") dust.contentWindow.focus(); };
     });
   } else {
@@ -50,11 +51,11 @@ function show(tab) {
   }
 }
 
-for (const b of tabs.querySelectorAll("button")) b.onclick = () => show(b.dataset.tab);
+for (const b of tabs.querySelectorAll("button")) b.onclick = () => optiscanStrip.turn(b.dataset.tab, now) || show(b.dataset.tab);
 // A double click on a frame of the cut table opens it in the Edit window.
 $("strip-box").addEventListener("dblclick", (e) => { if (now === "cut" && e.target.closest(".win")) show("edit"); });
 
 // Turning on the cut table: the buttons of the Edit window do the work, for the frame chosen there. Frames are put
 // upright by the server when a scan opens (Settings, Turn frames upright).
 for (const [turn, does] of [["turn-left", "rot-left"], ["turn-right", "rot-right"]]) $(turn).onclick = () => { $(does).click(); window.optiscanSave?.(); };  // saved at once: the large picture is made from what is saved
-show(["scan", "cut", "edit", "export"].includes(sessionStorage.getItem(KEPT)) ? sessionStorage.getItem(KEPT) : "scan");
+show(["scan", "cut", "edit", "dust", "export"].includes(sessionStorage.getItem(KEPT)) ? sessionStorage.getItem(KEPT) : "scan");

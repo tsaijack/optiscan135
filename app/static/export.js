@@ -162,7 +162,7 @@ async function drawPreview() {
   if (previewOf !== key) {  // another frame: its small picture until the renders come
     previewOf = key;
     drawn = "";
-    setPicture(`/api/frame/${n}/thumb.jpg?v=${scan.at}`);
+    setPicture(optiscanStrip.url(`/api/frame/${n}/thumb.jpg?v=${scan.at}`));
   }
   const again = drawn === want;
   if (!again) box.classList.remove("zoom");
@@ -234,10 +234,11 @@ async function loadFrames() {
   if (!s?.ready) { scan = null; drawFrames(); return; }
   const fresh = !scan || scan.name !== s.name || scan.frames.length !== s.frames.length;
   const before = scan && JSON.stringify([scan.at, scan.frames]);
-  scan = { name: s.name, path: s.path, frames: s.frames, at: Math.max(fresh ? Date.now() : scan.at, window.optiscanVersion?.() || 0) };  // at: the thumbnails' version
+  scan = { id: s.id, name: s.name, path: s.path, frames: s.frames, at: Math.max(fresh ? Date.now() : scan.at, window.optiscanVersion?.() || 0) };  // at: the thumbnails' version
   if (fresh) ticked = new Set(s.frames.map((f) => f.number));
   if (fresh || before !== JSON.stringify([scan.at, scan.frames])) drawFrames();  // the same frames as they were: the row stays as it is
   schedulePreview(true);
+  follow();
 }
 const cardOf = (n) => $("ex-frames").querySelector(`.ex-card[data-n="${n}"]`);
 function show(n) {
@@ -264,7 +265,7 @@ function drawFrames() {
     card.className = `ex-card${ticked.has(f.number) ? " on" : ""}${f.number === now ? " shown" : ""}`;
     card.dataset.n = f.number;
     card.title = `Frame ${name}: click to see it large`;
-    card.innerHTML = `<img alt="" src="/api/frame/${f.number}/thumb.jpg?v=${v}"><span>${name}</span><label title="Export frame ${name}"><input type="checkbox"${ticked.has(f.number) ? " checked" : ""}></label>`;
+    card.innerHTML = `<img alt="" src="${optiscanStrip.url(`/api/frame/${f.number}/thumb.jpg?v=${v}`)}"><span>${name}</span><label title="Export frame ${name}"><input type="checkbox"${ticked.has(f.number) ? " checked" : ""}></label>`;
     card.onclick = () => show(f.number);
     card.querySelector("label").onclick = (e) => e.stopPropagation();  // the box only ticks: it does not change the frame shown
     card.querySelector("input").onchange = (e) => tick(f.number, e.target.checked);
@@ -339,7 +340,7 @@ async function run(numbers) {
   }
   running = true;
   $("ex-go").disabled = true;
-  const done = [];
+  const done = [], on = scan?.id ?? optiscanStrip.id;  // the strip of this export: the page may show another before it ends (strip.js)
   try {
     await window.optiscanSave?.();
     const text = `Exporting ${list.map((t) => SHORT[t.format]).join(", ")}`;
@@ -348,7 +349,7 @@ async function run(numbers) {
     let asking = true, r, out;
     const poll = setInterval(async () => {
       try {
-        const s = await (await fetch("/api/export")).json();
+        const s = await (await fetch(optiscanStrip.url("/api/export", on))).json();
         if (asking && s.running) {  // here the box with the bar says it, in the other windows the footer
           $("saved").textContent = progress(text, s);
           if ($("ex-note").textContent === `${text}…`) note("");
@@ -357,7 +358,7 @@ async function run(numbers) {
     }, POLL);
     try {
       const body = { ...(numbers ? { frames: numbers } : {}), targets: list.map((t) => ({ ...options(t), ...(t.folder ? { folder: t.folder } : {}) })) };
-      r = await fetch("/api/export", { method: "POST", body: JSON.stringify(body) });
+      r = await fetch(optiscanStrip.url("/api/export", on), { method: "POST", body: JSON.stringify(body) });
       out = await r.json();
     } finally {
       asking = false;
@@ -387,6 +388,28 @@ async function run(numbers) {
   }
 }
 window.optiscanExport = run;
+// An export of this strip that was started before the page was loaded anew (another strip was looked at meanwhile): its bar
+// is shown again and it is followed to its end. Local addition (strip.js).
+async function follow() {
+  const on = scan?.id, ask = async () => (await fetch(optiscanStrip.url("/api/export", on))).json();
+  let mine = false;
+  try {
+    let s = running ? {} : await ask();
+    if (running || !s.running) return;
+    running = mine = true;
+    $("ex-go").disabled = true;
+    const text = `Exporting ${(s.formats || [s.format]).map((f) => SHORT[f]).join(", ")}`;
+    for (; s.running; s = await ask()) {
+      $("saved").textContent = progress(text, s);
+      await new Promise((r) => setTimeout(r, POLL));
+    }
+    note("The export of this strip is done.");
+  } catch { /* the server is gone */ }
+  if (!mine) return;
+  running = false;
+  $("ex-progress").hidden = true;
+  count();
+}
 
 // ---------- deleting the project: the strip just scanned is temporary ----------
 // Asked inside the page (a dialog): which folder, how large, that it cannot be undone. Keep is the default, and so is

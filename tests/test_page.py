@@ -655,7 +655,7 @@ console.log(JSON.stringify(out));
         self.assertIn("function changed(flush = false) {\n  if (between) return;", js)
         self.assertIn("if (state.scan) apart(true);", js)
         self.assertIn('addEventListener("optiscan:opening"', js)
-        self.assertIn("settings?scan=${encodeURIComponent(open.name)}", js)  # and the server refuses it (test_cut.py)
+        self.assertIn("settings?scan=${encodeURIComponent(open.id)}", js)  # and the server refuses it (test_cut.py)
         body = scan[scan.index("async function openOnServer("):]
         self.assertLess(body.index("optiscanSave"), body.index("optiscan:opening"))
         self.assertLess(body.index("optiscan:opening"), body.index('post("/api/open"'))

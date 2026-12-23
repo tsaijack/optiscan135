@@ -203,7 +203,8 @@ function key(e) {
 let pending = false, sending = false, auto = null;
 const POLL = 150;  // ms between two looks at the scan being cut (the answer is small)
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const scanNow = async () => { try { return await (await fetch("/api/scan")).json(); } catch (e) { return {}; } };
+let cutOf = "";  // the strip whose boxes are here: what is sent and asked is of it, whichever the page shows by then (strip.js)
+const scanNow = async () => { try { return await (await fetch(optiscanStrip.url("/api/scan", cutOf || undefined))).json(); } catch (e) { return {}; } };
 // Until the scan is ready (true), a newer change waits to be sent (false), or the scan could not be opened ({failed:
 // why}: it will not get ready any more). `each(scan)`: at every look.
 const untilReady = async (each) => {
@@ -219,7 +220,7 @@ const untilReady = async (each) => {
 // A change sent to the server; while it cannot take one yet (503: the scan is only just being opened) asked again.
 const post = async (url, body) => {
   for (;;) {
-    const res = await fetch(url, { method: "POST", body: JSON.stringify(body) });
+    const res = await fetch(optiscanStrip.url(url, cutOf || undefined), { method: "POST", body: JSON.stringify(body) });
     if (res.status !== 503) return res;
     await wait(POLL);
   }
@@ -325,7 +326,7 @@ async function start() {
     } catch { setTimeout(watch, 1000); return; }
     if (c.error || !scan.strip || !scan.ready) { setTimeout(watch, 1000); return; }
     if ((scan.name || "") !== scanName) { auto = null; edited = false; }  // another scan opened in place: nothing of the last one's Auto crop or hand work
-    cut = c; strip = scan.strip; scanName = scan.name || "";
+    cut = c; strip = scan.strip; scanName = scan.name || ""; cutOf = scan.id;
     const marked = c.custom && scanName && pref(AUTO_KEY) === autoMark(c.windows);
     if (c.made || marked) c.custom = false;  // Auto crop's windows, or those the scan came with: nobody set them by hand
     if (!pending && !sending) showTrim(c.made?.by === "auto" ? c.made.trim : marked && !c.made ? pref("cut_trim", "0") : null);
@@ -392,7 +393,7 @@ $("cut-reset").onclick = async () => {
   const whole = res.ok && (await untilReady());
   if (pending) return;  // changed by hand meanwhile: that is cut now
   if (whole !== true) { $("cut-note").textContent = whole?.failed ? `The scan could not be opened again: ${whole.failed}` : "Could not find the frames again"; return; }
-  cut = await fetch("/api/cut").then((r) => r.json());
+  cut = await fetch(optiscanStrip.url("/api/cut", cutOf || undefined)).then((r) => r.json());
   edited = false; auto = null; selected = -1;
   setBoxes(cut.windows);
   $("cut-note").textContent = "";
