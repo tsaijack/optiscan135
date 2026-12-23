@@ -1,0 +1,293 @@
+"""Local addition (Film-scanner, 2026-12-23): the passes of a frame straightened each on its own before they are joined
+(optiscan/picture/drift.py: straighten_pass, app/joins.py: straight_passes), laid over their whole width (tools/merge.py:
+turned_shifts, lies_apart), and what is kept and said of a pass that was left out. On a made-up strip; how well real
+passes come out was measured on the 135i's scans of 2026-12-22 and 23."""
+
+import gc
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "app"), str(ROOT / "tools")]
+import ahead  # noqa: E402
+import framesjob  # noqa: E402
+import joins  # noqa: E402
+import merge  # noqa: E402
+import strips  # noqa: E402
+from optiscan import frames, session  # noqa: E402
+from optiscan.picture import drift  # noqa: E402
+
+cv2 = drift._cv2()
+AT, LINES, WIDTH = 2400, 3600, frames.WIDTH   # where the frame begins in a whole pass, its lines and their pixels
+EDGES = (870, 4297)
+
+
+def film() -> np.ndarray:
+    """Grain and shapes between the edges of the holder's window, dark beside them, LINES + 800 lines from AT - 400 on."""
+    rng = np.random.default_rng(5)
+    h, w = LINES + 800, WIDTH
+    a = np.zeros((h, w), np.float32)
+    for cell, much in ((2, 0.10), (12, 0.15), (90, 0.25)):
+        a += much * cv2.resize(rng.normal(size=(h // cell + 2, w // cell + 2)).astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC)
+    a = 9000 * np.exp(a)
+    x = np.arange(w, dtype=np.float32)
+    window = np.clip(x - EDGES[0] + 0.5, 0, 1) * np.clip(EDGES[1] - x + 0.5, 0, 1)
+    a = 300 + a * window
+    return np.stack([a, 0.8 * a, 0.6 * a], axis=2)
+
+
+def swing(n: int) -> np.ndarray:
+    """Pixels the holder lies aside for `n` lines, the far end last: as on the real one, straight at first, then 48."""
+    return 48.0 / (1 + np.exp(-(np.arange(n) - 0.55 * n) / (0.035 * n)))
+
+
+def read(scene, across, gain=1.0, late=0.0, turn=0.0, seed=1, per=1) -> np.ndarray:
+    """A pass along the holder over the scene, every `per`-th line of it, the holder `across` pixels aside line by line, lines
+    along and turned with it as measured, `turn` besides."""
+    n = len(across)
+    y, x = np.arange(n, dtype=np.float32)[:, None] * per, np.arange(WIDTH, dtype=np.float32)[None]
+    aside = np.asarray(across, np.float32)[:, None]
+    row = 400 + y - late - drift.ALONG * aside - (drift.TURN * aside + turn) * (x - drift.MIDDLE)
+    col = np.broadcast_to(x - aside, row.shape)
+    out = np.empty((n, WIDTH, 3), "<u2")
+    rng = np.random.default_rng(seed)
+    for a in range(0, n, 512):
+        part = cv2.remap(scene, col[a:a + 512].astype(np.float32), row[a:a + 512].astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        out[a:a + 512] = np.clip(part * gain + rng.normal(0, 60, part.shape).astype(np.float32), 0, 65535)
+    return out
+
+
+def apart(a, b, reach=60) -> list:
+    """How far `b` lies from `a` at the left, in the middle and at the right of the lines the holder swung in: the larger of
+    lines and pixels, each the middle one of several places."""
+    out = []
+    for x in (1000, 2500, 4000):
+        off = []
+        for y in range(2300, 3300, 200):
+            t, area = (np.asarray(v, np.float32) for v in (a[y:y + 120, x:x + 160, 1], b[y - reach:y + 120 + reach, x - reach:x + 160 + reach, 1]))
+            m = cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED)
+            i, j = np.unravel_index(int(m.argmax()), m.shape)
+            off.append(max(abs(i - reach), abs(j - reach)))
+        out.append(float(np.median(off)))
+    return out
+
+
+@unittest.skipIf(cv2 is None, "cv2 is not installed")
+class Passes(unittest.TestCase):
+    """The last frame of a strip by two exposures and the infrared light: back from the far end, forward, back again."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.scans = Path(cls.tmp.name)
+        cls.scene = film()
+        cls.true = read(cls.scene, np.zeros(LINES), seed=2)
+        cls.back = read(cls.scene, -swing(LINES))
+        cls.ahead = read(cls.scene, np.full(LINES, 3.0), gain=1.4, late=40, turn=1e-3, seed=3)
+        clear = np.where(cls.scene > 1000, 52000.0, 900.0).astype(np.float32)
+        cls.light = read(clear, -swing(LINES)[::2], seed=4, per=2)
+        preview = cls.scans / "before"
+        preview.mkdir()
+        whole = np.zeros((session.pass_lines(300), WIDTH, 3), "<u2")
+        whole[AT // 12:(AT + LINES) // 12] = cls.true.reshape(LINES // 12, 12, WIDTH, 3).mean(1)
+        whole.tofile(preview / "pass.raw")
+        (preview / "pass.json").write_text(json.dumps({"dpi": 300, "line_pixels": WIDTH}))
+        cls.seen = framesjob.preview_lines(cls.scans, "before")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.seen._mmap.close()
+        cls.tmp.cleanup()
+
+    CHOSEN = {"number": 6, "first_line": AT, "window": [AT + 100, AT + LINES - 100, 870, 4297], "exposure": 5, "sweep": [5, 7]}
+    PASSES = [{"frame": 1, "pass_of_frame": 0, "exposure": 5, "lines": LINES, "first_line": AT + LINES, "at_line": AT, "reverse": True},
+              {"frame": 1, "pass_of_frame": 1, "exposure": 7, "lines": LINES, "first_line": AT, "at_line": AT},
+              {"frame": 1, "pass_of_frame": -1, "exposure": 1, "lines": LINES // 2, "first_line": AT + LINES, "at_line": AT, "reverse": True,
+               "dpi": 1800, "infrared": True, "crossing": True}]
+
+    def folder(self, *lines, passes=None) -> Path:
+        """A run as the driver leaves it, of `lines` (as they lie along the holder)."""
+        out = Path(tempfile.mkdtemp(dir=self.scans))
+        passes = self.PASSES[:len(lines)] if passes is None else passes
+        for n, (p, a) in enumerate(zip(passes, lines), 1):
+            np.ascontiguousarray(a[::-1] if p.get("reverse") else a).tofile(out / f"frame-{n}.raw")
+        (out / "passes.json").write_text(json.dumps({"dpi": 3600, "passes": passes}))
+        return out
+
+    def straight(self, out, passes) -> dict:
+        return joins.straight_passes(out, passes, [self.CHOSEN], self.seen)
+
+    def job(self, out, passes, **more):
+        chosen = [dict(self.CHOSEN)]
+        return framesjob.FramesJob(out, chosen, chosen, False, False, False, False, True, "before", name="before", passes=passes, **{"swings": True, **more})
+
+    def test_a_swung_frame_of_two_exposures_and_infrared(self):
+        """The whole way: one picture, straight, nothing double, the infrared on it, and what is said."""
+        out = self.folder(self.back, self.ahead, self.light)
+        job = self.job(out, self.PASSES)
+        said = framesjob.put_together(job, self.scans)["frames"][0]
+        self.assertEqual(said["joined"], 2)
+        self.assertNotIn("dropped", said)
+        self.assertAlmostEqual(said["straightened"], -48, delta=4)
+        self.assertAlmostEqual(said["infrared_straightened"], -48, delta=4)
+        self.assertEqual(job.notes, ["Straightened: frame 6."])
+        made = np.fromfile(out / "pass.raw", "<u2").reshape(-1, WIDTH, 3)
+        first = int(np.flatnonzero(made[:, 2500, 0])[0])
+        self.assertLess(abs(first - AT), 6)
+        made = made[first:first + LINES]
+        self.assertLessEqual(max(apart(self.true, made)), 3)
+        light = np.fromfile(out / "infrared.raw", "<u2").reshape(-1, WIDTH)[first:first + LINES]
+        for y in range(200, LINES - 400, 400):
+            for a, b in zip(*(drift._edges(v, y, y + 200, 200)[0][1:] for v in (light[:, :, None], made))):
+                self.assertLess(abs(a - b), 3)
+
+    def test_a_straight_pass_is_not_touched(self):
+        out = self.folder(self.true, self.ahead)
+        before = [(out / f"frame-{n}.raw").read_bytes() for n in (1, 2)]
+        said = self.straight(out, self.PASSES[:2])
+        self.assertEqual([said[n]["state"] for n in (1, 2)], ["straight"] * 2)
+        self.assertEqual([(out / f"frame-{n}.raw").read_bytes() for n in (1, 2)], before)
+
+    def test_the_only_pass_of_a_frame_is_left_for_later(self):
+        """It is straightened in pass.raw, where that can be undone; its infrared pass is not."""
+        passes = [self.PASSES[0], self.PASSES[2]]
+        out = self.folder(self.back, self.light, passes=passes)
+        before = (out / "frame-1.raw").read_bytes()
+        said = self.straight(out, passes)
+        self.assertEqual({n: s["state"] for n, s in said.items()}, {2: "straightened"})
+        self.assertEqual((out / "frame-1.raw").read_bytes(), before)
+
+    def test_a_pass_not_known_to_be_straight_is_left_out(self):
+        """The edges of the window cannot be found in it: the forward pass alone, and the person is told."""
+        blind = self.back.copy()
+        blind[:, :EDGES[0] + 200] = blind[:, EDGES[1] - 200:] = 400
+        out = self.folder(blind, self.ahead)
+        job = self.job(out, self.PASSES[:2])
+        said = framesjob.put_together(job, self.scans)["frames"][0]
+        self.assertEqual((said["joined"], [(d["pass"], d["exposure"]) for d in said["dropped"]]), (1, [(1, 5)]))
+        self.assertIn("not known to be straight", said["dropped"][0]["reason"])
+        self.assertEqual(len(job.notes), 1)
+        self.assertRegex(job.notes[0], "^Frame 6: the pass at exposure 5 was left out, because it could not be made sure")
+        made = np.fromfile(out / "pass.raw", "<u2").reshape(-1, WIDTH, 3)
+        first = int(np.flatnonzero(made[:, 2500, 0])[0])
+        np.testing.assert_array_equal(made[first:first + LINES], self.ahead)
+
+    def test_passes_that_do_not_lie_on_each_other_are_not_joined(self):
+        """Nothing to straighten by: the middle strip matches where the holder ran true, and that was enough before."""
+        out = self.folder(self.back, self.ahead)
+        said = joins.join_passes(out, self.PASSES[:2], 1)[0]
+        self.assertEqual((said["joined"], said["dropped"][0]["pass"]), (1, 1))
+        self.assertIn("does not lie on the other pass", said["dropped"][0]["reason"])
+        np.testing.assert_array_equal(np.fromfile(out / "part-1.raw", "<u2").reshape(LINES, WIDTH, 3), self.ahead)
+
+    def test_a_fault_in_the_straightening_costs_no_scan(self):
+        out = self.folder(self.back, self.ahead, self.light)
+        job = self.job(out, self.PASSES)
+        def full(*a):
+            raise MemoryError("no room")
+        with mock.patch.object(drift, "_straight", full), mock.patch.object(joins.traceback, "print_exc"):
+            said = framesjob.put_together(job, self.scans)["frames"][0]
+        self.assertEqual((said["joined"], said["dropped"][0]["reason"]), (1, "not known to be straight: MemoryError: no room"))
+        self.assertNotIn("straightened", said)
+        self.assertTrue((out / "infrared.raw").exists())
+
+    def test_the_files_of_a_pass_left_out_are_let_go(self):
+        """Nothing keeps them mapped after the join: Windows would not remove them, and they stayed on the disk."""
+        other = np.random.default_rng(9).integers(1000, 9000, (LINES, WIDTH, 3), dtype="<u2")
+        out = self.folder(self.true, other)
+        gc.collect()
+        gc.disable()
+        self.addCleanup(gc.enable)
+        with mock.patch.object(joins.atomic, "remove", lambda path, seconds=0: Path(path).unlink(missing_ok=True)):
+            said = joins.join_passes(out, self.PASSES[:2], 1)[0]
+        self.assertIn("blocks match", said["dropped"][0]["reason"])
+        self.assertEqual(sorted(p.name for p in out.glob("*.raw")), ["part-1.raw"])
+
+    def test_the_passes_as_read_are_kept_when_asked(self):
+        out = self.folder(self.back, self.ahead, self.light)
+        before = {f"frame-{n}.raw": (out / f"frame-{n}.raw").read_bytes() for n in (1, 2, 3)}
+        with mock.patch.dict(os.environ, {joins.KEEP_VARIABLE: "1"}):
+            framesjob.put_together(self.job(out, self.PASSES), self.scans)
+        kept = out / joins.KEPT_PASSES
+        self.assertEqual({p.name: p.read_bytes() for p in kept.glob("*.raw")}, before)
+        self.assertEqual([r["exposure"] for r in merge.read_passes(kept)], [5, 7, 1])
+        self.assertEqual(list(out.glob("frame-*.raw")), [])
+
+    def test_nothing_is_kept_unasked_nor_of_a_frame_of_one_pass(self):
+        passes = [self.PASSES[0], self.PASSES[2]]
+        for value, of, lines in (("", self.PASSES, (self.back, self.ahead, self.light)), ("1", passes, (self.back, self.light))):
+            with mock.patch.dict(os.environ, {joins.KEEP_VARIABLE: value}):
+                out = self.folder(*lines, passes=of)
+                self.straight(out, of)
+            self.assertFalse((out / joins.KEPT_PASSES).exists())
+
+    def test_the_frame_made_ahead_is_the_same(self):
+        """app/ahead.py makes the frame in a process of its own: the same bytes, the same words."""
+        plain = self.folder(self.back, self.ahead)
+        joined = joins.join_passes(plain, self.PASSES[:2], 1, laid=self.straight(plain, self.PASSES[:2]))[0]
+        out = self.folder()
+        at = out / ahead.FOLDER
+        at.mkdir()
+
+        def develop(folder, report, sensor, out, exposure, **more):
+            lines = self.back[::-1] if exposure == 5 else self.ahead
+            np.ascontiguousarray(lines).tofile(Path(folder) / out)
+        task = {"folder": str(at), "frame": 1, "scans": str(self.scans), "preview": "before", "width": WIDTH, "across": 1, "dpi": 3600, "swings": True,
+                "passes": list(enumerate(self.PASSES[:2], 1)), "chosen": self.CHOSEN}
+        with mock.patch.object(ahead.wide, "develop", develop):
+            said = ahead.make(task)["said"]
+        self.assertEqual(said, joined)
+        self.assertEqual((at / "1" / "part-1.raw").read_bytes(), (plain / "part-1.raw").read_bytes())
+
+
+class Places(unittest.TestCase):
+    """tools/merge.py: where a pass lies on the reference."""
+
+    @staticmethod
+    def grain(lines, seed=1):
+        rng = np.random.default_rng(seed)
+        a = rng.normal(size=(lines, WIDTH + 1)).astype(np.float32)
+        a = a[:, 1:] + a[:, :-1]
+        a[1:] += a[:-1].copy()
+        return np.repeat((12000 + 1500 * a)[:, :, None], 3, axis=2)
+
+    def test_a_pass_that_comes_late_and_wanders(self):
+        """As frame 5 of the scan of 2026-12-23: 150 lines late, up to three pixels aside, a few lines to and fro. No one place
+        matches the whole of it, and from none the blocks reach 130 lines: it was dropped."""
+        scene, n = self.grain(4000), 3400
+        y = np.arange(n)
+        late, aside = 150 + np.rint(9 * np.sin(y / 330)).astype(int), np.rint(3 * np.sin(y / 500)).astype(int)
+        ref = scene[300:300 + n].astype("<u2")
+        noise = np.random.default_rng(2).normal(0, 1500, (n, WIDTH)).astype(np.float32)
+        x = np.arange(WIDTH)
+        other = np.stack([scene[300 + k - late[k], (x + aside[k]) % WIDTH] + noise[k][:, None] for k in y]).clip(0, 65535).astype("<u2")
+        rows = merge.shift_map(ref, other)
+        self.assertGreater(sum(r[3] >= merge.GOOD for r in rows), len(rows) // 2)
+        self.assertAlmostEqual(float(np.median([r[1] for r in rows if r[3] >= merge.GOOD])), 150, delta=10)
+
+
+class Said(unittest.TestCase):
+    def test_the_list_says_what_was_straightened_and_offers_no_undo_for_it(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "s"
+            d.mkdir()
+            (d / "pass.json").write_text(json.dumps({"dpi": 3600}))
+            (d / "scan.json").write_text(json.dumps({"frames": [{"number": 5}, {"number": 6, "passes": [5, 7], "straightened": -48.0}]}))
+            got = strips.listed(Path(t), [{"name": "s"}])[0]
+            self.assertEqual((got["straightened"], got["undo"]), ([6], False))
+            self.assertEqual(drift.undo(d), [])
+            (d / drift.FILE).write_text(json.dumps({"frames": [{"number": 5}]}))
+            (d / drift.KEPT).write_bytes(b"")
+            got = strips.listed(Path(t), [{"name": "s"}])[0]
+            self.assertEqual((got["straightened"], got["undo"]), ([5, 6], True))
+
+
+if __name__ == "__main__":
+    unittest.main()

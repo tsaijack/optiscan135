@@ -32,7 +32,7 @@ class Rounds(unittest.TestCase):
     steps = "out,again,reload,ultra"  # with these, what upstream's usual build sends; here they are held back (models.HELD)
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # Windows: a log of the driver may still be open
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         for patch in (mock.patch.dict(os.environ, {models.TRIAL_VARIABLE: self.steps}),
@@ -490,6 +490,24 @@ class AFaultInAnEarlierBuild(Rounds):
         self.assertIn(scanner.WAY_OUT_BY_HAND, s["error"]["text"])
         self.assertNotIn(scanner.WAY_OUT, s["error"]["text"])
         self.assertTrue(s["inside"])
+
+
+class WithWhatRanHere(Rounds):
+    """Local addition: what is sent without a word of a trial. "reload" ran on our 135i on 2026-12-23."""
+
+    steps = ""
+
+    def test_the_next_holder_after_an_eject_is_loaded_by_itself(self):
+        io, station = self.connected()
+        self.preview(station)
+        station.eject()
+        self.assertIsNone(wait(station)["error"])
+        io.take()
+        io.push()
+        self.until(lambda: station.snapshot()["message"].startswith("Ready"))
+        self.assertIsNone(wait(station)["error"])
+        self.preview(station)
+        self.assertEqual(io.calibrations, 2)
 
 
 class WithTheFirstSteps(Rounds):

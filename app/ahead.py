@@ -20,7 +20,7 @@ from pathlib import Path
 
 import jsonfile
 from framesjob import preview_lines
-from joins import join_passes, own_fills
+from joins import KEPT_PASSES, forward_preview, join_passes, own_fills, straight_passes
 from optiscan import atomic
 from optiscan.picture import wide
 
@@ -41,8 +41,10 @@ def make(task: dict) -> dict:
     passes = [{**p, "frame": 1} for _, p in task["passes"]]
     (at / "passes.json").write_text(json.dumps({"passes": passes}))
     seen = preview_lines(Path(task["scans"]), task["preview"]) if task["preview"] else None
+    straight = seen if task["swings"] and seen is not None and forward_preview(Path(task["scans"]) / task["preview"]) else None
+    laid = straight_passes(at, passes, [task["chosen"]], straight)
     fills = own_fills(at, passes, [task["chosen"]], task["width"], False, False, task["across"], seen)  # before the join removes the passes
-    return {"said": join_passes(at, passes, 1, task["dpi"], task["width"])[0], "fill": fills.get(1)}
+    return {"said": join_passes(at, passes, 1, task["dpi"], task["width"], laid=laid)[0], "fill": fills.get(1)}
 
 
 def work(conn) -> None:
@@ -75,7 +77,7 @@ class Ahead:
         self._told: set = set()
         self._lines = self._settled = False
         self._task = {"folder": str(self.folder), "scans": str(scans), "preview": job.plan_name if job.strip or job.opens else "",
-                      "width": job.width, "across": job.across, "dpi": job.dpi}
+                      "width": job.width, "across": job.across, "dpi": job.dpi, "swings": job.swings}
         self._queue: queue.SimpleQueue = queue.SimpleQueue()
         spawn = multiprocessing.get_context("spawn")  # a fork of a process with threads and a USB handle is not safe
         self._conn, theirs = spawn.Pipe()
@@ -161,7 +163,11 @@ class Ahead:
         out = self.job.out
         for frame in self.made:
             atomic.carry(self.folder / str(frame) / "part-1.raw", out / f"part-{frame}.raw")
-            for n in self.numbers[frame]:
+            for i, n in enumerate(self.numbers[frame], 1):
+                if (kept := self.folder / str(frame) / KEPT_PASSES / f"frame-{i}.raw").exists():  # joins.keep_passes
+                    (out / KEPT_PASSES).mkdir(exist_ok=True)
+                    atomic.carry(kept, out / KEPT_PASSES / f"frame-{n}.raw")
+                    shutil.copyfile(out / "passes.json", out / KEPT_PASSES / "passes.json")
                 atomic.remove(out / f"frame-{n}-sensor.raw")  # the live picture may still read it
         if self.made:  # passes.json named every pass as whole for as long as the sensor files were needed
             about = jsonfile.read(out / "passes.json")

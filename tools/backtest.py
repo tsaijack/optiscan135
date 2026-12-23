@@ -66,10 +66,11 @@ def load(path: Path, width: int = LINE_PIXELS) -> np.ndarray:
     return data[: len(data) // (width * 3) * width * 3].reshape(-1, width, 3)
 
 
-def feature(a: np.ndarray, c: int, margin: int) -> np.ndarray:
-    """Across-pixel difference of channel c on the strip, with `margin`
+def feature(a: np.ndarray, c: int, margin: int, strip: slice | None = None) -> np.ndarray:
+    """Across-pixel difference of channel c on the `strip` (STRIP), with `margin`
     pixels to each side for the search across."""
-    x = a[SKIP_LINES:, STRIP.start - margin : STRIP.stop + margin, c].astype(np.float64)
+    strip = strip or STRIP
+    x = a[SKIP_LINES:, strip.start - margin : strip.stop + margin, c].astype(np.float64)
     return np.diff(x, axis=1)
 
 
@@ -86,13 +87,25 @@ def corr(a: np.ndarray, b: np.ndarray, dy: int, dx: int, margin: int) -> float:
     return float((x * y).sum() / np.sqrt((x * x).sum() * (y * y).sum() + 1e-12))
 
 
+def fast(n: int) -> int:
+    """The next length from `n` on that is a product of 2, 3 and 5: a Fourier transform of another takes several times as long."""
+    while True:
+        m = n
+        for f in (2, 3, 5):
+            while m % f == 0:
+                m //= f
+        if m == 1:
+            return n
+        n += 1
+
+
 def best_shift(a: np.ndarray, b: np.ndarray, reach=REACH, margin: int = REACH[1]) -> tuple:
     """((lines, pixels), correlation): the shift of b against a within
     `reach`, found by Fourier cross-correlation of the two (padded, mean
     removed) and then worked out exactly at the best few places."""
     h, w = a.shape[0], a.shape[1]
     x, y = a - a.mean(), b - b.mean()
-    size = (h + 2 * reach[0], w)
+    size = (fast(h + 2 * reach[0]), fast(w))
     full = np.fft.irfft2(np.fft.rfft2(x, size) * np.conj(np.fft.rfft2(y, size)), size)  # full[k] ~ sum x[i] y[i - k]
     lags = [(dy, dx) for dy in range(-reach[0], reach[0] + 1) for dx in range(-reach[1], reach[1] + 1)]
     # b moved by (dy, dx) against a is what corr() takes: y[i + dy, j + dx] with x[i, j]: lag (-dy, -dx)
@@ -126,24 +139,25 @@ BLOCK_REACH = 130
 CHANNELS = ("red", "green", "blue")
 
 
-def block_shift(a: np.ndarray, b: np.ndarray, start: int, margin: int = REACH[1]) -> tuple:
-    """((lines, pixels), correlation) of the BLOCK lines of a from `start`
-    against b, b moved by the shift within BLOCK_REACH lines and `margin`
+def block_shift(a: np.ndarray, b: np.ndarray, start: int, margin: int = REACH[1], reach: int | None = None, block: int | None = None) -> tuple:
+    """((lines, pixels), correlation) of the `block` lines (BLOCK) of a from `start`
+    against b, b moved by the shift within `reach` lines (BLOCK_REACH) and `margin`
     pixels; found by Fourier cross-correlation, the best few worked out."""
-    end = start + BLOCK
-    lo, hi = max(0, start - BLOCK_REACH), min(b.shape[0], end + BLOCK_REACH)
-    if end > a.shape[0] or hi - lo < BLOCK:
+    block = block or BLOCK
+    end, reach = start + block, BLOCK_REACH if reach is None else reach
+    lo, hi = max(0, start - reach), min(b.shape[0], end + reach)
+    if end > a.shape[0] or hi - lo < block:
         return (0, 0), -1.0
     x = a[start:end, margin : a.shape[1] - margin]
     x = x - x.mean()
     y = b[lo:hi] - b[lo:hi].mean()
-    size = (hi - lo + BLOCK, y.shape[1] + x.shape[1])
+    size = (fast(hi - lo + block), fast(y.shape[1] + x.shape[1]))
     full = np.fft.irfft2(np.fft.rfft2(y, size) * np.conj(np.fft.rfft2(x, size)), size)  # full[k] = sum x[i] y[i + k]
-    lags = [(k, j) for k in range(0, hi - lo - BLOCK + 1) for j in range(2 * margin + 1)]
+    lags = [(k, j) for k in range(0, hi - lo - block + 1) for j in range(2 * margin + 1)]
     top = sorted(lags, key=lambda l: -full[l])[:5]
     best = (0, 0), -1.0
     for k, j in top:
-        w = y[k : k + BLOCK, j : j + x.shape[1]]
+        w = y[k : k + block, j : j + x.shape[1]]
         w = w - w.mean()
         c = float((x * w).sum() / np.sqrt((x * x).sum() * (w * w).sum() + 1e-12))
         if c > best[1]:

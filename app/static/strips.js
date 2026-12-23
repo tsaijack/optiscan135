@@ -36,7 +36,7 @@ function card(s) {
   if (!mine) b.onclick = () => openStrip(s.name);
   const box = make("div", { className: "strip-box" }, b);
   if (mine && !s.preview) {
-    const undo = s.straightened.length > 0;
+    const undo = s.undo;
     const act = make("button", { textContent: undo ? "Undo straightening" : "Straighten", disabled: busy || working,
       title: undo ? "Put the lines back as the scanner gave them" : "The holder can swing where it turns round, and the first frame scanned after that (usually the last of the strip) is then bent. This straightens it against the preview of the strip; it can be undone" });
     act.onclick = () => straighten(undo ? "undo" : "straighten");

@@ -94,9 +94,9 @@ class WhichScanner(unittest.TestCase):
 
     def test_what_has_not_run_on_the_135i_here_waits_for_a_trial(self):
         """Local addition: models.HELD."""
-        held = {"out", "again", "reload", "ultra"}
+        held = {"out", "again", "ultra"}
         self.assertEqual({s for s in models.STEPS if models.step_allowed(models.OF135I, s, {})},
-                         {"start", "load", "scan", "infrared", "eject", "quit", "preview", "frames"})
+                         {"start", "load", "scan", "infrared", "eject", "quit", "preview", "frames", "reload"})
         for step in held:
             self.assertEqual({s for s in held if models.step_allowed(models.OF135I, s, {models.TRIAL_VARIABLE: step})}, {step})
 

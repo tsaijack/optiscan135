@@ -10,7 +10,10 @@ A pass forward shows none of it. So the preview of the same load, made forward, 
   the usual share of the shift across (ALONG, TURN) stands in.
 
 `straighten` writes the frame back into pass.raw as it would lie had the holder run true. The lines it replaces are
-kept in drift-before.raw, and `undo` puts them back bit by bit. Needs cv2; without it nothing is done."""
+kept in drift-before.raw, and `undo` puts them back bit by bit. Needs cv2; without it nothing is done.
+
+A frame of several passes (OptiScan) cannot be straightened once they are joined, and a pass by the infrared light swings by
+itself: those are straightened each on its own before the join (`straighten_pass`, called by app/joins.py)."""
 
 from __future__ import annotations
 
@@ -93,9 +96,10 @@ def _smooth(cv2, v: np.ndarray, sigma: float) -> np.ndarray:
     return cv2.GaussianBlur(np.asarray(v, np.float64).reshape(-1, 1), (1, 2 * int(3 * sigma) + 1), sigmaX=1, sigmaY=sigma, borderType=cv2.BORDER_REPLICATE).ravel()
 
 
-def _across(cv2, data, seen, first: int, last: int, k: int) -> tuple | None:
-    """(lines, pixels across the holder lies off there) of a stretch of the pass against the preview `seen`; None
-    without edges. `k`: lines of the pass to one of the preview."""
+def _aside(cv2, data, seen, first: int, last: int, k: int, infra: bool = False) -> tuple | None:
+    """(lines, pixels across the holder lies off there, NaN where the two edges do not say it) of a stretch of the pass
+    against the preview `seen`; None without edges in the preview. `k`: lines of the pass to one of the preview. `infra`: the infrared picture is up to 7 pixels narrower
+    than the red one; half of that is taken off each edge."""
     a = _edges(data, first, last, 2 * k)
     b = _edges(seen, max(0, first // k - 12), min(len(seen), last // k + 12), 2)
     left, right = _filled(b[:, 1]), _filled(b[:, 2])
@@ -105,13 +109,22 @@ def _across(cv2, data, seen, first: int, last: int, k: int) -> tuple | None:
     dl = a[:, 1] - np.interp(at, b[:, 0], _smooth(cv2, left, 6))
     dr = a[:, 2] - np.interp(at, b[:, 0], _smooth(cv2, right, 6))
     d = np.where(np.isfinite(dl) & np.isfinite(dr), (dl + dr) / 2, np.nan)
+    if infra and np.isfinite(d).any():
+        narrower = float(np.clip(np.nanmedian(dl - dr), -2 * AGREE, 2 * AGREE))
+        dl, dr = dl - narrower / 2, dr + narrower / 2
     d[np.abs(dl - dr) > AGREE] = np.nan
-    d = _filled(d)
+    return a[:, 0], d
+
+
+def _across(cv2, data, seen, first: int, last: int, k: int, infra: bool = False) -> tuple | None:
+    """`_aside` with its holes filled, drawn smoothly; None where too little of it is known."""
+    got = _aside(cv2, data, seen, first, last, k, infra)
+    d = _filled(got[1]) if got else None
     if d is None:
         return None
     pad = np.pad(d, 3, mode="edge")
     d = np.median(np.lib.stride_tricks.sliding_window_view(pad, 7), axis=1)
-    return a[:, 0], _smooth(cv2, d, 1.5)
+    return got[0], _smooth(cv2, d, 1.5)
 
 
 def _reduced(cv2, data, first: int, last: int, k: int) -> np.ndarray:
@@ -154,6 +167,45 @@ def _tiles(a: np.ndarray, b: np.ndarray, first: int, k: int) -> list:
     return out
 
 
+def _swing(cv2, data, seen, first: int, last: int, k: int, per: float, infra: bool = False) -> dict | None:
+    """What the holder did over the lines `first` to `last` of `data`, against the preview `seen`: None when it cannot be
+    told, {"most": pixels} when it ran true, else also what `_straight` goes by (measure). `infra`: lines by the infrared
+    light, in which there is no picture to match: the usual share says how far along and turned."""
+    got = _across(cv2, data, seen, first, last, k, infra)
+    if got is None:
+        return None
+    most = float(np.abs(got[1]).max())
+    if most < LEAST:
+        return {"most": most}
+    lines, p = np.arange(first, last), np.interp(np.arange(first, last), *got)
+    if infra:
+        nodes = np.empty((0, 4))
+    else:
+        a, b = _reduced(cv2, data, first, last, k), _reduced(cv2, seen, first // k, min(len(seen), last // k), 1)
+        nodes = np.array(_tiles(a, b, first, k)).reshape(-1, 4)
+    half = TILE * k // 2
+    mean = np.array([p[max(0, int(y) - first - half):int(y) - first + half].mean() for y in nodes[:, 0]])
+    nodes, mean = nodes[np.abs(nodes[:, 1] - mean) < 8], mean[np.abs(nodes[:, 1] - mean) < 8]
+    still, off = np.abs(mean) < 3, np.abs(mean) >= 6
+    along, turn = ALONG * per * p, TURN * per * p
+    if still.sum() >= 2 and off.sum() >= 3:  # the picture tells: what it says beyond the usual share, drawn smoothly
+        for values, share, target in ((nodes[:, 2], ALONG * per, along), (nodes[:, 3], TURN * per, turn)):
+            rest = values - np.median(values[still]) - share * mean
+            rest[still] = 0.0
+            step = np.interp(lines[::k], nodes[:, 0], rest)
+            target += np.interp(lines, lines[::k], _smooth(cv2, step, 20)) * np.clip((np.abs(p) - 1) / 6, 0, 1)
+    # only the swing: from where it leaves LEAST / 5 round its largest place, led in and out over EASE lines
+    big, near = int(np.abs(p).argmax()), np.abs(p) > LEAST / 5
+    before, after = np.flatnonzero(~near[:big]), np.flatnonzero(~near[big:])
+    a, b = (int(before[-1]) + 1 if len(before) else 0), (big + int(after[0]) if len(after) else len(p))
+    ease = EASE * k
+    lo, hi = max(0, a - ease), min(len(p), b + ease)
+    at = np.arange(lo, hi)
+    weight = np.minimum(1.0 if a == 0 else np.clip((at - lo) / max(1, a - lo), 0, 1), 1.0 if b == len(p) else np.clip((hi - at) / max(1, hi - b), 0, 1))
+    return {"most": most, "first": int(lines[lo]), "last": int(lines[hi - 1]) + 1, "across": p[lo:hi] * weight,
+            "along": along[lo:hi] * weight, "turn": turn[lo:hi] * weight, "matched": int(off.sum()) if still.sum() >= 2 else 0}
+
+
 def measure(folder: Path, numbers=None) -> list:
     """The frames of the scan in `folder` during which the holder swung: per frame the lines it concerns and, for
     every line of them, pixels across, lines along and the turn. [] when there is nothing to compare with."""
@@ -174,7 +226,7 @@ def measure(folder: Path, numbers=None) -> list:
     for f in about.get("frames") or []:
         if not isinstance(f, dict) or not f.get("window") or (numbers and f.get("number") not in numbers):
             continue
-        if len(f.get("passes") or [1]) > 1:  # several passes joined, each with a swing of its own: not to be told apart now
+        if len(f.get("passes") or [1]) > 1:  # several passes joined: each was straightened by itself before (straighten_pass)
             continue
         first = max(0, int(f["window"][0] - BEFORE * per)) // k * k
         last = min(len(data), int(f["window"][1] + AFTER * per))
@@ -182,33 +234,9 @@ def measure(folder: Path, numbers=None) -> list:
         if not len(lit):
             continue
         first, last = (first + int(lit[0]) + k - 1) // k * k, first + int(lit[-1]) + 1
-        got = _across(cv2, data, seen, first, last, k)
-        if got is None or np.abs(got[1]).max() < LEAST:
-            continue
-        lines, p = np.arange(first, last), np.interp(np.arange(first, last), *got)
-        a, b = _reduced(cv2, data, first, last, k), _reduced(cv2, seen, first // k, min(len(seen), last // k), 1)
-        nodes = np.array(_tiles(a, b, first, k)).reshape(-1, 4)
-        half = TILE * k // 2
-        mean = np.array([p[max(0, int(y) - first - half):int(y) - first + half].mean() for y in nodes[:, 0]])
-        nodes, mean = nodes[np.abs(nodes[:, 1] - mean) < 8], mean[np.abs(nodes[:, 1] - mean) < 8]
-        still, off = np.abs(mean) < 3, np.abs(mean) >= 6
-        along, turn = ALONG * per * p, TURN * per * p
-        if still.sum() >= 2 and off.sum() >= 3:  # the picture tells: what it says beyond the usual share, drawn smoothly
-            for values, share, target in ((nodes[:, 2], ALONG * per, along), (nodes[:, 3], TURN * per, turn)):
-                rest = values - np.median(values[still]) - share * mean
-                rest[still] = 0.0
-                step = np.interp(lines[::k], nodes[:, 0], rest)
-                target += np.interp(lines, lines[::k], _smooth(cv2, step, 20)) * np.clip((np.abs(p) - 1) / 6, 0, 1)
-        # only the swing: from where it leaves LEAST / 5 round its largest place, led in and out over EASE lines
-        big, near = int(np.abs(p).argmax()), np.abs(p) > LEAST / 5
-        before, after = np.flatnonzero(~near[:big]), np.flatnonzero(~near[big:])
-        a, b = (int(before[-1]) + 1 if len(before) else 0), (big + int(after[0]) if len(after) else len(p))
-        ease = EASE * k
-        lo, hi = max(0, a - ease), min(len(p), b + ease)
-        at = np.arange(lo, hi)
-        weight = np.minimum(1.0 if a == 0 else np.clip((at - lo) / max(1, a - lo), 0, 1), 1.0 if b == len(p) else np.clip((hi - at) / max(1, hi - b), 0, 1))
-        found.append({"number": f.get("number"), "first": int(lines[lo]), "last": int(lines[hi - 1]) + 1, "across": p[lo:hi] * weight,
-                      "along": along[lo:hi] * weight, "turn": turn[lo:hi] * weight, "matched": int(off.sum()) if still.sum() >= 2 else 0})
+        m = _swing(cv2, data, seen, first, last, k, per)
+        if m and "first" in m:
+            found.append({"number": f.get("number"), **m})
     return found
 
 
@@ -255,6 +283,83 @@ def straighten(folder: Path, numbers=None) -> list:
     atomic.write(folder / FILE, json.dumps({"width": WIDTH, "frames": said}, indent=1))
     _put(folder, [(m["first"], lines.tobytes()) for m, lines in zip(found, made)])
     return said
+
+
+def pass_gains(passes: list, dpi: int, infra: bool = False) -> np.ndarray:
+    """stripes.gains from the passes of one frame ([lines x WIDTH x 3]), for straighten_pass. A pass by the infrared light is
+    too short for stripes.LEAST_BLOCKS and has no picture that could be taken for a streak: half a block, and any number."""
+    if infra:
+        found = []
+        for lines in passes:
+            for y in range(0, len(lines) - 127, 128):
+                block = np.asarray(lines[y:y + 128:stripes.STEP], np.float32)
+                if (block[:, 1300:3900:16, 1].mean(1) >= frames.THRESHOLD).all():
+                    level = np.log(np.maximum(block, 1.0)).mean(0)
+                    found.append(level - stripes.smooth(level))
+        out = np.ones((WIDTH, 3), np.float32) if len(found) < 5 else np.exp(-np.median(found, axis=0)).astype(np.float32)
+        out[np.abs(out - 1) > stripes.MOST] = 1.0
+    else:
+        n = [len(lines) // stripes.BLOCK * stripes.BLOCK for lines in passes]
+        out = stripes.gains(_Together(passes, n), dpi)
+    out[: LEFT[1]], out[RIGHT[0]:] = 1.0, 1.0  # as in `straighten`
+    return out
+
+
+class _Together:
+    """Passes one after the other for stripes.streaks, which reads them a block at a time; no copy."""
+
+    def __init__(self, passes: list, lines: list) -> None:
+        self.passes, self.ends, self.shape = passes, np.cumsum(lines), (sum(lines), *passes[0].shape[1:])
+
+    def __getitem__(self, rows: slice) -> np.ndarray:
+        i = int(np.searchsorted(self.ends, rows.start, side="right"))
+        off = int(self.ends[i - 1]) if i else 0
+        return np.asarray(self.passes[i][rows.start - off:rows.stop - off:rows.step])
+
+
+STRAIGHT, STRAIGHTENED, UNKNOWN = "straight", "straightened", "unknown"
+REST = 5.0  # pixels a straightened pass may still lie off, for nine lines in ten
+
+
+def straighten_pass(path: Path, shape: tuple, backward: bool, at, seen, dpi: int, gains, infra: bool = False) -> dict:
+    """One pass of a frame as the scanner gave it (`path`, lines x WIDTH x 3), before the passes of the frame are joined:
+    measured against the preview `seen` and, where the holder swung, written anew as it would lie had it run true.
+    `at(lines)`: the line of a whole pass at `dpi` its first line (along the holder) lies at; `gains()`: pass_gains.
+    {"state": STRAIGHT, nothing touched; STRAIGHTENED; UNKNOWN: it cannot be told, or did not come out straight, nothing
+    touched, "why"}, "across": the most it lay aside, pixels."""
+    cv2, k = _cv2(), dpi // 300
+    raw = np.memmap(path, dtype="<u2", mode="r").reshape(shape)
+    data = raw[::-1] if backward else raw
+    first = at(data)
+    skip = max(0, -first) if first < 0 else (-first) % k  # the preview's lines and the pass's begin together
+    skip += (-(first + skip)) % k
+    data, seen = data[skip:], seen[(first + skip) // k:]
+    lit = np.flatnonzero(np.asarray(data[:, ::200, 0]).any(1))
+    m = _swing(cv2, data, seen, 0, min(int(lit[-1]) + 1, len(seen) * k), k, dpi / 3600, infra) if len(lit) and len(seen) else None
+    if m is None:
+        return {"state": UNKNOWN, "why": "the edges of the holder's window were not found in it"}
+    if "first" not in m:
+        return {"state": STRAIGHT, "across": round(m["most"], 1)}
+    said = {"across": round(float(m["across"][np.abs(m["across"]).argmax()]), 1), "matched": m["matched"]}
+    made = _straight(cv2, data, m, gains())
+    lo, hi = m["first"] // k * k, m["last"]
+    laid = np.concatenate([data[lo:m["first"]], made])
+    rest = _aside(cv2, laid, seen[lo // k:], 0, hi - lo, k, infra)
+    rest = rest[1][np.isfinite(rest[1])] if rest else []
+    if not len(rest) or np.mean(np.abs(rest) <= REST) < 0.9:
+        return {"state": UNKNOWN, **said, "why": "the holder swung, and the pass did not come out straight"}
+    a, b = skip + m["first"], skip + m["last"]
+    if backward:
+        a, b, made = shape[0] - b, shape[0] - a, made[::-1]
+    del data
+    with atomic.writing(path) as out:  # a file of its own: `path` may be kept under another name too (joins.straight_passes)
+        for y in range(0, a, 1024):
+            out.write(raw[y:min(a, y + 1024)].tobytes())
+        out.write(np.ascontiguousarray(made).tobytes())
+        for y in range(b, shape[0], 1024):
+            out.write(raw[y:y + 1024].tobytes())
+        del raw  # Windows replaces no mapped file
+    return {"state": STRAIGHTENED, **said}
 
 
 def _put(folder: Path, parts: list) -> None:

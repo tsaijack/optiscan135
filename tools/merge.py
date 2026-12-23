@@ -179,31 +179,49 @@ OUTLIER_PIXELS = 1
 
 def global_shift(fa: np.ndarray, fb: np.ndarray, margin: int) -> int:
     """Lines by which the feature fb lies off fa as a whole (fb[i + g] ~ fa[i]);
-    0 when the best place does not match (correlation below GOOD)."""
+    where the best place does not match (correlation below GOOD), what single blocks say (shift_by_blocks)."""
     reach = max(bt.BLOCK_REACH, int(min(fa.shape[0], fb.shape[0]) * GLOBAL_SHARE))
     (g, _), c = bt.best_shift(fa, fb, (reach, margin), margin)
-    return int(g) if c >= GOOD else 0
+    return int(g) if c >= GOOD else shift_by_blocks(fa, fb, margin, reach)
 
 
-def shift_map(short: np.ndarray, long: np.ndarray) -> list:
+def shift_by_blocks(fa: np.ndarray, fb: np.ndarray, margin: int, reach: int) -> int:
+    """global_shift for two passes that wander against each other (some pixels across, ten lines along), so that no one place
+    matches all of their lines: every fourth block is looked for by itself within `reach`, and the best of those that another
+    one bears out (within BLOCK_REACH / 2) says where. 0 when no two do. Local addition (Film-scanner, 2026-12-23): on
+    our 135i a pass forward lies 112 to 130 lines after the one back over the same frame, at the end of what the blocks reach
+    from 0, and the second pass of a frame of plain sharp picture was dropped."""
+    found = []
+    for start in range(bt.BLOCK, fa.shape[0] - bt.BLOCK + 1, 4 * bt.BLOCK):
+        (dy, _), c = bt.block_shift(fa, fb, start, margin, reach)
+        if c >= GOOD:
+            found.append((c, dy))
+    sure = [(c, dy) for i, (c, dy) in enumerate(found) if any(abs(dy - o) <= bt.BLOCK_REACH / 2 for j, (_, o) in enumerate(found) if j != i)]
+    return int(max(sure)[1]) if sure else 0
+
+
+def shift_map(short: np.ndarray, long: np.ndarray, strip: slice | None = None, margin: int | None = None, block: int | None = None) -> list:
     """[(centre line on the short pass, dy (fractional), dx, correlation)] per
     block of the green feature; long[i + dy] ~ short[i]. The blocks are looked
-    for around the shift of the whole pass (global_shift)."""
-    margin = bt.REACH[1]
-    fa, fb = bt.feature(short, 1, margin), bt.feature(long, 1, margin)
-    g = global_shift(fa, fb, margin)
+    for around the shift of the whole pass (global_shift). `strip`: the pixels looked at (tools/backtest.py: STRIP);
+    `margin`: how many pixels across the passes may lie apart (REACH); `block`: lines of a block (BLOCK), for a pass laid
+    already, which is looked for near its place only."""
+    margin = bt.REACH[1] if margin is None else margin
+    fa, fb = bt.feature(short, 1, margin, strip), bt.feature(long, 1, margin, strip)
+    g = global_shift(fa, fb, margin) if block is None else 0
+    reach, block = (None, bt.BLOCK) if block is None else (AGAIN, block)
     fb = fb[g:] if g >= 0 else np.concatenate([np.zeros((-g, fb.shape[1])), fb])  # fb[i] now ~ fa[i] near the blocks
     rows = []
-    for start in range(0, fa.shape[0] - bt.BLOCK + 1, bt.BLOCK):
-        (dy, dx), c = bt.block_shift(fa, fb, start)
+    for start in range(0, fa.shape[0] - block + 1, block):
+        (dy, dx), c = bt.block_shift(fa, fb, start, margin, reach, block)
         sub = float(dy)
         if c >= GOOD:
-            x = fa[start : start + bt.BLOCK, margin : fa.shape[1] - margin]
+            x = fa[start : start + block, margin : fa.shape[1] - margin]
             cs = [block_corr(x, fb, start, dy + e, dx, margin) for e in (-1, 0, 1)]
             den = cs[0] - 2 * cs[1] + cs[2]
             if cs[0] > -1 and cs[2] > -1 and den < 0:
                 sub = dy + float(np.clip(0.5 * (cs[0] - cs[2]) / den, -0.5, 0.5))
-        rows.append((start + bt.SKIP_LINES + bt.BLOCK / 2, sub + g, dx, c))
+        rows.append((start + bt.SKIP_LINES + block / 2, sub + g, dx, c))
     return rows
 
 
@@ -229,21 +247,125 @@ def line_shifts(rows: list, n: int) -> tuple:
 
 # ---- resampling ------------------------------------------------------------
 
+# Local addition (Film-scanner, 2026-12-23): the frames of a 135i, joined with a look at their whole width. The holder of
+# ours lies up to 8 pixels aside and turned by up to 0.0025 on the way back, so a pass that fits in the middle strip
+# may lie 4 lines off at the sides, where nothing was looked at.
+SIDES = (slice(1000, 1400), slice(3800, 4200))  # strips beside the middle one, for lines of 5184 pixels
+ACROSS = 20          # pixels the passes may lie apart: one that lies 15 off is left so (optiscan/picture/drift.py: LEAST)
+TURNED = 0.5         # lines at a side strip under which no turn is made of what the strips say
+OFF, NEAR = 3.0, 1.0  # lines or pixels a block (and pixels an edge of the window) may lie off once a pass is laid; further off than
+                      # NEAR it is laid once more, by shorter blocks: SHORT lines, looked for AGAIN lines either way
+SHORT, AGAIN = 100, 16
+ENOUGH = 0.9         # the share of the blocks of a strip, and of an edge, that lie so
+
+
+def turned_shifts(short: np.ndarray, long: np.ndarray, n: int, block: int | None = None) -> tuple:
+    """(dy per line in the middle, dx per line, turn per line: lines more for a pixel to the right, or None; the rows and
+    good blocks of the strip dy is from) of a pass against the reference by three strips across. A strip that
+    says too little is done without; `block`: as shift_map has it. MergeError when neither the middle one nor both others match."""
+    middle = lambda s: (s.start + s.stop - 1) / 2
+    found, why = {}, ""
+    for strip, rows in in_order(lambda strip: (strip, shift_map(short, long, strip, ACROSS, block)), (bt.STRIP, *SIDES)):
+        try:
+            found[middle(strip)] = (*line_shifts(rows, n), rows)
+        except MergeError as e:
+            why = why or str(e)  # the words alone: the exception holds the passes, and Windows removes no mapped file
+    x0 = middle(bt.STRIP)
+    if x0 not in found and len(found) < 2:
+        raise MergeError(why)
+    xs = sorted(found)
+    if x0 in found:
+        dy, _, good, rows = found[x0]
+        far = [x for x in xs if x != x0]
+        turn = sum((x - x0) * (found[x][0] - dy) for x in far) / sum((x - x0) ** 2 for x in far) if far else np.zeros(n)
+    else:
+        (a, b), (_, _, good, rows) = xs, found[xs[0]]
+        turn = (found[b][0] - found[a][0]) / (b - a)
+        dy = found[a][0] + turn * (x0 - a)
+    dx = np.rint(np.mean([found[x][1] for x in xs], axis=0)).astype(int)
+    if block is None and np.abs(turn).max() * (middle(SIDES[1]) - x0) < TURNED:
+        turn = None
+    return dy, dx, turn, rows, good
+
+
+def lay(ref: np.ndarray, other: np.ndarray) -> tuple:
+    """The pass `other` laid on the reference by the whole width: (its lines, valid mask, rows, good blocks of turned_shifts).
+    MergeError when it does not lie on it afterwards."""
+    n = ref.shape[0]
+    dy, dx, turn, rows, good = turned_shifts(ref, other, n)
+    laid, valid = resample(other, dy, dx, n, turn)
+    if lies_apart(ref, laid, valid, NEAR):
+        try:
+            more, aside, turned, _, _ = turned_shifts(ref, laid, n, SHORT)
+        except MergeError:
+            pass
+        else:
+            at, lines = np.arange(n) + more, np.arange(n)
+            turn = turned + (0 if turn is None else np.interp(at, lines, turn))
+            laid, valid = resample(other, more + np.interp(at, lines, dy), aside + np.rint(np.interp(at, lines, dx)).astype(int), n, turn)
+        if apart := lies_apart(ref, laid, valid):
+            raise MergeError("it does not lie on the other pass (%s)" % apart)
+    return laid, valid, rows, good
+
+
+def lies_apart(ref: np.ndarray, laid: np.ndarray, valid: np.ndarray, most: float = OFF) -> str:
+    """Where a pass laid on the reference still does not lie on it, in words; "" when it does as far as the picture (at
+    the left, in the middle and at the right) and the two edges of the holder's window say: ENOUGH of the places within `most`."""
+    first, last = (int(v) for v in np.flatnonzero(valid.any(axis=1))[[0, -1]]) if valid.any() else (0, 0)
+    if last - first < bt.SKIP_LINES + bt.BLOCK:
+        return "too few lines in common"
+    a, b = ref[first:last + 1], laid[first:last + 1]
+    said = []
+    for name, strip in (("left", SIDES[0]), ("middle", bt.STRIP), ("right", SIDES[1])):
+        fa, fb = (bt.feature(v, 1, ACROSS, strip) for v in (a, b))
+        found = list(in_order(lambda start: bt.block_shift(fa, fb, start, ACROSS, ACROSS), range(0, len(fa) - bt.BLOCK + 1, bt.BLOCK)))
+        off = [max(abs(v) for v in shift) for shift, c in found if c >= GOOD]
+        if len(off) >= MIN_BLOCKS and np.mean(np.array(off) <= most) < ENOUGH:
+            said.append("%s: %d of %d places more than %d pixels off" % (name, sum(v > most for v in off), len(off), most))
+    if ref.shape[1] == bt.LINE_PIXELS:
+        from optiscan.picture import drift
+        ea, eb = (drift._edges(v, 0, len(a), bt.BLOCK) for v in (a, b))
+        for name, side in (("left", 1), ("right", 2)):
+            off = np.abs(ea[:, side] - eb[:, side])
+            off = off[np.isfinite(off)]
+            if len(off) >= MIN_BLOCKS and np.mean(off <= OFF) < ENOUGH:
+                said.append("%s edge of the window up to %.0f pixels off" % (name, off.max()))
+    return "; ".join(said)
+
+
 TAPS = 3  # Lanczos 3 along the holder: six lines
 AT_ONCE = 128  # lines a thread resamples before the next one's turn (about a tenth of a second)
 
 
-def resample(long: np.ndarray, dy: np.ndarray, dx: np.ndarray, n: int) -> tuple:
+def resample(long: np.ndarray, dy: np.ndarray, dx: np.ndarray, n: int, turn: np.ndarray | None = None) -> tuple:
     """(long on the short pass's grid as float32 (n, pixels, 3), valid mask
     (n, pixels)). Along the holder Lanczos 3 over six lines: between two lines
     (the earlier way) lost 5 to 10 % of the film's fine structure above 0.25
     periods per pixel even for passes in one direction (docs/protocol.md, "What
     the join keeps of the grain"). Across, the rounded shift. The lines are made on
-    threads (optiscan/picture/threads.py)."""
+    threads (optiscan/picture/threads.py). `turn` (turned_shifts): dy is that of the middle strip, and so much more
+    for every pixel to the right of it."""
     h, w = long.shape[0], long.shape[1]
     out = np.zeros((n, w, 3), np.float32)
     valid = np.zeros((n, w), bool)
     cols = np.arange(w)
+
+    # the weights of the six lines for a thousand places between two lines
+    x = np.arange(1001)[:, None] / 1000 - np.arange(-TAPS + 1, TAPS + 1)
+    table = np.sinc(x) * np.sinc(x / TAPS)
+    table = (table / table.sum(1, keepdims=True)).astype(np.float32)
+
+    def turned(first: int) -> None:
+        for k in range(first, min(first + AT_ONCE, n)):
+            p = k + dy[k] + turn[k] * (cols - (bt.STRIP.start + bt.STRIP.stop - 1) / 2)
+            i0, src = np.floor(p).astype(int), cols + dx[k]
+            s = np.clip(src, 0, w - 1)
+            wts = table[((p - i0) * 1000).astype(int)]
+            total = np.zeros((w, 3), np.float32)
+            for t in range(2 * TAPS):
+                total += long[np.clip(i0 + t - TAPS + 1, 0, h - 1), s] * wts[:, t, None]
+            ok = (src >= 0) & (src < w) & (i0 - TAPS + 1 >= 0) & (i0 + TAPS < h)
+            out[k][ok], valid[k] = total[ok], ok
 
     def part(first: int) -> None:
         for k in range(first, min(first + AT_ONCE, n)):
@@ -260,7 +382,7 @@ def resample(long: np.ndarray, dy: np.ndarray, dx: np.ndarray, n: int) -> tuple:
             out[k] = np.tensordot(wt, long[taps][:, s].astype(np.float32), axes=1)
             valid[k] = (src >= 0) & (src < w)
 
-    for _ in in_order(part, range(0, n, AT_ONCE)):  # every line stands on its own: no two threads write to one
+    for _ in in_order(part if turn is None else turned, range(0, n, AT_ONCE)):  # every line stands on its own: no two threads write to one
         pass
     return out, valid
 
@@ -529,8 +651,9 @@ def report(entry: dict) -> None:
 
 # ---- one group -------------------------------------------------------------
 
-def join_group(frame, recs: list, log=print) -> tuple:
-    """(merged uint16, entry dict, Joiner) for the passes of one frame."""
+def join_group(frame, recs: list, log=print, whole: bool = False) -> tuple:
+    """(merged uint16, entry dict, Joiner) for the passes of one frame. `whole`: laid by the whole width (turned_shifts), and
+    a pass that does not lie on the reference then is dropped (lay)."""
     ref_rec, others = reference_first(recs)
     ref = raw_of(ref_rec)
     n = ref.shape[0]
@@ -543,9 +666,12 @@ def join_group(frame, recs: list, log=print) -> tuple:
             info["window_pixels"] = r["window"]
         try:
             other = raw_of(r)
-            rows = shift_map(ref, other)
-            dy, dx, good = line_shifts(rows, n)
-            otherr, valid = resample(other, dy, dx, n)
+            if whole:
+                otherr, valid, rows, good = lay(ref, other)
+            else:
+                rows = shift_map(ref, other)
+                dy, dx, good = line_shifts(rows, n)
+                otherr, valid = resample(other, dy, dx, n)
             del other
             fits = [fit_scale(ref, otherr, valid, c) for c in range(3)]
         except MergeError as e:

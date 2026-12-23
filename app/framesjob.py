@@ -19,8 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import frames, framescan, meter, models, session  # noqa: E402
 from optiscan.picture import fill, wide  # noqa: E402
 import jsonfile  # noqa: E402  (app/jsonfile.py)
-from joins import (INFRARED_PART, across_window, anew, cut_windows, infrared_across, infrared_along, infrared_parts, join_frames, join_infrared,  # noqa: E402
-                   join_passes, join_preview, made_at, model_of, own_fills, preview_place, scale_for, station_model, table_level)
+from joins import (INFRARED_PART, across_window, anew, cut_windows, forward_preview, frames_text, infrared_across, infrared_along,  # noqa: E402
+                   infrared_parts, join_frames, join_infrared, join_passes, join_preview, made_at, model_of, own_fills, preview_place,
+                   scale_for, station_model, straight_passes, table_level, told)
 from livepicture import (ALIGN_REACH, ALIGN_ROWS, FINE, FINE_PIXELS, FINE_WIDTH, STRIP_PIXELS, STRIP_WIDTH, film_columns,  # noqa: E402
                          fine_step, strip_step, thin)
 
@@ -45,6 +46,7 @@ class FramesJob:
     kept: np.ndarray | None = None  # its lines
     ahead: object = None  # app/ahead.py: makes the frames while the next ones are scanned
     notes: list = field(default_factory=list)  # what the person should know of this scan, a sentence each
+    swings: bool = False  # a 135i: its holder swings where it turns round (optiscan/picture/drift.py)
 
     def __post_init__(self) -> None:
         # ultra: both rows kept, 7200 along
@@ -341,10 +343,15 @@ def put_together(job: FramesJob, scans: Path) -> dict:
     # (a run from home left open has crossings too)
     seen, placed = preview_lines(scans, job.plan_name) if (job.strip or job.opens) and not job.preview else None, False
     ahead = job.ahead.take() if job.ahead else {}  # the frames made while the scan went on, {place: what is said of each}
+    straight = seen if job.swings and not job.ultra and seen is not None and forward_preview(scans / job.plan_name) else None
+    laid = {} if job.preview or job.ultra else straight_passes(out, job.passes, chosen, straight, set(ahead))
     fills = own_fills(out, job.passes, chosen, width, job.preview, job.ultra, job.across, seen, set(ahead), model)  # before the join removes the passes
     fills.update({n: said["fill"] for n, said in ahead.items() if said["fill"]})
     infrared_parts(out, job.passes, width)  # before the join too: to the join they are crossings
-    joined = join_passes(out, job.passes, len(chosen), job.dpi, width, {n: said["said"] for n, said in ahead.items()})
+    joined = join_passes(out, job.passes, len(chosen), job.dpi, width, {n: said["said"] for n, said in ahead.items()}, laid)
+    job.notes += [text for f, j in zip(chosen, joined) for text in told(f["number"], f["sweep"], j)]
+    if swung := [f["number"] for f, j in zip(chosen, joined) if j.get("straightened")]:
+        job.notes.append(f"Straightened: {frames_text(swung).lower()}.")
     infrared_late = infrared_along(out, len(chosen), width, job.dpi)
     infrared_across(out, len(chosen), width, infrared_late)
     if seen is not None:

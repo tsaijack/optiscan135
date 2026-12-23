@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import sys
+import traceback
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +19,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, frames, framescan, meter, models, scan, session  # noqa: E402
 from optiscan.driver import develop_whole  # noqa: E402
-from optiscan.picture import fill, infrared, negative  # noqa: E402
+from optiscan.picture import drift, fill, infrared, negative  # noqa: E402
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -199,11 +200,82 @@ def own_fills(out: Path, passes: list, chosen: list, width: int, preview: bool, 
     return said
 
 
-def join_passes(out: Path, passes: list, count: int, dpi: int = frames.DPI, width: int = frames.WIDTH, made: dict | None = None) -> list:
+KEEP_VARIABLE = "OPTISCAN_KEEP_PASSES"  # set to 1: the passes of a frame of several are kept as they were read, in KEPT_PASSES
+KEPT_PASSES = "passes-as-read"
+
+
+def keep_passes(out: Path, numbers: list) -> None:
+    """frame-N.raw of `out` for the passes `numbers` under a second name in KEPT_PASSES, with passes.json: tools/merge.py reads
+    that folder. No copy where the disk can link: what is written later (straight passes, frames) are files of their own."""
+    kept = out / KEPT_PASSES
+    kept.mkdir(exist_ok=True)
+    for n in numbers:
+        try:
+            os.link(out / f"frame-{n}.raw", kept / f"frame-{n}.raw")
+        except OSError:
+            shutil.copyfile(out / f"frame-{n}.raw", kept / f"frame-{n}.raw")
+    shutil.copyfile(out / "passes.json", kept / "passes.json")
+
+
+def several(passes: list) -> set:
+    """The frames of `passes` with more than one colour pass."""
+    colour = [p["frame"] for p in passes if not p.get("crossing")]
+    return {f for f in colour if colour.count(f) > 1}
+
+
+def forward_preview(folder: Path) -> bool:
+    """Whether the preview in `folder` was made forward: only then it says where the holder belongs."""
+    return (folder / "pass.raw").is_file() and not jsonfile.read(folder / "pass.json").get("reverse")
+
+
+def straight_passes(out: Path, passes: list, chosen: list, seen, but: set = frozenset()) -> dict:
+    """The passes of `out` at 3600 dpi, and the infrared ones, each straightened by itself where a 135i's holder swung
+    (drift.straighten_pass), before anything is made of them: the colour passes of the frames of several (the only pass
+    of a frame is straightened once it is in pass.raw, where that can be undone: drift.straighten) and every
+    infrared one. {number of the pass: what is said of it}; a fault here costs no scan, the pass counts as not known. `seen`: the preview of the same load, made forward; None, or
+    no cv2: {}. `but`: frames made already (app/ahead.py). A pass that cannot be read is left to the join."""
+    more = several(passes)
+    if os.environ.get(KEEP_VARIABLE) == "1" and (mine := [n for n, p in enumerate(passes, 1) if p["frame"] in more - but
+                                                         and (p.get("infrared") or not p.get("crossing")) and (out / f"frame-{n}.raw").exists()]):
+        try:
+            keep_passes(out, mine)
+        except OSError:
+            traceback.print_exc()  # a full disk: the scan itself goes on
+    if seen is None or drift._cv2() is None:
+        return {}
+    said, gains = {}, {}
+    shape = lambda p: (p["lines"], frames.WIDTH, 3)  # noqa: E731
+    path = lambda n: out / f"frame-{n}.raw"  # noqa: E731
+    whole = [(n, p) for n, p in enumerate(passes, 1) if path(n).exists() and path(n).stat().st_size == p["lines"] * frames.WIDTH * 6 and p["frame"] not in but]
+    for n, p in whole:
+        infra, dpi, f = bool(p.get("infrared")), p.get("dpi", frames.DPI), chosen[p["frame"] - 1]
+        if not (infra and dpi in (1800, 3600) or p["frame"] in more and not p.get("crossing") and dpi == frames.DPI):
+            continue
+        same = [(m, q) for m, q in whole if q["frame"] == p["frame"] and bool(q.get("infrared")) == infra and (infra or not q.get("crossing"))]
+
+        def of_frame() -> np.ndarray:
+            key = p["frame"], infra  # the first asks before a pass of the frame is written anew
+            if key not in gains:
+                gains[key] = drift.pass_gains([np.memmap(path(m), dtype="<u2", mode="r").reshape(shape(q)) for m, q in same], dpi, infra)
+            return gains[key]
+        at = (lambda lines: p["at_line"] * dpi // frames.DPI) if infra else (lambda lines: preview_place(lines, seen, f))
+        try:
+            said[n] = drift.straighten_pass(path(n), shape(p), bool(p.get("reverse")), at, seen, dpi, of_frame, infra)
+        except Exception as e:
+            traceback.print_exc()
+            said[n] = {"state": drift.UNKNOWN, "why": f"{type(e).__name__}: {e}"}
+    return said
+
+
+def join_passes(out: Path, passes: list, count: int, dpi: int = frames.DPI, width: int = frames.WIDTH, made: dict | None = None,
+                laid: dict | None = None) -> list:
     """The passes of `out` (frame-N.raw, N the place in `passes`) made into one file per frame, part-F.raw: the
     only pass of a frame as it is, several joined by tools/merge.py. Returns per frame what the join says: {} for
     one pass, else {"joined": passes used, "noise": {colour: noise of the dense film against the first pass alone}}.
-    `made`: {frame: what this said of it} of the frames whose part-F.raw is there already (app/ahead.py)."""
+    `made`: {frame: what this said of it} of the frames whose part-F.raw is there already (app/ahead.py). `laid`: what
+    straight_passes said of the passes. A pass that could not be told to be straight is not laid over one that is, nor
+    any pass over one it does not lie on: the frame is then made of the others, and "dropped" has the pass and why;
+    "straightened": the most a pass of the frame lay aside, pixels ("infrared_straightened" the same of its infrared one)."""
     sys.path.insert(0, str(ROOT / "tools"))
     try:
         import merge  # numpy; tools/merge.py
@@ -214,13 +286,37 @@ def join_passes(out: Path, passes: list, count: int, dpi: int = frames.DPI, widt
     if dpi == framescan.PREVIEW_DPI:  # a frame is some 450 lines there: the blocks of 3600 dpi would not fit three times
         bt.SKIP_LINES, bt.BLOCK, bt.BLOCK_REACH = PREVIEW_JOIN
     try:
-        return _join_passes(out, passes, count, merge, recs, made or {})
+        return _join_passes(out, passes, count, merge, recs, made or {}, laid or {}, dpi == frames.DPI and width == frames.WIDTH)
     finally:
         bt.SKIP_LINES, bt.BLOCK, bt.BLOCK_REACH = made_for
 
 
-def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: dict) -> list:
-    said = []
+def _group(merge, frame: int, mine: list, laid: dict, whole: bool) -> tuple:
+    """merge.join_group for the passes of a frame that may be laid over each other (join_passes): (merged, entry), all that
+    were left out in entry["dropped"]."""
+    state = lambda r: laid.get(r["number"], {}).get("state")  # noqa: E731
+    # forward the holder runs true: a pass of which nothing is known counts, not one seen to have swung
+    doubtful = [r for r in mine if state(r) == drift.UNKNOWN and (r["backward"] or "across" in laid[r["number"]])]
+    if len(doubtful) == len(mine):
+        doubtful = doubtful[1:]  # never laid over each other: the first, the shortest exposure, in which nothing is cut off
+    out = [{"pass": r["number"], "reason": "not known to be straight: " + laid[r["number"]]["why"]} for r in doubtful]
+    mine = [r for r in mine if r not in doubtful]
+    merged, entry, joiner = merge.join_group(frame, mine, log=lambda text: None, whole=whole)
+    del joiner  # it maps the files of the passes, and Windows removes no mapped file
+    first = next(r for r in mine if r["number"] == entry["reference"]["pass"])
+    if entry["reference_only"] and entry["dropped"] and first["backward"] and state(first) is None and "does not lie" in entry["dropped"][0]["reason"]:
+        # nothing said whether the backward pass is straight, and a forward one does not lie on it: the forward one is taken
+        ahead = [r for r in mine if not r["backward"]]
+        if ahead:
+            out += [{"pass": first["number"], "reason": entry["dropped"][0]["reason"]}]
+            merged, entry, joiner = merge.join_group(frame, ahead, log=lambda text: None, whole=whole)
+            del joiner
+    entry["dropped"] = out + entry["dropped"]
+    return merged, entry
+
+
+def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: dict, laid: dict | None = None, whole: bool = False) -> list:
+    said, laid = [], laid or {}
     recs = [r for r in recs if r["number"] <= len(passes)]  # a file whole_frames could not remove is of no pass
     for frame in range(1, count + 1):
         if frame in made:
@@ -238,19 +334,44 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: d
                 atomic.carry(mine[0]["path"], out / f"part-{frame}.raw")
             said.append({})
             continue
-        merged, entry, joiner = merge.join_group(frame, mine, log=lambda text: None)
-        del joiner  # it maps the files of the passes, and Windows removes no mapped file
+        merged, entry = _group(merge, frame, mine, laid, whole)
         merged.astype("<u2").tofile(out / f"part-{frame}.raw")
         noise = entry["stats"].get("noise", {})
         said.append({"joined": 1 + sum(1 for p in entry["passes"] if p["used"]),
-                     "noise": {c: round(v["ratio"], 3) for c, v in noise.items() if isinstance(v, dict) and v.get("ratio") is not None}})
+                     "noise": {c: round(v["ratio"], 3) for c, v in noise.items() if isinstance(v, dict) and v.get("ratio") is not None},
+                     **({"dropped": [{"pass": passes[d["pass"] - 1].get("pass_of_frame", 0) + 1, "exposure": passes[d["pass"] - 1]["exposure"],
+                                      "reason": d["reason"]} for d in entry["dropped"]]} if entry["dropped"] else {})})
         for r in mine:
             atomic.remove(r["path"])  # the live picture may still have it open: that must not cost the scan
     for r in recs:
         if passes[r["number"] - 1].get("crossing"):
             atomic.remove(r["path"])  # the holder only passed there
             atomic.remove(out / f"frame-{r['number']}-sensor.raw")  # kept by an ultra scan, not of a frame
+    for n, lay in laid.items():
+        infra, one = passes[n - 1].get("infrared"), said[passes[n - 1]["frame"] - 1]
+        if not infra and any(d["pass"] == passes[n - 1]["pass_of_frame"] + 1 for d in one.get("dropped") or []):
+            continue  # nothing of it is in the picture
+        if lay["state"] == drift.STRAIGHTENED:
+            key = "infrared_straightened" if infra else "straightened"
+            said[passes[n - 1]["frame"] - 1] = {**one, key: max(one.get(key, 0), lay["across"], key=abs)}
+        elif infra and "across" in lay and lay["state"] == drift.UNKNOWN:
+            one["infrared_askew"] = lay["across"]
     return said
+
+
+def told(number: int, exposures: list, said: dict) -> list:
+    """What the person should know of how the passes of frame `number` were joined, a sentence each: `said` of join_passes."""
+    out = []
+    left = said.get("dropped") or []
+    if left:
+        which = " and ".join(f"{d['exposure']:g}" for d in left)
+        why = ("it could not be made sure that the holder ran straight in it" if all(d["reason"].startswith("not known") for d in left)
+               else "it did not lie exactly on the others" if len(exposures) - len(left) > 1 else "it did not lie exactly on the other")
+        out.append(f"Frame {number}: the pass at exposure {which} was left out, because {why}. The picture is sharp but has a little more "
+                   "noise; scan the frame again to try once more.")
+    if said.get("infrared_askew"):
+        out.append(f"Frame {number}: the infrared pass lies aslant and could not be straightened, so dust found in it may lie beside the dust of the picture.")
+    return out
 
 
 def join_hand(made: list, dpi: int) -> tuple:

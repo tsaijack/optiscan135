@@ -607,12 +607,15 @@ class Station(LivePicture):
     def _cancelled(self) -> bool:
         return bool(getattr(self._driver, "cancelled", False))
 
+    def _swings(self) -> bool:
+        """Whether the scanner is one whose holder swings where it turns round (optiscan/picture/drift.py)."""
+        with self._lock:
+            return (self._status or {}).get("usb", {}).get("model") == models.OF135I.name
+
     def _straightened(self, out: Path) -> str:
         """A 135i's holder swings where it turns round at the far end: the frames it did that in are straightened (app/strips.py).
         The words for the person, "" when there was nothing to do. The scan is whole without it: a failure here costs none."""
-        with self._lock:
-            model = (self._status or {}).get("usb", {}).get("model")
-        if model != models.OF135I.name:
+        if not self._swings():
             return ""
         try:
             import strips
@@ -1862,7 +1865,7 @@ class Station(LivePicture):
         position = getattr(self._driver, "strip_position", None) or framescan.far_end()
         if not strip and not self._strip_home():
             return
-        job = FramesJob(out, chosen, list(every), mirror, preview, ultra, half, strip, name)
+        job = FramesJob(out, chosen, list(every), mirror, preview, ultra, half, strip, name, swings=self._swings())
         # A 135i: after the exposures of a run of frames one pass more over each by the infrared light alone, at the
         # lines along the person chose (framescan.from_where); its lines become infrared.raw beside pass.raw. Only
         # where the run has the white lines of that light: a run opened by a preview made before the setting was
@@ -1995,8 +1998,8 @@ class Station(LivePicture):
             swung = "" if job.preview or job.ultra else self._straightened(out)
             if swung:  # said to the person only: drift.json keeps it with the scan
                 job.notes.append(swung)
-                with self._lock:
-                    self._notes = list(job.notes)
+            with self._lock:
+                self._notes = list(job.notes)
             numbers = [f["number"] for f in made["frames"]]
             with self._lock:  # from here on the folder is whole, and the next frames may be laid over it
                 if name and (laid_over or not job.preview):

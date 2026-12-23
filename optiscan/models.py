@@ -129,8 +129,8 @@ PROVEN: dict = {
     0x1825: frozenset({"8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home"}),
 }
 # Local addition (Film-scanner, 2026-12-23): proven on another owner's 135i, not yet on the one here. Held back until each ran
-# here with a person beside it; OPTISCAN_TRIAL=reload opens one. A step that ran is taken out of this list.
-HELD: dict = {0x1436: frozenset({"out", "again", "reload", "ultra"})}
+# here with a person beside it; OPTISCAN_TRIAL=again opens one. A step that ran is taken out of this list.
+HELD: dict = {0x1436: frozenset({"out", "again", "ultra"})}  # "reload" ran here on 2026-12-23, three times
 TRIAL_VARIABLE = "OPTISCAN_TRIAL"
 STEP_REFUSED = (
     "this is an %s: `%s` has not run on one yet (docs/plan.md, item 3). It is sent only by a build made for "

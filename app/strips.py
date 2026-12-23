@@ -39,9 +39,11 @@ def listed(scans: Path, entries: list) -> list:
         made = _json(folder / "pass.json")
         numbers = [f["number"] for f in about.get("frames") or [] if isinstance(f, dict) and f.get("number")]
         dpi = made.get("dpi") or about.get("dpi")
+        # those of several passes, straightened before the join (joins.straight_passes): there is nothing to undo
+        by_pass = {f["number"] for f in about.get("frames") or [] if isinstance(f, dict) and f.get("number") and f.get("straightened")}
         out.append({**e, "dpi": dpi, "frames": numbers, "of": about.get("of"), "preview": dpi == 300 and not numbers,
                     "exported": any((folder / "export").glob("*/*")), "edited": (folder / "edit.json").exists(),
-                    "straightened": [f["number"] for f in drift.state(folder)], "picture": int(made_at.stat().st_mtime) if (made_at := picture(folder)) else None})
+                    "straightened": sorted({f["number"] for f in drift.state(folder)} | by_pass), "undo": bool(drift.state(folder)), "picture": int(made_at.stat().st_mtime) if (made_at := picture(folder)) else None})
     used = {e["of"] for e in out if e["of"]}
     for e in out:
         strip = (e["of"] or e["name"], e["dpi"])
