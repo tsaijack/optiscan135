@@ -857,14 +857,11 @@ class Marks:
                 (a, b), (h, w) = (depth.shape[0] // height, depth.shape[1] // width), (height, width)
                 depth = depth[:h * a, :w * b].reshape(h, a, w, b).max(axis=(1, 3))
             self.out.mkdir(exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            Image.fromarray(np.ascontiguousarray(develop.orient(np.asarray(picture), now["mirror"], now["rotation"]))).save(tmp, "JPEG", quality=93)
             about.unlink(missing_ok=True)
-            tmp.replace(path)
-            tmp = path.with_suffix(".npz.tmp")
-            with open(tmp, "wb") as f:
+            with atomic.writing(path) as f:
+                Image.fromarray(np.ascontiguousarray(develop.orient(np.asarray(picture), now["mirror"], now["rotation"]))).save(f, "JPEG", quality=93)
+            with atomic.writing(path.with_suffix(".npz")) as f:
                 np.savez_compressed(f, depth=np.ascontiguousarray(develop.orient(depth, now["mirror"], now["rotation"])))
-            tmp.replace(path.with_suffix(".npz"))
             kept = {"key": key, "grow": irmarks.GROW, "most_grow": irmarks.MOST_GROW, "shown": list(irmarks.SHOWN), "marks": infrared_marks(got.pop("places"), window, dpi, self.scan.width, now["mirror"], now["rotation"]), **got}
             atomic.write(about, json.dumps(kept))
             return kept
@@ -934,6 +931,16 @@ class Marks:
                 self.save()
             return len(found)
 
+    def infrared_unread(self, numbers) -> None:
+        """The pictures of these frames were moved under their marks (strips.py): their infrared is to be read again. What
+        the person set for it stays; reading puts the new marks in the place of the old."""
+        with self.lock:
+            read = [e["infrared"] for e in map(self.entry, numbers) if isinstance(e.get("infrared"), dict)]
+            for done in read:
+                done["window"] = None
+            if read:
+                self.save()
+
     def infrared_redo(self, n: int) -> None:
         """The job of "Redo from infrared": the marks found now, kept for the page to fetch (`redone`). The record
         is not touched: the page puts them in the place of its infrared marks and keeps the lot, so Undo works."""
@@ -967,6 +974,8 @@ class Marks:
             entry["marks"] = marks
             if body.get("anew") is True:  # the page has put marks found now in the place of the old ones
                 entry["infrared_version"] = irmarks.VERSION
+                if not self._infrared_of_cut(n):  # black and white film: "Redo from infrared" is its first reading
+                    entry["infrared"] = {**(entry.get("infrared") or {}), "places": sum(1 for m in marks if m.get("ir")), "window": now["window"]}
             if isinstance(entry.get("infrared"), dict) and "level" in body:  # None: the one that is found
                 entry["infrared"].pop("level", None)
                 if isinstance(body["level"], (int, float)) and 0 < body["level"] < 100:

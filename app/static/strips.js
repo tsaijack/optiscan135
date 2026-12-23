@@ -29,7 +29,7 @@ function card(s) {
   const words = make("span", { className: "strip-words" }, make("b", { textContent: when }), make("span", { textContent: frames(s) }),
     make("span", { className: "strip-more", textContent: more.filter(Boolean).join(" · ") }));
   const view = make("span", { className: "strip-view" });
-  if (s.picture) view.append(make("img", { src: `/api/strips/picture.jpg?name=${encodeURIComponent(s.name)}`, alt: "", loading: "lazy" }));
+  if (s.picture) view.append(make("img", { src: `/api/strips/picture.jpg?name=${encodeURIComponent(s.name)}&at=${s.picture}`, alt: "", loading: "lazy" }));
   const b = make("button", { className: "strip-card", title: mine ? "This strip is open: Cut, Edit and Export work on it" : `Open this strip (${s.name})` }, view, words);
   b.classList.toggle("on", mine);
   b.disabled = !mine && (busy || working);

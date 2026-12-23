@@ -41,7 +41,7 @@ def listed(scans: Path, entries: list) -> list:
         dpi = made.get("dpi") or about.get("dpi")
         out.append({**e, "dpi": dpi, "frames": numbers, "of": about.get("of"), "preview": dpi == 300 and not numbers,
                     "exported": any((folder / "export").glob("*/*")), "edited": (folder / "edit.json").exists(),
-                    "straightened": [f["number"] for f in drift.state(folder)], "picture": picture(folder) is not None})
+                    "straightened": [f["number"] for f in drift.state(folder)], "picture": int(made_at.stat().st_mtime) if (made_at := picture(folder)) else None})
     used = {e["of"] for e in out if e["of"]}
     for e in out:
         strip = (e["of"] or e["name"], e["dpi"])
@@ -56,16 +56,23 @@ def straightened(folder: Path, numbers=None) -> str:
     return "" if not done else "Straightened: frame " + ", ".join(str(f["number"]) for f in done) + "."
 
 
-def _marked(folder: Path, numbers: list) -> list:
-    """The frames among `numbers` with dust marked: their marks lie where the picture was."""
+def in_use(scan) -> bool:
+    """Whether an export or a dust job reads the scan: neither its pass nor what its colours start from may change under it."""
+    marks = getattr(scan, "dust_marks", None)
+    return scan.export_lock.locked() or (marks is not None and (marks.job["running"] or marks.mending.locked()))
+
+
+def _marked(folder: Path, places: dict) -> list:
+    """The frames in `places` ({number on the film: place in the scan}) with dust marked: their marks lie where the picture
+    was. marks.json goes by the place."""
     marks = _json(folder / "dust-marks" / "marks.json").get("frames") or {}
-    return [n for n in numbers if isinstance(marks.get(str(n)), dict) and marks[str(n)].get("marks")]
+    return [n for n, i in places.items() if isinstance(marks.get(str(i)), dict) and marks[str(i)].get("marks")]
 
 
 def _forget_pictures(folder: Path) -> None:
     for p in (folder / "app-cache").glob("*"):
         if p.is_file() and CACHED.fullmatch(p.name):
-            atomic.remove(p, 1.0)
+            atomic.remove(p)
 
 
 def route(handler, method: str, parts: list, query: dict, scan, scans: Path, entries, reopen) -> None:
@@ -84,11 +91,21 @@ def route(handler, method: str, parts: list, query: dict, scan, scans: Path, ent
             return handler.json({"error": "Open the scan first."}, 409)
         if not scan.ready:
             return handler.json({"error": "The scan is still being opened."}, 409)
-        if handler.station.snapshot().get("busy") or scan.export_state.get("running"):
-            return handler.json({"error": "Busy: when the scan or the export is done."}, 409)
+        if handler.station.snapshot().get("busy"):
+            return handler.json({"error": "Busy: when the scan is done."}, 409)
         if not _busy.acquire(blocking=False):
             return handler.json({"error": "Already at work."}, 409)
+        if not handler.cut_lock.acquire(blocking=False):  # the scan is being opened anew after a cut
+            _busy.release()
+            return handler.json({"error": "Busy: when the cut is done."}, 409)
+        scan.straightening = True  # before the question: no dust job begins from here on (server.py)
+        exporting = scan.export_lock.acquire(blocking=False)
         try:
+            marks = getattr(scan, "dust_marks", None)
+            if not exporting or (marks is not None and (marks.job["running"] or marks.mending.locked())):
+                return handler.json({"error": "Busy: when the export or the dust repair is done."}, 409)
+            if handler.scan is not scan:
+                return handler.json({"error": "Another scan was opened."}, 409)
             scan.settled()
             scan.kept.wait(20)  # its own cache files are written before they are taken away
             try:
@@ -96,11 +113,19 @@ def route(handler, method: str, parts: list, query: dict, scan, scans: Path, ent
             except (OSError, ValueError) as e:
                 return handler.json({"error": f"Not done: {e}"}, 500)
             numbers = [f["number"] for f in done]
+            places = {n: i for i, n in enumerate(scan.labels, 1) if n in numbers}
             if done:
+                import dust
                 scan.dropped = True
+                dust.marks_of(scan).infrared_unread(places.values())
                 _forget_pictures(scan.dir)
-                reopen(scan)
-            return handler.json({"frames": numbers, "marked": _marked(scan.dir, numbers)})
+                if handler.scan is scan:  # not when the person opened another meanwhile
+                    reopen(scan)
+            return handler.json({"frames": numbers, "marked": _marked(scan.dir, places)})
         finally:
+            scan.straightening = False
+            if exporting:
+                scan.export_lock.release()
+            handler.cut_lock.release()
             _busy.release()
     return handler.json({"error": "not found"}, 404)

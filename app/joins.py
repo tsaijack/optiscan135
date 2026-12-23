@@ -232,9 +232,9 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: d
                 lines = np.fromfile(mine[0]["path"], dtype="u1").reshape(-1, size)
                 np.ascontiguousarray(lines[::-1]).tofile(out / f"part-{frame}.raw")  # tofile writes an array that is not in one piece value by value: 15 times as long
                 del lines
-                mine[0]["path"].unlink()
+                atomic.remove(mine[0]["path"])
             else:
-                mine[0]["path"].rename(out / f"part-{frame}.raw")
+                atomic.move(mine[0]["path"], out / f"part-{frame}.raw")
             said.append({})
             continue
         merged, entry, joiner = merge.join_group(frame, mine, log=lambda text: None)
@@ -244,7 +244,7 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: d
         said.append({"joined": 1 + sum(1 for p in entry["passes"] if p["used"]),
                      "noise": {c: round(v["ratio"], 3) for c, v in noise.items() if isinstance(v, dict) and v.get("ratio") is not None}})
         for r in mine:
-            r["path"].unlink()
+            atomic.remove(r["path"])  # the live picture may still have it open: that must not cost the scan
     for r in recs:
         if passes[r["number"] - 1].get("crossing"):
             r["path"].unlink(missing_ok=True)  # the holder only passed there
@@ -358,7 +358,7 @@ def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int =
                 dst.seek((first + lo) * size)
                 dst.write(block[lo:hi].tobytes())
             if n in parts:
-                parts[n].unlink()
+                atomic.remove(parts[n])
     return True
 
 
@@ -385,7 +385,7 @@ def join_frames(out: Path, chosen: list, dpi: int = frames.DPI, width: int = fra
     atomic.write(out / CUT_FILE, json.dumps({"windows": [f["window"] for f in chosen]}))
     write_width(out, width, dpi)
     for n in range(1, len(chosen) + 1):
-        (out / f"part-{n}.raw").unlink()
+        atomic.remove(out / f"part-{n}.raw")
 
 
 def late_lines(part, before, at: int, reach: int = PLACE_REACH) -> int:
@@ -604,8 +604,10 @@ def carry_settings(base: Path, out: Path, was: list, now: list, again=()) -> Non
     except (OSError, ValueError, AttributeError, KeyError, TypeError):
         pass
     try:  # local addition: the start of the colours the filters were set on (app/server.py, Scan.set_own_line)
-        atomic.write(out / "film-line.json", json.dumps({"own": json.loads((base / "film-line.json").read_text())["own"]}))
-    except (OSError, ValueError, KeyError, TypeError):
+        line = json.loads((base / "film-line.json").read_text())
+        packs = {str(place[was[int(i) - 1]]): v for i, v in (line.get("cmy") or {}).items() if 0 < int(i) <= len(was) and was[int(i) - 1] in place}
+        atomic.write(out / "film-line.json", json.dumps({"own": line["own"], **({"cmy": packs} if packs else {})}))
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
         pass
     for file, key in (("edit.json", "frames"), ("turns.json", None)):
         try:
@@ -660,7 +662,7 @@ def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = 
     atomic.write(out / CUT_FILE, json.dumps({"windows": windows}))
     write_width(out, width, dpi)
     for n in range(1, len(chosen) + 1):
-        (out / f"part-{n}.raw").unlink()
+        atomic.remove(out / f"part-{n}.raw")
     return late
 
 

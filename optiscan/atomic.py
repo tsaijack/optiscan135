@@ -19,7 +19,7 @@ def _beside(path: Path) -> Path:
     return path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
 
 
-def _replace(tmp: Path, path: Path, seconds: float = 2.0) -> None:
+def move(tmp: Path, path: Path, seconds: float = 2.0) -> None:
     """`tmp` renamed to `path`. Windows refuses while another thread or a virus scanner has `path` open: tried again
     for `seconds`, then the refusal is raised."""
     end = time.monotonic() + seconds
@@ -39,7 +39,7 @@ def remove(path: Path, seconds: float = 5.0) -> bool:
     end = time.monotonic() + seconds
     while True:
         try:
-            Path(path).unlink()
+            Path(path).unlink(missing_ok=True)
             return True
         except PermissionError as e:
             if sys.platform != "win32":
@@ -58,7 +58,7 @@ def writing(path: Path, mode: str = "wb"):
     try:
         with open(tmp, mode) as fh:
             yield fh
-        _replace(tmp, path)
+        move(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

@@ -390,7 +390,7 @@ class Scan(Exports):
                 aside = edit.with_name(f"edit-unreadable-{int(time.time())}.json")
                 edit.rename(aside)
                 print(f"{directory.name}: edit.json cannot be read ({e}); kept as {aside.name}", file=sys.stderr)
-        self.own = self._own_line().get("own", True)  # local addition: the colours start from the film's own grey line (develop.own_line)
+        self.own = not self.by_hand and self._own_line().get("own", True)  # local addition: the colours start from the film's own grey line (develop.own_line)
 
     def _own_line(self) -> dict:
         """film-line.json of the scan: {"own": bool, "cmy": the filter packs of the frames under the other choice}. Without it:
@@ -404,7 +404,7 @@ class Scan(Exports):
         """The other start for the colours. The filter packs belong to the start they were set on: they are put by, and those
         set on the other one come back (none the first time). True when it changed: the scan has to be opened anew."""
         with self.lock:
-            if own == self.own:
+            if own == self.own or self.by_hand:  # a film fed by hand always starts from the standard line (_hand_numbers)
                 return False
             before = self._own_line().get("cmy") or {}
             packs = {n: s["cmy"] for n, s in self.edits.items() if isinstance(s, dict) and any(s.get("cmy") or [])}
@@ -729,7 +729,7 @@ class Scan(Exports):
         except OSError:
             return out
         for path in sorted(self.cache.glob(f"meta-{side}*.json")):
-            tag = path.stem[5:].removesuffix("-pos")
+            tag = path.stem[5:].removesuffix("-pos").removesuffix("-own")  # as ktag() ends
             m = re.fullmatch(r"[mp]((?:-c[0-9a-f]{8})?(?:-\d+i?v\d+)?)(-w[0-9a-f]{8})?(-h.+)?", tag)
             if not m or m.group(1) != self.ckey_columns:
                 continue
@@ -1225,7 +1225,7 @@ class Scan(Exports):
         (densest place, base, exposure) to two significant digits, so that a cut moved a little keeps the picture and
         numbers of another kind make it again."""
         n = self.numbers
-        words = [CACHE_VERSION, self.film == "positive"] + [float(f"{float(v):.2g}") for v in [*n.get("low", []), *n.get("high", []), n.get("exposure", 0.0)]]
+        words = [CACHE_VERSION, self.film == "positive", *(["own"] if self.own else [])] + [float(f"{float(v):.2g}") for v in [*n.get("low", []), *n.get("high", []), n.get("exposure", 0.0)]]
         return "%08x" % zlib.crc32(json.dumps(words).encode())
 
     # ---- queries ----

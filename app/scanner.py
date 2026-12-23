@@ -1993,6 +1993,8 @@ class Station(LivePicture):
             swung = "" if job.preview or job.ultra else self._straightened(out)
             if swung:  # said to the person only: drift.json keeps it with the scan
                 job.notes.append(swung)
+                with self._lock:
+                    self._notes = list(job.notes)
             numbers = [f["number"] for f in made["frames"]]
             with self._lock:  # from here on the folder is whole, and the next frames may be laid over it
                 if name and (laid_over or not job.preview):

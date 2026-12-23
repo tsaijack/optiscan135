@@ -189,6 +189,12 @@ class Handler(BaseHTTPRequestHandler):
         if parts[1:] == ["raw", "crop.jpg"] and method == "GET":
             return self.raw_crop(query)
         if parts[1:2] == ["dust"]:
+            scan = self.scan
+            if scan is not None and method in ("PUT", "POST"):
+                if query.get("scan", scan.dir.name) != scan.dir.name:  # marks made on the scan that was open before
+                    return self.json({"error": f"another scan is open: {scan.dir.name}"}, 409)
+                if method == "POST" and getattr(scan, "straightening", False):
+                    return self.json({"error": "The strip is being straightened."}, 409)
             return dust.route(self, method, parts[2:], self.scan)
         answer = PROGRAM.get((method, *parts[1:]))
         return answer(self, query) if answer else self.scan_route(method, parts, query)
@@ -261,15 +267,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def film_line(self, query: dict):
         """Which grey line the colours start from: the film's own or the standard one. Local addition: Scan.set_own_line."""
-        own, scan = self.body().get("own") is True, self.scan
-        if scan is None or not scan.ready:
-            return self.json({"error": "Open a scan first."}, 409)
-        if scan.export_state.get("running"):
-            return self.json({"error": "An export is running."}, 409)
-        anew = scan.set_own_line(own)
-        if anew:
-            Handler.scan = Scan(scan.dir, scan.mirror)
-            threading.Thread(target=Handler.scan.load, daemon=True).start()
+        own = self.body().get("own") is True
+        with Handler.cut_lock:  # as cut_route: from the scan in force, and nothing reads it meanwhile
+            scan = Handler.scan
+            if scan is None or not scan.ready:
+                return self.json({"error": "Open a scan first."}, 409)
+            if query.get("scan", scan.dir.name) != scan.dir.name:
+                return self.json({"error": f"another scan is open: {scan.dir.name}"}, 409)
+            if strips.in_use(scan):
+                return self.json({"error": "An export or a dust repair is running."}, 409)
+            scan.settled()  # the turns of a scan just opened are written first
+            anew = scan.set_own_line(own)
+            if anew:
+                self.recut(scan)
         return self.json({"anew": anew})
 
     # ---- what it asks of the scan open ----

@@ -236,7 +236,7 @@ def straighten(folder: Path, numbers=None) -> list:
     """Straightens what `measure` finds in the scan and returns it in short: [{"number", "first", "last", "across"
     (the most, in pixels), "matched"}]. A scan that was straightened already is left alone ([])."""
     folder = Path(folder)
-    if (folder / KEPT).exists():
+    if state(folder):
         return []
     found = measure(folder, numbers)
     if not found:
@@ -282,6 +282,6 @@ def undo(folder: Path) -> list:
     if at != len(kept):
         raise ValueError(f"{KEPT} does not fit {FILE}: nothing was changed")
     _put(folder, parts)
+    atomic.remove(folder / FILE)  # first: without it the scan counts as not straightened, whatever becomes of the other
     atomic.remove(folder / KEPT)
-    atomic.remove(folder / FILE)
     return was

@@ -130,7 +130,7 @@ def develop_whole(out: Path) -> list:
         wide.develop(out, report=lambda text: None, sensor=source.name, out=path.name, exposure=p["exposure"], average=average,
                      reverse=bool(p.get("reverse")), dpi=p.get("dpi"))
         if average:
-            source.unlink()
+            atomic.remove(source)
     return whole
 
 
@@ -877,7 +877,7 @@ class Driver:
             self._emit("scan", "develop")
             with developing():
                 raw = self._develop_preview(out, run, preview)
-                (out / "sensor.raw").unlink()
+                atomic.remove(out / "sensor.raw")  # a file too many must not cost the preview
                 if back:
                     whole_pass(raw, preview)
             self._emit("scan", "done")
@@ -1018,7 +1018,7 @@ class Driver:
             wide.develop(out, report=lambda text: None, sensor=source.name, out=path.name, exposure=p["exposure"], average=average,
                          reverse=bool(p.get("reverse")), dpi=p.get("dpi"))
             if average:
-                source.unlink()
+                atomic.remove(source)
         return made
 
     @staticmethod

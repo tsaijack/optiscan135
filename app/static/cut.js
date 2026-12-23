@@ -396,5 +396,6 @@ $("cut-reset").onclick = async () => {
   edited = false; auto = null; selected = -1;
   setBoxes(cut.windows);
   $("cut-note").textContent = "";
+  showTrim(null); sayUncropped(true);
   inPlace();
 };

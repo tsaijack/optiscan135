@@ -63,12 +63,15 @@ function setFilm(to) {
 }
 // Where the colours start: the film's own grey line or a fresh film's (Scan.set_own_line on the server). Local addition.
 function showFilmLine() {
-  $("film-line").hidden = film !== "colour" || !state.scan;
+  $("film-line").hidden = film !== "colour" || !state.scan || state.scan.by_hand === true;
   document.querySelectorAll("#film-line button").forEach((b) => b.classList.toggle("on", !!state.scan && (b.dataset.own === "1") === (state.scan.own === true)));
 }
-document.querySelectorAll("#film-line button").forEach((b) => b.addEventListener("click", () => {
-  if (!state.scan?.ready || (b.dataset.own === "1") === (state.scan.own === true)) return;
-  fetch("/api/film-line", { method: "POST", body: JSON.stringify({ own: b.dataset.own === "1" }) })
+document.querySelectorAll("#film-line button").forEach((b) => b.addEventListener("click", async () => {
+  if (between || !state.scan?.ready || (b.dataset.own === "1") === (state.scan.own === true)) return;
+  const name = state.scan.name;
+  await window.optiscanSave();  // the filters set just now belong to the start they were set on
+  if (between || state.scan?.name !== name) return;
+  fetch(`/api/film-line?scan=${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify({ own: b.dataset.own === "1" }) })
     .then((r) => r.json()).then((said) => { if (said.error) $("message").textContent = said.error; else if (said.anew) location.reload(); })
     .catch(() => { $("message").textContent = "The server did not take the start of the colours"; });
 }));

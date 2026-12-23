@@ -157,6 +157,7 @@ const IR_MOST = 40, levelNow = () => level ?? irFound?.level, shownMarks = () =>
 // A repair works on one frame: the marks of the others can be changed while "Repair all" goes through the film.
 const running = () => !!job && job.running, busyHere = () => running() && (!job.batch || job.frame == frame);
 const get = async path => (await fetch(API + path)).json();
+const ofScan = () => '?scan=' + encodeURIComponent(info.name);  // with all that is written: the editor may have opened another scan since
 
 // ---- where the frame was repaired: a line around every place, a few pixels of the screen away from it (local addition) ----
 // The editor gives the lines for some distances (dust.OUTLINES); the one that is far enough at this zoom is drawn, so the line is as
@@ -328,12 +329,12 @@ function near(m, x, y, d) { const p = m.points;
     const vx = b[0] - a[0], vy = b[1] - a[1], l = vx * vx + vy * vy, t = l ? Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / l)) : 0;
     if (Math.hypot(x - a[0] - t * vx, y - a[1] - t * vy) <= d + m.r) return true; }
   return false; }
-let history = [];
+let history = [], openedKey = 0;  // openedKey: what the frame on the page was developed under (info.keys goes on while the page is hidden)
 function change(m, k, v) { history.push([marks, checked, review, level, grow]); if (history.length > 200) history.shift();
   marks = m; if (k) checked = k; if (v) review = v; save(); draw(); }
 let unsaved = '';  // what the page says while the marks on it are not the marks the editor keeps
 async function save() { saving++; irMask = null; draw(); const n = frame, m = marks.length, k = checked.length;  // of this frame: another may be open when the answer comes
-  const r = await fetch(API + 'marks/' + n, { method: 'PUT', body: JSON.stringify({ marks, checked, review, level, grow, read: irRead, ...(irAnew ? { anew: true } : {}) }) }).catch(() => null);  // null: no answer at all
+  const r = await fetch(API + 'marks/' + n + ofScan(), { method: 'PUT', body: JSON.stringify({ marks, checked, review, level, grow, read: irRead, ...(irAnew ? { anew: true } : {}) }) }).catch(() => null);  // null: no answer at all
   saving--; const ok = !!r && r.ok, said = unsaved;
   if (ok && n == frame && !saving) showMask();
   if (ok && !saving) told();
@@ -370,7 +371,7 @@ async function open(n) { const turn = ++opening; openedAt = performance.now(); s
   frameSize = info.sizes?.[n] || null; placed = failed = false; mended = []; mendedOf = 0; back = null;
   try { const v = JSON.parse(sessionStorage.getItem(VIEW)); if (v && v.name == info.name && v.frame == n && v.key && v.key == info.keys?.[n]) back = v; } catch { /* the view starts over */ }
   cards(); show();
-  const key = info.keys?.[n] || 0, card = $('cards').children[n - 1]?.firstChild;
+  const key = openedKey = info.keys?.[n] || 0, card = $('cards').children[n - 1]?.firstChild;
   if (frameSize && card?.complete && card.naturalWidth && Math.abs(card.naturalWidth / card.naturalHeight / (frameSize[0] / frameSize[1]) - 1) < .02) { rough = card; place(); }  // no empty moment between two frames
   // At once: the frame as Edit shows it, small. The same cut and turn, so it lies where the developed frame will (checked by its shape).
   // First the picture of its card (there in no time), then a wider one (a second), each only if nothing better is shown yet.
@@ -396,7 +397,7 @@ function take(kept) { marks = kept.marks; checked = kept.checked; review = kept.
 async function read(all) { if (running() || asking || (!all && irRead !== false)) return;
   const n = frame; asking = true; $('ir-read').disabled = $('ir-read-all').disabled = true;
   while (saving) await wait(50);
-  const a = await fetch(API + (all ? 'read' : 'read/' + n), { method: 'POST' }).then(r => r.json()).catch(() => ({ error: 'The editor did not answer.' })); asking = false;
+  const a = await fetch(API + (all ? 'read' : 'read/' + n) + ofScan(), { method: 'POST' }).then(r => r.json()).catch(() => ({ error: 'The editor did not answer.' })); asking = false;
   if (a.error) { note = a.error; draw(); return; }
   note = ''; job = { what: 'read', frame: all ? 0 : n, running: true, step: '', batch: null, got: performance.now() }; draw();
   follow(false); }
@@ -441,13 +442,14 @@ function aboutInfrared(inIr) { if (!irFound) return; const l = trial ? trial.lev
     + (irFound.place ? '' : ' Too little dust to lay the infrared on the frame: it may lie a little off.') + (inIr ? under : ''); }
 async function redoInfrared() { if (!picture || busyHere()) return;
   if (irFound) { const all = irFound.marks.filter(m => m.d >= levelNow()); note = `${all.length} marks from the infrared picture.`; irOld = false; irAnew = true; change(marks.filter(m => !m.ir).concat(all)); return; }
-  const n = frame, a = await (await fetch(API + 'infrared/' + n, { method: 'POST' })).json(); if (a.error) { note = a.error; draw(); return; }
+  const n = frame, a = await (await fetch(API + 'infrared/' + n + ofScan(), { method: 'POST' })).json(); if (a.error) { note = a.error; draw(); return; }
   note = ''; job = { what: 'infrared', running: true, done: 0, total: 0 }; draw();
   while (job.running) { await new Promise(f => setTimeout(f, 400)); job = await get('repair'); draw(); }
   if (job.error) { note = 'The infrared picture could not be read: ' + job.error; draw(); return; }
   const turn = opening; if (frame != n) return;
   const got = await get('infrared/' + n); if (turn != opening) return; if (got.error) { note = got.error; draw(); return; }
-  note = `${got.marks.length} marks from the infrared picture.`; change(marks.filter(m => !m.ir).concat(got.marks)); }
+  irAnew = got.marks.some(m => m.d != null); note = `${got.marks.length} marks from the infrared picture.`; change(marks.filter(m => !m.ir).concat(got.marks));
+  if (irAnew) { while (saving) await wait(50); if (turn == opening) { irRead = true; openInfrared(n, turn); } } }
 
 // ---- the repair ----
 const wait = ms => new Promise(f => setTimeout(f, ms));
@@ -455,7 +457,7 @@ let asking = false, following = false;
 async function repair(all) { if (running() || asking) return; if (!all && !marks.length) { note = irRead === false ? 'Nothing is marked in this frame: read its infrared first, or mark the dust by hand.' : 'Nothing is marked in this frame.'; draw(); return; }
   const n = frame; asking = true; $('repair').disabled = $('repair-all').disabled = true;  // before the answer: a second press starts nothing
   while (saving) await wait(50);  // the marks as they are on the page
-  const a = await fetch(API + (all ? 'repair' : 'repair/' + n), { method: 'POST' }).then(r => r.json()).catch(() => ({ error: 'The editor did not answer.' })); asking = false;
+  const a = await fetch(API + (all ? 'repair' : 'repair/' + n) + ofScan(), { method: 'POST' }).then(r => r.json()).catch(() => ({ error: 'The editor did not answer.' })); asking = false;
   if (a.error) { note = a.error; draw(); return; }
   note = ''; job = { what: 'repair', frame: all ? 0 : n, running: true, done: 0, total: 0, step: '', batch: null, got: performance.now() }; mended = []; mendedOf = 0; draw();
   follow(!all); }
@@ -466,24 +468,25 @@ async function stop() { if (!running()) return; job.stopping = true; tick();
 // opened (another window was looked at meanwhile). `check`: started here for this frame, which is then shown to check.
 async function follow(check) { if (following) return; following = true;
   const clock = setInterval(tick, 100), begun = opening, ended = () => job.batch ? [...job.batch.read.map(k => 'read ' + k), ...job.batch.repaired.concat(job.batch.unmarked, job.batch.failed.map(f => f.frame)).map(k => 'done ' + k)] : [];
+  const stamp = Date.now();  // the pieces of the repair before have the same names
   let seen = new Set(ended());
   while (true) { const now = await get('repair').catch(() => null);
     if (now) { const asked = running() && job.stopping; job = now; job.got = performance.now(); if (asked && job.running) job.stopping = true;
       const n = job.frame, there = frame == n && job.what == 'repair' && job.running;
       if (there && mendedOf != n) { mended = []; mendedOf = n; mendedMarks = new Set(marks); }
       if (there) (job.boxes || []).forEach((box, i) => { if (mended[i]) return;  // what a piece put in, as soon as it is there
-        const q = mended[i] = { box, img: null }; load(`${API}piece/${n}.${i + 1}.png`).then(img => { q.img = img; soon(); }).catch(() => {}); });
+        const q = mended[i] = { box, img: null }; load(`${API}piece/${n}.${i + 1}.png?${stamp}`).then(img => { q.img = img; soon(); }).catch(() => {}); });
       const fresh = ended().filter(k => !seen.has(k));  // frames "Repair all" has ended with since the last answer
       if (fresh.length) { seen = new Set(ended()); await told();
         if (fresh.includes('read ' + frame)) await showRead().catch(() => {});
         if (fresh.includes('done ' + frame)) { if (job.batch.repaired.includes(frame)) await showRepaired(frame).catch(() => {}); if (job.frame != frame || !job.running) { mended = []; mendedOf = 0; } } }
       draw(); if (!job.running) break; }
     await wait(400); }
-  clearInterval(clock); following = false; const n = job.frame;
-  if (job.what == 'read' && !job.batch) { await told(); if (job.error) note = 'The infrared picture could not be read: ' + job.error; else if (frame == n) await showRead().catch(() => {}); }
-  if (job.what != 'repair') { draw(); return; }
-  if (job.error || job.stopped) { mended = []; mendedOf = 0; if (job.error) note = 'The repair failed: ' + job.error; else if (!job.batch) note = `Stopped: frame ${lab(n)} is as it was before.`; draw(); return; }
-  if (job.batch) { mended = []; mendedOf = 0; draw(); return; }
+  clearInterval(clock); following = false; const end = job, n = end.frame;  // another may be started while this one is shown
+  if (end.what == 'read' && !end.batch) { await told(); if (end.error) note = 'The infrared picture could not be read: ' + end.error; else if (frame == n) await showRead().catch(() => {}); }
+  if (end.what != 'repair') { draw(); return; }
+  if (end.error || end.stopped) { mended = []; mendedOf = 0; if (end.error) note = 'The repair failed: ' + end.error; else if (!end.batch) note = `Stopped: frame ${lab(n)} is as it was before.`; draw(); return; }
+  if (end.batch) { mended = []; mendedOf = 0; draw(); return; }
   await told();
   if (frame != n) return;  // another frame was opened meanwhile: the opening of this one shows the repair
   if (!await showRepaired(n) || !check || opening != begun) return;
@@ -534,6 +537,8 @@ $('undo').onclick = undo; $('repair').onclick = () => repair(false); $('repair-a
 document.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => setView(b.dataset.ir == '1'));
 $('ir-level').oninput = () => { if (!irFound || !picture || busyHere()) return; const to = +toLevel(+$('ir-level').value).toFixed(1); trial = { level: to, marks: atLevel(to) }; soon(); };
 $('ir-level').onchange = () => { if (irFound) setLevel(+toLevel(+$('ir-level').value).toFixed(1), true); };
+// let go where it was taken up: there is no change to tell of, and the trial ends
+$('ir-level').onpointerup = $('ir-level').onpointercancel = $('ir-level').onblur = () => setTimeout(() => { if (trial) { trial = null; showLevel(); draw(); } }, 0);
 $('ir-grow').oninput = () => { $('ir-pixels').textContent = $('ir-grow').value + ' px'; };
 $('ir-grow').onchange = () => setGrow(+$('ir-grow').value);
 $('ir-auto').onclick = () => { if (irFound) setLevel(irFound.level, false); };
@@ -559,7 +564,7 @@ onresize = resize;
 // False: another scan or another count of frames, the page is loaded anew.
 window.dustShown = async n => { const now = await get('info');
   if (now.error || !info || info.error || now.name != info.name || now.frames != info.frames) return false;
-  const kept = n == frame && !failed && now.keys?.[n] == info.keys?.[n]; info = now; cards();
+  const kept = n == frame && !failed && (now.keys?.[n] || 0) == openedKey; info = now; cards();
   if (kept) resize(); else { resize(); open(n); }
   return true; };
 (async () => { info = await get('info');
