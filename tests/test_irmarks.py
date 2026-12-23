@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -51,6 +52,23 @@ class Look(unittest.TestCase):
         for y, x in at:
             self.assertLess(np.hypot(found[:, 0] - (x - WINDOW[2]), found[:, 1] - (y - WINDOW[0])).min(), 3)
         self.assertLess(len(found), len(at) * 1.1)  # and hardly anything else, at 1.9 % of noise
+
+    def test_an_infrared_that_wanders_further_than_the_specks_are_looked_for_is_followed(self):
+        """Local addition (2026-12-24): 11 lines at the end of the frame, as after a swing. One look finds those that lie within
+        NEAR, and leaves the rest beside the dust."""
+        data, ir, at = film(specks=260)
+        y = np.arange(len(ir))
+        late = np.rint(np.interp(y, (0, 900, 1300, len(ir)), (0, 0, 11, 11))).astype(int)
+        ir = ir[np.clip(y - late, 0, None)]
+        beside = {}
+        for again in (0, irmarks.AGAIN):
+            with mock.patch.object(irmarks, "AGAIN", again):
+                got = irmarks.look(data, ir, WINDOW, 3600, SHIFT)
+            found = np.array([s["points"][0] for s in got["places"] if s["d"] >= got["level"]])
+            off = [np.hypot(found[:, 0] - (x - WINDOW[2]), found[:, 1] - (y - WINDOW[0])).min() for y, x in at if y > 1000]
+            beside[again] = np.mean(np.array(off) > 3)
+        self.assertGreater(beside[0], 0.5)
+        self.assertLess(beside[irmarks.AGAIN], 0.2)
 
     def test_noise_alone_gives_no_place_to_lie_and_next_to_no_marks(self):
         data, ir, _ = film(specks=0, noise=0.019)

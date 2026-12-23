@@ -258,7 +258,9 @@ def straight_passes(out: Path, passes: list, chosen: list, seen, but: set = froz
             if key not in gains:
                 gains[key] = drift.pass_gains([np.memmap(path(m), dtype="<u2", mode="r").reshape(shape(q)) for m, q in same], dpi, infra)
             return gains[key]
-        at = (lambda lines: p["at_line"] * dpi // frames.DPI) if infra else (lambda lines: preview_place(lines, seen, f))
+        # in the lines of the preview: a frame's cut lies that many lines after its window there (preview_place)
+        off = f["cut"][0] - f["window"][0] if f.get("cut") else 0
+        at = (lambda lines: (p["at_line"] - off) * dpi // frames.DPI) if infra else (lambda lines: preview_place(lines, seen, f) - off)
         try:
             said[n] = drift.straighten_pass(path(n), shape(p), bool(p.get("reverse")), at, seen, dpi, of_frame, infra)
         except Exception as e:
@@ -301,7 +303,11 @@ def _group(merge, frame: int, mine: list, laid: dict, whole: bool) -> tuple:
         doubtful = doubtful[1:]  # never laid over each other: the first, the shortest exposure, in which nothing is cut off
     out = [{"pass": r["number"], "reason": "not known to be straight: " + laid[r["number"]]["why"]} for r in doubtful]
     mine = [r for r in mine if r not in doubtful]
-    merged, entry, joiner = merge.join_group(frame, mine, log=lambda text: None, whole=whole)
+    # a pass written anew is as straight as it could be measured; the picture lies on the lines of one that needed nothing, if there is one
+    sound = [r for r in mine if state(r) == drift.STRAIGHT]
+    lines_of = (min(sound, key=lambda r: (r["backward"], r["exposure"]))["number"]
+                if whole and sound and state(merge.reference_first(mine)[0]) == drift.STRAIGHTENED else None)
+    merged, entry, joiner = merge.join_group(frame, mine, log=lambda text: None, whole=whole, lines_of=lines_of)
     del joiner  # it maps the files of the passes, and Windows removes no mapped file
     first = next(r for r in mine if r["number"] == entry["reference"]["pass"])
     if entry["reference_only"] and entry["dropped"] and first["backward"] and state(first) is None and "does not lie" in entry["dropped"][0]["reason"]:
@@ -423,9 +429,16 @@ def infrared_parts(out: Path, passes: list, width: int) -> None:
         one.tofile(out / (INFRARED_PART % p["frame"]))
 
 
-def infrared_along(out: Path, count: int, width: int, dpi: int = frames.DPI) -> dict:
+INFRARED_BENT = 4.0  # lines the infrared may lie otherwise than it does as a whole, at an end or a side: what the dust finds by itself (irmarks.bend)
+
+
+def infrared_along(out: Path, count: int, width: int, dpi: int = frames.DPI, chosen: list | None = None, seen=None) -> dict:
     """{frame: lines by which its infrared part lies after its colour part} for the frames of `out` that have both
-    (infrared.along_shift: by the holder's bars; a pass the other way, or at another speed, lies a little off)."""
+    (infrared.along_shift: by the holder's bars; a pass the other way, or at another speed, lies a little off).
+
+    Local addition (Film-scanner, 2026-12-24): by the edges of the bars themselves first (drift.infrared_nodes), which are found
+    beside a negative too; where these say that the infrared lies turned, or is longer, by more than INFRARED_BENT, its part is
+    laid anew. `chosen` with `seen`: the frames as they were placed by that preview."""
     late = {}
     for n in range(1, count + 1):
         try:
@@ -433,7 +446,18 @@ def infrared_along(out: Path, count: int, width: int, dpi: int = frames.DPI) -> 
             part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
         except (OSError, ValueError):
             continue
-        late[n] = infrared.along_shift(one, part, green=frames.shift(dpi)[1])
+        nodes, f = [], chosen[n - 1] if chosen and seen is not None else None
+        if dpi == frames.DPI and width == frames.WIDTH:
+            at = f["first_line"] - (f["cut"][0] - f["window"][0] if f.get("cut") else 0) if f else 0
+            nodes = drift.infrared_nodes(one, part, green=frames.shift(dpi)[1], seen=seen if f else None, at=at)
+        if not nodes:
+            late[n] = infrared.along_shift(one, part, green=frames.shift(dpi)[1])
+            continue
+        late[n] = round(sum(d for _, d, _ in nodes) / len(nodes))
+        if max(abs(d - late[n]) + abs(turn) * drift.SIDE for _, d, turn in nodes) > INFRARED_BENT:
+            laid = drift.infrared_laid(one, nodes, late[n])
+            del one  # Windows replaces no mapped file
+            anew(out / (INFRARED_PART % n), laid)
     return late
 
 

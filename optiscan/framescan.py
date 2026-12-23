@@ -253,18 +253,49 @@ PLAN_ROUNDS = 4
 INTO_LEAST = 32  # lines of 3600 between where the holder stands inside a frame's stretch and the frame's cut
 
 
+# Local addition (Film-scanner, 2026-12-24; never run on a scanner, planned only when asked for: models.py, step "forward"). A
+# 135i's holder swings where it turns round at its far end: 48 pixels aside and half a degree round, gone some 3700 lines on
+# the way back (optiscan/picture/drift.py). The last frame of a strip lies there. So the holder first goes back over it by a
+# crossing, and makes every pass of it forward, on which it was never seen to swing.
+SWING_LINES = 4000
+AHEAD_MOST = 345     # lines a colour pass may lie from where it was sent: the editor looks for its picture 384 either way (joins.PREVIEW_REACH)
+ROOM_LEAST = 24      # and that it has at the least before and after its frame's cut
+
+
+def swings_there(frame) -> bool:
+    """Whether the last frame of a strip lies where the holder swings after it turned round at its far end."""
+    lines = cut_lines(frame) or (0, frame["first_line"] + frame["lines"])
+    return lines[1] > far_end() - SWING_LINES
+
+
+def forward_plan_fits(plan: list, frames: list, before: list = ()) -> bool:
+    """Whether the passes of `_from_where` with `forward_last` lie, as the holder really stands (`ahead_of`: every crossing back
+    takes it some 115 lines further than is counted), where the holder has been, and every colour pass near enough to where it was
+    sent and over the whole of its frame."""
+    for p, ahead in zip(plan, ahead_of(plan, before)):
+        span = p["lines"] * (3600 // p.get("dpi", 3600))
+        lo, hi = (p["first_line"] - span, p["first_line"]) if p.get("reverse") else (p["first_line"], p["first_line"] + span)
+        if lo + ahead < LEAST_FIRST_LINE or hi + ahead > far_end() + PREVIEW_AHEAD + TURN_SLACK or p["pass_of_frame"] >= 0 and abs(ahead) > AHEAD_MOST:
+            return False
+        cut = cut_lines(frames[p["frame"] - 1])
+        if cut and p["pass_of_frame"] >= 0 and not lo + ahead + ROOM_LEAST <= cut[0] < cut[1] <= hi + ahead - ROOM_LEAST:
+            return False
+    return True
+
+
 def cut_lines(frame):
     """[first, end] of the lines of `frame` that make its picture (its "cut", else its "window"), or None."""
     w = frame.get("cut") or frame.get("window")
     return (w[0], w[1]) if w else None
 
 
-def frame_bounds(frames, origin: int, early=0) -> list:
+def frame_bounds(frames, origin: int, early=0, last_apart: bool = False) -> list:
     """[first line, end] of the one stretch every pass of each of `frames` ("first_line", "lines", "sweep",
     "number") covers, in lines of 3600 dpi: its lines sent `early` lines early; frames next to each other by
     "number", or closer than CROSS_LEAST lines, meet half way between them. `early` may be one number, or for every
     frame the least and the most its passes need (from_where): the stretch then covers both. Every bound lies a whole number of lines
-    of 300 dpi from line `origin` (where the holder stands, or where it starts), within the lines a pass may have."""
+    of 300 dpi from line `origin` (where the holder stands, or where it starts), within the lines a pass may have.
+    `last_apart` (local addition): the last frame and the one before each have all their lines; the holder is taken from one to the other."""
     per, end = 3600 // PREVIEW_DPI, session.pass_lines(3600)
     spans = [(f["first_line"], f["first_line"] + f["lines"]) for f in frames]
     if any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(spans, spans[1:])):
@@ -274,6 +305,8 @@ def frame_bounds(frames, origin: int, early=0) -> list:
             raise ValueError("frame %d has no exposure" % number)
     n = len(frames)
     joined = neighbours(frames)
+    if last_apart and joined:
+        joined[-1] = False
 
     def down(line: int) -> int:
         """`line` on the grid of whole lines of 300 dpi from `origin`, at or before it."""
@@ -296,16 +329,27 @@ def frame_bounds(frames, origin: int, early=0) -> list:
     return bounds
 
 
-def from_where(frames, position: int | None, stay: bool = False, infrared: int | None = None, before: list = ()) -> list:
+def from_where(frames, position: int | None, stay: bool = False, infrared: int | None = None, before: list = (),
+               forward_last: bool = False) -> list:
     """The passes of `_from_where` (see there), each frame's stretch laid by where the pictures of its own passes will
     lie (`ahead_of`), which depends on the crossings and turns before them: planned with FAR_END_EARLY for all, then
     again with what that plan's passes need, until the plan stays the same. `before`: the passes of the open run so
     far (the preview first), for a holder that has made frames since the preview. From the home sensor (`position`
     None), or in a run that began there without a preview, every pass is sent by FAR_END_EARLY as before: nothing was
-    measured there."""
+    measured there. `forward_last` (local addition): the last frame of the strip by passes forward only (`_from_where`), where
+    it lies in the holder's swing, after a preview, and where such a plan can be made (`forward_plan_fits`); else as without it."""
+    if forward_last and frames and position is not None and swings_there(frames[-1]) and (not before or before[0].get("preview")):
+        plan = _rounds(frames, position, stay, infrared, before, True)
+        if forward_plan_fits(plan, frames, before):
+            return plan
+    return _rounds(frames, position, stay, infrared, before, False)
+
+
+def _rounds(frames, position: int | None, stay: bool, infrared: int | None, before: list, forward_last: bool) -> list:
+    """from_where's plans, one after the other, until it stays the same."""
     early, plan = FAR_END_EARLY, None
     for _ in range(PLAN_ROUNDS):
-        new = _from_where(frames, position, stay, infrared, early)
+        new = _from_where(frames, position, stay, infrared, early, forward_last)
         if position is None or not FAR_END_EARLY or new == plan or (before and not before[0].get("preview")):
             return new
         plan, need = new, {}
@@ -316,7 +360,7 @@ def from_where(frames, position: int | None, stay: bool = False, infrared: int |
     return plan
 
 
-def _from_where(frames, position: int | None, stay: bool, infrared: int | None, early) -> list:
+def _from_where(frames, position: int | None, stay: bool, infrared: int | None, early, forward_last: bool = False) -> list:
     """The passes at 3600 dpi of `frames` ("first_line", "lines", "sweep", "pixels", "number", "window" or "cut" as
     as frame_sweeps has them) for a holder that stands at line `position` of an open run (after `strip_preview`, or after
     passes of this kind that stayed): no fast move and no way home, every pass starts where the one before stopped
@@ -343,6 +387,11 @@ def _from_where(frames, position: int | None, stay: bool, infrared: int | None, 
     would go: "infrared", its "dpi", "pass_of_frame" -1 and "crossing", so that whoever joins the colour passes
     leaves it out; "lines" are its own, the stretch is the frame's.
 
+    `forward_last` (local addition, 2026-12-24, never run): the last frame is a run of its own, and the holder goes back over
+    it by a crossing before each of its passes, the infrared one too, which all run forward; before a frame that follows it is
+    crossed once more. It comes first when the holder stands at the far end of the other frames or nearer to it, else last. First,
+    its stretch does not end half way to the frame before, whose passes lie otherwise. The others as ever.
+
     The last pass has the chip bring the holder home; with `stay` it stays where that pass stopped and the run is
     left open for the next scan (`FramePasses.more`). Every pass has "frame" (place in `frames`, from 1),
     "pass_of_frame" (-1 for a crossing) and "at_line" (the first line of the strip it covers, lines of 3600 dpi).
@@ -358,33 +407,49 @@ def _from_where(frames, position: int | None, stay: bool, infrared: int | None, 
     home = position is None
     # from the home sensor: the grid of the bounds starts where the fast move takes the holder, the first frame's stretch
     position = frames[0]["first_line"] - FAR_END_EARLY if home else min(session.pass_lines(3600), position)
-    bounds = frame_bounds(frames, position, early)
+    # the last frame by itself comes first where the holder stands at the far end of the others, or nearer to it
+    near, far = frames[0]["first_line"], frames[-2]["first_line"] + frames[-2]["lines"] if len(frames) > 1 else 0
+    last_first = forward_last and position > near and far - position <= position - near
+    bounds = frame_bounds(frames, position, early, last_first)
+    if last_first:  # as below for the first frame: no crossing over a few lines
+        cut = cut_lines(frames[-1])
+        if 0 < bounds[-1][0] - position < CROSS_LEAST or (cut and bounds[-1][0] < position < bounds[-1][0] + CROSS_LEAST and position <= cut[0] - INTO_LEAST):
+            bounds[-1][0] = position
+    if forward_last:  # a cancel there ends in a short pass on in the same direction (FramePasses._cancelled_away): room for it
+        bounds[-1][1] -= max(0, -(-(bounds[-1][1] + HOME_LINES - session.pass_lines(3600)) // 12) * 12)
     if not home:
         # a short way between the holder and the frames is scanned with the frame next to it
-        if 0 < position - bounds[-1][1] < CROSS_LEAST:
+        if 0 < position - bounds[-1][1] < CROSS_LEAST and not forward_last:
             bounds[-1][1] = position
-        if 0 < bounds[0][0] - position < CROSS_LEAST:
+        if 0 < bounds[0][0] - position < CROSS_LEAST and not last_first:
             bounds[0][0] = position
         # the holder a little way into the first frame's stretch, before its cut (the next ▶ after the frame before):
         # forward from there, no short crossing back and turn; the same backward into the last frame's, where the
         # picture of a backward pass lies FAR_END_EARLY late
         head, tail = cut_lines(frames[0]), cut_lines(frames[-1])
-        if (head and bounds[0][0] < position < min(bounds[0][1], bounds[0][0] + CROSS_LEAST)
+        if (head and not last_first and bounds[0][0] < position < min(bounds[0][1], bounds[0][0] + CROSS_LEAST)
                 and position <= head[0] - INTO_LEAST):
             bounds[0][0] = position
-        elif (tail and max(bounds[-1][0], bounds[-1][1] - CROSS_LEAST) < position < bounds[-1][1]
+        elif (tail and not forward_last and max(bounds[-1][0], bounds[-1][1] - CROSS_LEAST) < position < bounds[-1][1]
               and position >= tail[1] + FAR_END_EARLY + INTO_LEAST):
             bounds[-1][1] = position
-    low, high = bounds[0][0], bounds[-1][1]
-    if home or position <= low:
+    others = len(frames) - 1 if forward_last else len(frames)  # the frames scanned as ever: up to this one
+    low, high = bounds[0][0], bounds[max(0, others - 1)][1]
+    if last_first:
+        backward = True
+    elif home or position <= low:
         backward = False
     elif position >= high:
         backward = True
     else:  # the holder stands among the frames: to the nearer end of them first
         backward = high - position <= position - low
     out, where = [], None if home else position
-    for run in frame_runs(frames)[::-1 if backward else 1]:
-        way = backward  # each run begins in the holder's direction of travel
+    runs = frame_runs(frames[:others])[::-1 if backward else 1]
+    if forward_last:
+        runs.insert(0 if last_first else len(runs), [others])
+    for run in runs:
+        only_forward = forward_last and run == [others]
+        way = backward and not only_forward  # each run begins in the holder's direction of travel
         exposures = len(frames[run[0]]["sweep"])
         for i in range(exposures + (1 if infrared else 0)):
             for k in (reversed(run) if way else run):
@@ -409,7 +474,7 @@ def _from_where(frames, position: int | None, stay: bool, infrared: int | None, 
                     p["window_pixels"] = list(frames[k]["pixels"])
                 out.append(p)
                 where = last
-            way = not way
+            way = not way and not only_forward
     if not stay:
         del out[-1]["stay"]  # the chip brings the holder home after it
     return out

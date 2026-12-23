@@ -651,14 +651,42 @@ def report(entry: dict) -> None:
 
 # ---- one group -------------------------------------------------------------
 
-def join_group(frame, recs: list, log=print, whole: bool = False) -> tuple:
+def on_lines_of(ref_rec: dict, grid: np.ndarray) -> np.ndarray:
+    """The reference laid on the lines of the pass `grid` of the same frame (uint16); what it does not have of them (lines at an
+    end, a few pixels at a side) is of `grid`, brought to its light. MergeError when it does not lie on it (lay)."""
+    laid, valid, _, _ = lay(grid, raw_of(ref_rec))
+    for c in range(3):
+        a, b, _, _ = fit_scale(laid, grid, valid, c)
+        laid[:, :, c][~valid] = (grid[:, :, c][~valid] - np.float32(b)) / np.float32(a)
+    return np.clip(np.rint(laid), 0, 65535).astype(np.uint16)
+
+
+def join_group(frame, recs: list, log=print, whole: bool = False, lines_of: int | None = None) -> tuple:
     """(merged uint16, entry dict, Joiner) for the passes of one frame. `whole`: laid by the whole width (turned_shifts), and
-    a pass that does not lie on the reference then is dropped (lay)."""
+    a pass that does not lie on the reference then is dropped (lay). `lines_of` (with `whole`; local addition, 2026-12-24): the number
+    of the pass on whose lines the picture is to lie, where that is not the reference: the scale stays the reference's.
+    A reference that does not lie on that pass is dropped."""
     ref_rec, others = reference_first(recs)
-    ref = raw_of(ref_rec)
+    grid = None
+    if lines_of is not None and lines_of != ref_rec["number"]:
+        grid = raw_of(next(r for r in others if r["number"] == lines_of))
+        try:
+            ref = on_lines_of(ref_rec, grid)
+        except MergeError as e:
+            why = str(e)  # the exception holds the passes, and Windows removes no mapped file
+        else:
+            why = ""
+        if why:
+            log("merge: frame %s pass %d dropped: %s" % (frame if frame is not None else "-", ref_rec["number"], why))
+            del grid
+            merged, entry, j = join_group(frame, others, log, whole, lines_of)
+            entry["dropped"].insert(0, {"pass": ref_rec["number"], "reason": why})
+            return merged, entry, j
+    else:
+        ref = raw_of(ref_rec)
     n = ref.shape[0]
     j = Joiner(ref, ref_rec["exposure"])
-    entry = {"frame": frame, "reference": {"pass": ref_rec["number"], "exposure": ref_rec["exposure"]},
+    entry = {"frame": frame, "reference": {"pass": ref_rec["number"], "exposure": ref_rec["exposure"], **({} if grid is None else {"lines_of": lines_of})},
              "lines": int(n), "passes": [], "dropped": []}
     for r in others:
         info = {"pass": r["number"], "exposure": r["exposure"], "backward": r["backward"], "used": False}
@@ -666,7 +694,9 @@ def join_group(frame, recs: list, log=print, whole: bool = False) -> tuple:
             info["window_pixels"] = r["window"]
         try:
             other = raw_of(r)
-            if whole:
+            if grid is not None and r["number"] == lines_of:
+                otherr, valid, rows, good = other.astype(np.float32), np.ones(other.shape[:2], bool), [], []
+            elif whole:
                 otherr, valid, rows, good = lay(ref, other)
             else:
                 rows = shift_map(ref, other)
@@ -681,7 +711,7 @@ def join_group(frame, recs: list, log=print, whole: bool = False) -> tuple:
             continue
         j.add(otherr, valid, fits, r["exposure"])
         del otherr
-        shifts = [rw[1] for rw in rows if rw[3] >= GOOD]
+        shifts = [rw[1] for rw in rows if rw[3] >= GOOD] or [0.0]
         info.update(used=True, blocks_matching=len(good), shift_lines=[float(min(shifts)), float(max(shifts))],
                     lines_without_data=int((~valid.any(axis=1)).sum()),
                     fit={NAMES[c]: {"a": fits[c][0], "b": fits[c][1], "spread": fits[c][2], "clip": fits[c][3]} for c in range(3)},
