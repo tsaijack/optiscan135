@@ -19,9 +19,6 @@ function stripPicture() {
   if (src !== want) strip.src = want;
 }
 new MutationObserver(stripPicture).observe(strip, { attributes: true, attributeFilter: ["src"] });
-strip.addEventListener("load", () => {
-  if (strip.naturalWidth) $("strip-box").style.setProperty("--strip-ratio", `${strip.naturalWidth} / ${strip.naturalHeight}`);
-});
 
 function show(tab) {
   sessionStorage.setItem(KEPT, tab);

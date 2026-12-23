@@ -252,7 +252,7 @@ class ScanCrop(unittest.TestCase):
     def picture(self, s, rows, cols):
         """What the table picture's arithmetic gives for these lines and displayed columns of the full-resolution pass."""
         lag, gains = frames.shift(300), np.where(np.isnan(s.gains), 1.0, s.gains)
-        sensor = W - 1 - cols if s.mirror else cols
+        sensor = cols if s.mirror else W - 1 - cols
         block = np.stack([self.data[rows + lag[c]][:, sensor, c] for c in range(3)], axis=-1).astype(np.float32) * gains[sensor]
         return block
 

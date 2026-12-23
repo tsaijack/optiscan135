@@ -195,13 +195,13 @@ class Cache(Table):
         old = scan.tag()
         (scan.cache / f"sharpness-1{scan.ckey}.json").write_text("{}")
         (scan.cache / f"noise-2{scan.ckey}.json").write_text("{}")
-        stay = ["auto-crop.json", "meta-m.json", "preview-1-m.npy", "strip-m.jpg", "sharpness-1.json", "table2-m-0123abcd.jpg", "table2-raw-m.jpg",
-                "table2-raw-m.top", "meta-m-hslides.json", "other-p-w01234567.bin"]  # the frames as found (of the other side here), the tables, what is not known
+        stay = ["auto-crop.json", "meta-m.json", "preview-1-m.npy", "strip-m.jpg", "sharpness-1.json", "table3-m-0123abcd.jpg", "table3-raw-m.jpg",
+                "table3-raw-m.top", "meta-m-hslides.json", "other-p-w01234567.bin"]  # the frames as found (of the other side here), the tables, what is not known
         for name in stay:
             (scan.cache / name).write_bytes(b"kept")
         (self.folder / "preview-1-p-w01234567.npy").write_bytes(b"not in the cache")
         scan.table_jpg(), scan.table_jpg(raw=True)
-        tables = sorted(p.name for p in scan.cache.glob("table2-*"))
+        tables = sorted(p.name for p in scan.cache.glob("table3-*"))
         again = self.moved(scan)
         names = sorted(p.name for p in again.cache.iterdir())
         self.assertEqual([n for n in names if old[1:] in n], [])  # previews, meta, strip, sharpness and noise of the cut before
@@ -285,7 +285,7 @@ class Cache(Table):
     def test_what_is_a_file_of_a_cut(self):
         yes = ["preview-12-m-w0123abcd.npy", "preview-1-p-c89abcdef-w0123abcd-hslides.npy", "meta-m-w0123abcd-pos.json", "strip-p-w0123abcd.jpg",
                "sharpness-3-w0123abcd.json", "noise-3-c89abcdef-w0123abcd.json", "table-raw-m-w0123abcd.jpg"]
-        no = ["gains.npy", "auto-crop.json", "meta-m.json", "preview-1-m.npy", "table2-m-0123abcd.jpg", "table2-raw-m.jpg", "table2-raw-m.top",
+        no = ["gains.npy", "auto-crop.json", "meta-m.json", "preview-1-m.npy", "table3-m-0123abcd.jpg", "table3-raw-m.jpg", "table3-raw-m.top",
               "sharpness-3.json", "strip-m-hslides.jpg", "frame-1-w0123abcd.npy", "dust-w0123abcd.json"]
         for name in yes:
             self.assertEqual(openscan.PRUNED.match(name).group(1), "0123abcd", name)
@@ -434,7 +434,7 @@ class Crops(Table):
             [t.join(30) for t in threads]
             self.assertEqual(made.call_count, 1)
         self.assertEqual([p.name for p in scan.cache.iterdir() if p.name.endswith(".tmp")], [])
-        self.assertEqual(scan.table_jpg(), next(scan.cache.glob("table2-p-*.jpg")).read_bytes())
+        self.assertEqual(scan.table_jpg(), next(scan.cache.glob("table3-p-*.jpg")).read_bytes())
 
     def test_the_newest_request_of_a_view_takes_the_place_of_the_one_before(self):
         scan = self.opened()

@@ -331,6 +331,7 @@ async function show(n) {
   state.frame = n;
   undo = null;
   updateUi();
+  if ($("app").classList.contains("tab-edit")) document.querySelector("#strip-box .win.on")?.scrollIntoView({ block: "nearest" });  // a strip longer than the window
   window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n } }));
   await bring(n);
 }
@@ -528,7 +529,7 @@ function buildControls() {
   $("reset").onclick = () => {
     if (undo?.kind === "reset") { undoLast(); return; }
     const before = structuredClone(state.settings);
-    state.settings[state.frame] = clean({ patch: cur().patch });
+    state.settings[state.frame] = clean({ patch: cur().patch, rotation: cur().rotation });  // which way up it lies is no correction
     changed(true);
     undo = { kind: "reset", before, frame: state.frame };
     updateUi();
@@ -791,6 +792,7 @@ window.optiscanLabel = label;
 function buildStrips(from = 0) {
   const { width, height } = state.scan.strip;
   for (const old of document.querySelectorAll(from ? "#strip-box .win" : "#strip-box .win, #filmstrip .card")) old.remove();
+  if (state.scan.strip.ratio) $("strip-box").style.setProperty("--strip-ratio", state.scan.strip.ratio);  // the film's own shape (openscan.pass_ratio)
   if (!state.scan.partial) $("strip-img").src = `/api/strip.jpg?v=${version}`;  // tabs.js picks the picture of the window shown; v: another scan is another picture
   for (const f of state.scan.partial ? [] : state.scan.frames) {
     const w = f.window, el = document.createElement("div");

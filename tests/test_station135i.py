@@ -21,14 +21,15 @@ import scanner  # noqa: E402
 import simulated  # noqa: E402
 from optiscan import driver, frames, framescan, models, moves, session  # noqa: E402
 from optiscan.driver135i import Driver135i  # noqa: E402
-from test_driver135i import ALL, DEEP, FIRST, SLOT, Unit  # noqa: E402
+from test_driver135i import DEEP, FIRST, SLOT, Unit  # noqa: E402
 from test_scanner import wait  # noqa: E402
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 PREVIEW = {"dpi": 300, "exposure": 1, "mirror": False}
 
 
 class Rounds(unittest.TestCase):
-    steps = ALL
+    steps = "out,again,reload,ultra"  # with these, what upstream's usual build sends; here they are held back (models.HELD)
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -479,6 +480,7 @@ class AFault(Rounds):
 class AFaultInAnEarlierBuild(Rounds):
     steps = FIRST
 
+    @locked
     def test_the_way_out_without_the_step_that_brings_a_holder_out(self):
         """Off and on, such a build leaves a holder where it is: the advice says who gets it out."""
         io, station = self.connected()
@@ -495,6 +497,7 @@ class WithTheFirstSteps(Rounds):
 
     steps = FIRST
 
+    @locked
     def test_the_way_round(self):
         io, station = self.connected()
         self.preview(station)
@@ -516,6 +519,7 @@ class WithTheFirstSteps(Rounds):
         self.preview(station)
         self.assertEqual(io.calibrations, 2)
 
+    @locked
     def test_a_holder_in_it_when_it_was_switched_on(self):
         io = Unit(SLOT)
         station = self.station(io)
@@ -524,6 +528,7 @@ class WithTheFirstSteps(Rounds):
             self.assertIn("take it out if it stands at the slot", wait(station)["error"]["text"])
         self.assertEqual(io.log, [])
 
+    @locked
     def test_what_is_said_after_the_eject(self):
         io, station = self.connected()
         self.preview(station)
@@ -645,6 +650,7 @@ class ForThePage(Rounds):
         self.assertIsNot(station._hist.scale, fill.OF135)
         self.assertNotEqual(station._hist.scale.open_unit, fill.OF135.open_unit)   # its own white line, on the disk by then
 
+    @locked
     def test_a_step_this_build_may_not_send(self):
         with mock.patch.dict(os.environ, {models.TRIAL_VARIABLE: FIRST.replace(",frames", "")}):
             _, station = self.connected()

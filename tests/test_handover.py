@@ -107,6 +107,7 @@ class Previews(unittest.TestCase):
             self.assertIs(handover.last_side(Path(d)), True)               # a 135's, not the newer 8200i's
             self.assertIs(handover.last_side(Path(d), hand=True), False)
             self.assertTrue(handover.by_hand(Path(d) / "20261221-2"))
+            self.assertIs(handover.last_side(Path(d) / "none", hand=True), True)   # no scan yet: the film lies emulsion down
             self.assertFalse(handover.by_hand(Path(d) / "20261221-1") or handover.by_hand(Path(d) / "none"))
 
 

@@ -21,6 +21,7 @@ from tools.tester import run as run_module
 from tools.tester.mac import Mac, Pretend, Problem, Unread, devices_of
 from tools.tester.run import Run, measure
 from owners import owner
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -449,6 +450,14 @@ class TestOurDriverOnA135i(TesterCase):
         for command in ("start", "quit", "eject", "out", "start8200", "restart8200", "home8200", "start8300"):
             self.assertFalse(command.startswith(drive.STOPPABLE))
 
+    def test_a_stop_pressed_by_the_person_counts_where_a_stop_is_wanted(self):
+        """schabert68 pressed Stop before the tester did, and the step was never whole (2026-12-22)."""
+        wish = "ended at the person's wish"
+        for command in ("scan:cancel", "strip:cancel", "scan8200:cancel", "scan8300:cancel"):
+            self.assertEqual(drive._ended(wish, "scan stopped", command)["result"], "done")
+            self.assertEqual(drive._ended(drive.FULL, "scan stopped", command, no_room=True)["result"], "ended")
+        self.assertEqual(drive._ended(wish, "scan stopped", "scan:3600")["result"], "ended")
+
     def test_the_rounds_over_a_strip(self):
         for step, command, small in (("strip", "strip:preview", ["small-preview.raw"]), ("frames", "strip:frames", ["small-frame-1.raw", "small-preview.raw"]),
                                      ("six", "strip:six", ["small-frame-1.raw", "small-preview.raw"]), ("sweeps", "strip:sweeps", ["small-frame-1.raw", "small-preview.raw"])):
@@ -853,6 +862,7 @@ class TestOnOurOwnDrivers(TesterCase):
                 self.assertEqual(set(opened), {*of135i.steps_needed(c.step, c.at or None, c.dpi), *c.more}, name)
             self.assertEqual({"again", "reload", "ultra"} & set(opened), {"again:1200": {"again"}, "again:preview": {"again"}, "reload": {"reload"}, "scan:7200": {"ultra"}}.get(name, set()))
 
+    @locked
     def test_a_command_whose_step_is_not_opened_sends_nothing(self):
         stands = {}
         for name, c in drive.COMMANDS.items():
@@ -1088,7 +1098,8 @@ class TestThe8200i(TesterCase):
     def test_the_trials(self):
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
         steps = [s for s in self.run_.steps() if s.kind == "drive"]
-        self.assertEqual([s.id for s in steps], ["state", "preview", "low", "cancel", "plain", "infrared", "restart", "middle", "longer", "home", "infraredlow"])
+        self.assertEqual([s.id for s in steps], ["state", "preview", "low", "cancel", "plain", "infrared", "restart", "middle", "longer", "home", "infraredlow", "quiet", "top"])
+        self.assertEqual([s.id for s in steps if s.usual], ["state", "quiet", "top"])
         for s in steps:
             for c in s.commands:
                 self.assertTrue(c == "stage" or ("8200" in c and c in drive.NAMES and drive.GATE[c] in models.STEPS), c)
@@ -1103,6 +1114,14 @@ class TestThe8200i(TesterCase):
         result = self.drive("plain", "scan8200:3600")
         self.assertEqual((result["status"], result["stage"]["stage"]), ("check", "away"))
         self.assertIn("Scan at 3600 dpi, scan8200:3600: stopped", self.run_.report())
+
+    def test_a_carriage_that_came_home_by_itself_is_sent_out_again(self):
+        self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        commands = self.run_.step("home").commands
+        done = ["start8200", "scan8200:halt"]
+        self.assertEqual(drive.due(commands, done, "ready"), "scan8200:halt")
+        self.assertEqual(drive.due(commands, done, "away"), "home8200")
+        self.assertEqual(drive.due(commands, [*done, "home8200"], "ready"), "scan8200:1200")
 
     def test_the_recordings_still_wanted(self):
         self.run_.choose_program("/Pretend/VueScan.app")

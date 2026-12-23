@@ -250,7 +250,8 @@ class Exports:
                             "dpi": develop.pitch_dpi(self.dpi, data.shape[1]), "mirror": bool(self.mirror), "settings": s, "film": self.numbers},
                            default=lambda v: v.tolist() if hasattr(v, "tolist") else str(v))
         height, width = words.shape[:2]
-        dng.write(path, width, height, (row.tobytes() for row in words), develop.pitch_dpi(self.dpi, data.shape[1]), preview, notes)
+        dng.write(path, width, height, (row.tobytes() for row in words), develop.pitch_dpi(self.dpi, data.shape[1]), preview, notes,
+                  self.model.name.removesuffix(" Ai"))  # an 8200i Ai and an SE answer alike
 
     def export_progress(self) -> dict:
         """export_state for the page, with the time: "started" (epoch s), "elapsed", "file" (being written), "part"

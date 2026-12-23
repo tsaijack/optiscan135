@@ -54,7 +54,8 @@ const shown = () => app.classList.contains("tab-scan") && app.style.display !== 
 const wins = () => [...box.querySelectorAll(".win")];
 
 // ---------- the pass shown: the rows of the scanner at work, or the open scan ----------
-// A source: the base picture `el` of W × H pixels, each kl lines and kp pixels of the pass; `lines` and `pixels`,
+// A source: the base picture `el` of W × H pixels, each kl lines and kp pixels of the pass, a pixel of the pass being `wide`
+// lines across (its own pixels are not square where kl was rounded: at 600 dpi); `lines` and `pixels`,
 // the size of the pass; `live`, the scanner's rows (the tiles are asked with source=live).
 let src = null, info = null, cutInfo = null, passes = 0, snapPass = null, busy = false, rows = 0;
 let mode = "width";                // "width", "whole", or screen pixels (CSS) per line of the pass
@@ -75,18 +76,20 @@ let sensor = null, pointer = null, drag = null, navDrag = null, raf = 0, clickZo
 // while the pass runs, shown whole.
 const handPass = (s) => (s.hand_picture ? { dpi: 300, fine_step: 1, line_pixels: s.hand_picture.of_rows, raw: false, hand: s.hand_picture.dpi } : null);
 const fineStep = (dpi) => Math.max(1, Math.floor(Math.max(1, Math.floor((43 * dpi) / 3600)) / 4));
+// Lines of the pass in the width of one of its pixels: 5184 pixels are 1.44 inches of film (10368 at Ultra).
+const pixelIn = (dpi, pixels) => (dpi * 5184) / (3600 * pixels);
 function findSource() {
   const c = $("live");
   let next = null;
   if (box.classList.contains("living") && c?.isConnected && c.width > 1 && c.height > 1) {
     const p = snapPass || {}, dpi = p.dpi || 3600, kl = p.fine_step || fineStep(dpi), pixels = p.line_pixels || 5184;
     next = { key: `live|${passes}`, live: true, el: c, W: c.width, H: c.height, kl, kp: Math.ceil(pixels / c.width), dpi,
-      lines: p.frames_total || !p.total ? c.height * kl : Math.min(p.total, c.height * kl), total: p.frames_total ? 0 : p.total || 0, pixels, raw: p.raw !== false, hand: p.hand || 0 };
+      lines: p.frames_total || !p.total ? c.height * kl : Math.min(p.total, c.height * kl), total: p.frames_total ? 0 : p.total || 0, pixels, raw: p.raw !== false, hand: p.hand || 0, wide: p.hand ? 1 : pixelIn(dpi, pixels) };
   } else if (info?.ready && stripImg.complete && stripImg.naturalWidth && (stripImg.getAttribute("src") || "").includes("look=raw")) {
     const W = stripImg.naturalWidth, H = stripImg.naturalHeight, dpi = info.dpi || 3600;
     const lines = info.lines || cutInfo?.lines || H * fineStep(dpi), pixels = info.pixels || cutInfo?.pixels || 5184;
     next = { key: `scan|${info.name}|${info.mirror ? "m" : "p"}`, live: false, el: stripImg, W, H, kl: info.dpi ? fineStep(dpi) : Math.max(1, Math.round(lines / H)), kp: Math.max(1, Math.ceil(pixels / W)), dpi, lines, pixels,
-      raw: info.raw !== false, ver: `${info.name}-${info.mirror ? "m" : "p"}-${info.written ?? 0}` };
+      raw: info.raw !== false, wide: pixelIn(dpi, pixels), ver: `r3-${info.name}-${info.mirror ? "m" : "p"}-${info.written ?? 0}` };
   }
   if (next?.key !== src?.key) {
     dropTiles();
@@ -112,7 +115,7 @@ function findSource() {
   view.classList.toggle("live", !!src?.live);
   empty.textContent = src ? "" : info?.name && !info.ready ? "Reading the scan…" : "No pass here yet. Connect the scanner and press Preview or Scan.";
   $("sv-follow").classList.toggle("on", follow);
-  if (src) { document.documentElement.style.setProperty("--sv-pass", `${src.W} / ${src.H}`); describe(); }
+  if (src) { document.documentElement.style.setProperty("--sv-pass", `${span().P * src.wide} / ${span().L}`); describe(); }
   else { $("sv-name").textContent = ""; patch.hidden = true; loupe.hidden = true; }
   measure();
   if (chosenAway && frames.length) {
@@ -184,7 +187,7 @@ function measure() {
   }
 }
 
-const widthZoom = () => rect.width / span().P * (src.kp / src.kl);  // square pixels of the base picture: a line as large as kp / kl pixels
+const widthZoom = () => rect.width / (span().P * src.wide);
 const wholeZoom = () => Math.max(1e-4, Math.min(widthZoom(), (rect.height - TOP - MARGIN) / span().L));
 const scale = () => (mode === "width" ? widthZoom() : mode === "whole" ? wholeZoom() : mode);
 const percent = () => scale() * dpr() * 100;
@@ -198,7 +201,7 @@ function draw() {
 }
 
 function place() {
-  const z = scale(), k = dpr(), s = span(), w = s.P * z * (src.kl / src.kp), h = s.L * z, room = rect.height - TOP;
+  const z = scale(), k = dpr(), s = span(), w = s.P * z * src.wide, h = s.L * z, room = rect.height - TOP;
   let x, y;
   if (w <= rect.width) { cx = 0.5; x = (rect.width - w) / 2; }
   else { cx = within(cx, rect.width / 2 / w, 1 - rect.width / 2 / w); x = rect.width / 2 - cx * w; }
@@ -226,7 +229,7 @@ function zoomTo(to, x, y) {
   const k = dpr(), px = (x ?? rect.left + rect.width / 2) - rect.left, py = (y ?? rect.top + rect.height / 2) - rect.top;
   const fx = (px - at.x) / at.w, fy = (py - at.y) / at.h;  // the place of the pass under the point
   if (typeof to === "number") { const z = within(to / k, wholeZoom(), MOST / k); mode = z <= wholeZoom() * 1.001 ? "whole" : z; } else mode = to;
-  const z = scale(), w = span().P * z * (src.kl / src.kp), h = span().L * z;
+  const z = scale(), w = span().P * z * src.wide, h = span().L * z;
   cx = (rect.width / 2 - (px - fx * w)) / w; cy = (rect.height / 2 - (py - fy * h)) / h;
   draw(); rest();
 }
@@ -329,7 +332,7 @@ function tilesOver(step, p0, l0, p1, l1, first) {
 function loupeTiles() {
   const p = loupePlace();
   if (!p || !sharper()) return [];
-  const d = (LOUPE * dpr()) / loupeMag(), dp = d * (src.kp / src.kl);
+  const d = (LOUPE * dpr()) / loupeMag(), dp = d / src.wide;
   return tilesOver(1, p.P - dp / 2, p.L - d / 2, p.P + dp / 2, p.L + d / 2, true);
 }
 // What the view and the loupe need now; what is in flight for neither is given up.
@@ -435,7 +438,7 @@ function paintLoupe() {
   if (glass.width !== d) glass.width = glass.height = d;
   glassCtx.fillStyle = "#222";
   glassCtx.fillRect(0, 0, d, d);
-  const m = loupeMag(), sy = m, sx = m * (src.kl / src.kp);  // one line of the pass to `m` pixels of the screen
+  const m = loupeMag(), sy = m, sx = m * src.wide;  // one line of the pass to `m` pixels of the screen
   render(glassCtx, Math.round(d / 2 - p.P * sx), Math.round(d / 2 - p.L * sy), sx, sy, d, d, true);
   const wait = sharper() && loupeTiles().some((j) => !tiles.has(j.key) && !(missing.get(j.key) > performance.now()));
   loupe.lastChild.textContent = `${m * 100} %${wait ? " · loading…" : src.kl > 1 && !loupeTiles().some((j) => tiles.has(j.key)) ? " · soft" : ""}`;

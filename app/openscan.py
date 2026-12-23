@@ -542,7 +542,7 @@ class Scan(Exports):
         return {"windows": [list(w) for w in self.windows], "custom": self.cut is not None and (kept or [list(w) for w in self.cut] != made),
                 "lines": frames.last_line(self.pass_lines(), self.dpi), "pixels": self.width,
                 "dpi": self.dpi, "kl": max(1, STRIP_PIXELS * self.dpi // frames.DPI), "kp": kp, "strip_width": len(range(0, self.width, kp)),
-                "mirror": self.mirror, "max_frames": MAX_FRAMES, "found": self.found, "made": self.cut_made()}
+                "flipped": self.flipped, "max_frames": MAX_FRAMES, "found": self.found, "made": self.cut_made()}
 
     def cut_made(self) -> dict | None:
         """Who made the cut in force, where that can be shown: {"by": "auto", "trim": per cent} for the very windows Auto
@@ -1073,13 +1073,20 @@ class Scan(Exports):
                 except BufferError:  # an error is still holding the arrays; the mapping goes with them
                     pass
 
+    @property
+    def flipped(self) -> bool:
+        """Whether the pictures of the whole pass (lines down, pixels of the sensor across) have their columns turned over. Edit
+        shows a frame the other way about, pixels down and lines across, turned over for a `mirror`ed film. Laying one over the
+        other by a turn alone takes the reverse here: until 2026-12-22 the pass was the mirror image of its frames."""
+        return not self.mirror
+
     def strip_pixels(self) -> int:
         """Pixels of the sensor between two columns of the strip."""
         return STRIP_PIXELS * self.width // frames.WIDTH
 
     def strip_path(self) -> Path:
-        """The strip in the cache. 2: every frame with its own shift; one kept before that is not shown again."""
-        return self.cache / f"strip-2-{self.ktag()}.jpg"
+        """The strip in the cache. 3: every frame with its own shift, the way round of Edit; one kept before that is not shown again."""
+        return self.cache / f"strip-3-{self.ktag()}.jpg"
 
     def _strip(self, data) -> bytes:
         """The whole pass, rough: every k-th line and pixel, the colours on one
@@ -1094,7 +1101,7 @@ class Scan(Exports):
         film = np.zeros(picture.shape[:2], dtype=bool)
         for x0, x1, y0, y1 in self.windows:
             film[-(-x0 // kl) : -(-x1 // kl), -(-y0 // kp) : -(-y1 // kp)] = True
-        if self.mirror:
+        if self.flipped:
             picture, film = picture[:, ::-1], film[:, ::-1]
         d = develop.density(picture, self.numbers)
         black, white, pivot = np.mean(list(self.stats.values()), axis=0)
@@ -1103,7 +1110,7 @@ class Scan(Exports):
         for n, (x0, x1, y0, y1) in enumerate(self.windows, 1):  # a frame with its own shift, black, white and pivot, as Edit shows it
             if n in self.stats:
                 r, c0, c1 = slice(-(-x0 // kl), -(-x1 // kl)), -(-y0 // kp), -(-y1 // kp)
-                c = slice(cols - c1, cols - c0) if self.mirror else slice(c0, c1)
+                c = slice(cols - c1, cols - c0) if self.flipped else slice(c0, c1)
                 own = develop.density(picture[r, c], self.numbers, n)
                 rgb[r, c] = colour.to_srgb(chain.render_wide(own, self.look(chain.clean(None)), self.exposure, *self.stats[n]))
         rgb[~film] = HOLDER
@@ -1111,14 +1118,14 @@ class Scan(Exports):
 
     def _table_picture(self, data) -> np.ndarray:
         """The reduced pass of the table picture (TABLE_FINER times finer than the strip), float32 rows x columns x 3: the
-        colours from their own lines (frames.shift), times the gains of the streaks, flipped when the scan is mirrored."""
+        colours from their own lines (frames.shift), times the gains of the streaks, turned over where `flipped`."""
         kl = max(1, STRIP_PIXELS * self.dpi // frames.DPI // TABLE_FINER)
         kp = max(1, self.strip_pixels() // TABLE_FINER)
         lag = frames.shift(self.dpi)
         rows = np.arange(0, data.shape[0] - max(lag), kl)
         picture = np.stack([data[rows + lag[c], ::kp, c] for c in range(3)], axis=-1).astype(np.float32)
         picture *= np.where(np.isnan(self.gains), 1.0, self.gains)[::kp][None]
-        return picture[:, ::-1] if self.mirror else picture
+        return picture[:, ::-1] if self.flipped else picture
 
     @staticmethod
     def _raw_top_of(picture: np.ndarray) -> float:
@@ -1131,7 +1138,7 @@ class Scan(Exports):
         return f"-L{self.pass_lines()}" if self.by_hand else ""
 
     def _top_path(self) -> Path:
-        return self.cache / f"table2-raw-{'m' if self.mirror else 'p'}{self._grown()}{self.other}.top"
+        return self.cache / f"table3-raw-{'m' if self.mirror else 'p'}{self._grown()}{self.other}.top"
 
     def _keep_raw_top(self, top: float) -> None:
         self.raw_top = top
@@ -1154,7 +1161,7 @@ class Scan(Exports):
     def raw_crop(self, line: int, pixel: int, lines: int, pixels: int, step: int = 1) -> tuple:
         """(jpeg, {"line", "pixel", "lines", "pixels"}): a part of the pass at full resolution, in the look of the raw table
         picture (table_jpg(raw=True)) so that it lies exactly over it. `line`/`lines` are lines of the pass, `pixel`/`pixels`
-        columns as displayed (flipped when the scan is mirrored); every `step`-th line and column. The three colours of a
+        columns as displayed (`flipped`); every `step`-th line and column. The three colours of a
         row come from their own lines (frames.shift), the streak gains are applied, white is the same number as in the
         table picture. Clamped to the pass; None for the jpeg when nothing of the region is in it."""
         lag = frames.shift(self.dpi)
@@ -1168,7 +1175,7 @@ class Scan(Exports):
         def work(samples, data):
             rows = np.arange(line, line + lines, step)
             cols = np.arange(pixel, pixel + pixels, step)
-            cols = self.width - 1 - cols if self.mirror else cols
+            cols = self.width - 1 - cols if self.flipped else cols
             block = np.stack([data[(rows + lag[c])[:, None], cols[None, :], c] for c in range(3)], axis=-1).astype(np.float32)
             block *= gains[cols]
             return jpeg(np.clip(block / top, 0, 1) ** (1 / 2.2), 90)
@@ -1186,7 +1193,7 @@ class Scan(Exports):
         # a window off its frame once left the table grey after the cut was put right.
         side = "m" if self.mirror else "p"
         grown = self._grown()
-        path = self.cache / (f"table2-raw-{side}{grown}{self.other}.jpg" if raw else f"table2-{side}-{self.table_key()}{grown}{self.other}.jpg")  # 2: the lines no pass went over are dark
+        path = self.cache / (f"table3-raw-{side}{grown}{self.other}.jpg" if raw else f"table3-{side}-{self.table_key()}{grown}{self.other}.jpg")  # 3: the lines no pass went over are dark, the way round of Edit
         try:  # made already: read with no lock at all (the file is whole or not there: keep_file)
             return path.read_bytes()
         except OSError:
@@ -1211,11 +1218,11 @@ class Scan(Exports):
             body = self.with_pass(work)
             keep_file(path, lambda fh: fh.write(body))
             if not raw:  # the positives of other numbers (and the one of before there were keys) are not shown again
-                for old in self.cache.glob(f"table2-{side}*.jpg"):
+                for old in self.cache.glob(f"table[23]-{side}*.jpg"):
                     if old != path:
                         old.unlink(missing_ok=True)
             elif grown:  # the pictures (and white) of the pass before it grew
-                for old in (*self.cache.glob(f"table2-raw-{side}-L*.jpg"), *self.cache.glob(f"table2-raw-{side}-L*.top")):
+                for old in (*self.cache.glob(f"table[23]-raw-{side}-L*.jpg"), *self.cache.glob(f"table[23]-raw-{side}-L*.top")):
                     if old != path and old != self._top_path():
                         old.unlink(missing_ok=True)
         return body
@@ -1229,13 +1236,18 @@ class Scan(Exports):
         return "%08x" % zlib.crc32(json.dumps(words).encode())
 
     # ---- queries ----
+    def pass_ratio(self) -> float:
+        """The width of the pass over its length on the film. The reduced pictures of it have whole steps along and across, so
+        at a low resolution their own pixels are not square (600 dpi: 1.7 times as long as wide)."""
+        return round(self.dpi * frames.WIDTH / (frames.DPI * max(1, self.pass_lines())), 5)
+
     def strip_window(self, w):
         x0, x1, y0, y1 = w
         kl = max(1, STRIP_PIXELS * self.dpi // frames.DPI)
         kp = self.strip_pixels()
         width = len(range(0, self.width, kp))
         left, right = y0 / kp, y1 / kp
-        if self.mirror:
+        if self.flipped:
             left, right = width - right, width - left
         return {"x": left, "y": x0 / kl, "w": right - left, "h": (x1 - x0) / kl}
 
@@ -1267,7 +1279,8 @@ class Scan(Exports):
             out["lines"], out["pixels"] = self.pass_lines(), self.width  # of the pass: what raw crops are asked in
             out.update(
                 strip={"exposure": self.exposure, "range": chain.RANGE, "purity": chain.PURITY,
-                       "width": self.strip_size[0], "height": self.strip_size[1]},
+                       "width": self.strip_size[0], "height": self.strip_size[1],
+                       "ratio": self.pass_ratio()},
                 defaults={"saturation": chain.SATURATION, "contrast": chain.CONTRAST},
                 fill=self.fill,
                 colour={"to_p3": colour.SRGB_TO_P3.tolist(), "luma_srgb": colour.SRGB_LUMA.tolist(), "luma_p3": colour.P3_LUMA.tolist()},

@@ -162,8 +162,8 @@ def plain_name(name) -> bool:
 class HandPicture:
     """The picture of a colour pass of a scanner fed by hand while its lines come (editor8200i.Live), for the page: `of_rows`
     rows of `width` pixels, 300 dpi both ways, uint16 as the scanner gives them (a negative is not turned over). It is no
-    strip as a 135's (app/livepicture.py): a row is a line of the scanner and lies as a row of the picture in Cut, the first
-    on top, or at the bottom of a film that is `mirror`ed. It stays until the next pass begins, so that the page has a
+    strip as a 135's (app/livepicture.py): a row is a line of the scanner and lies as a column of the pass's picture, the first
+    at the left of a `mirror`ed film, else at the right (openscan.Scan.flipped). It stays until the next pass begins, so that the page has a
     picture of the frame till the scan is opened. Written by the worker, read by the page: `have` grows after the rows are in."""
 
     def __init__(self, dpi: int, exposure, shape: tuple, mirror: bool):
@@ -934,7 +934,8 @@ class Station(LivePicture):
         elif isinstance(e, VendorAppRunning):
             self._fail("vendor_app", f"Quit {getattr(e, 'program', 'QuickScan Plus')}.")
         elif isinstance(e, ScannerNotFound):
-            self._fail("not_found", "Scanner not found.")
+            asleep = f" {editor8200i.ASLEEP}" if self._key in models.BY_HAND else ""  # the scanner that answered last
+            self._fail("not_found", f"Scanner not found.{asleep}")
         elif isinstance(e, NotDeveloped):  # nothing is wrong with the scanner, and where the holder waits is known
             again = "Make room on the disk, then Preview or Scan again." if disk_full(e.__cause__) else "Preview or Scan again."
             self._fail("develop", f"Read, but not put together. {fault(e.__cause__ or e)[1]}. {again}")
@@ -956,7 +957,8 @@ class Station(LivePicture):
             if step or kind == "usb":
                 self._holder = None
                 self._stale = self._stale or kind == "usb" or self._way_out() == editor8200i.SWITCH
-                text += f" {self._way_out()}"
+                asleep = kind == "usb" and not step  # nothing was under way: more likely than a scanner that hangs
+                text = f"The scanner does not answer. {editor8200i.ASLEEP} If not: {self._way_out()} ({text.rstrip('.')})" if asleep else f"{text} {self._way_out()}"
             self._fail(kind, text)
             return
         inside = step == "scan" or (kind == "usb" and self._strip_open())

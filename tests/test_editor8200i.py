@@ -26,6 +26,7 @@ from test_driver8200i import ALL, FRAME, FakeScanner  # noqa: E402
 from test_of8200i import OWNER  # noqa: E402
 from test_of8300i import ALL as ALL_8300I, LOGS as OWNER_8300I, Fake8300i  # noqa: E402
 from test_scanner import wait  # noqa: E402
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 
 def film(lines: int, pixels: int, seed: int = 1) -> np.ndarray:
@@ -327,6 +328,8 @@ class OnTheMadeUpScanner(unittest.TestCase):
         drv = make(**{"open_io": lambda: io, "app_running": lambda: False, "sleep": io.sleep, "clock": io.clock, **more})
         drv.connect()
         drv.log_dir, drv.environ = self.out, {**ALL, **ALL_8300I, models.TRIAL_VARIABLE: ",".join((*ALL.values(), *ALL_8300I.values()))}
+        if io.model is models.OF8200I:
+            drv.environ = {}  # a usual build: what models.PROVEN lets through
         if environ is not None:
             drv.environ = {models.TRIAL_VARIABLE: environ}
         return drv
@@ -368,6 +371,7 @@ class OnTheMadeUpScanner(unittest.TestCase):
         drv.prepare()  # ready, and started by this driver: Connect again sends nothing
         self.assertEqual(len(io.sent), sent)
 
+    @locked
     @on_both
     def test_no_trial_no_writes(self, io, drv, of):
         drv.environ = {}
@@ -379,6 +383,7 @@ class OnTheMadeUpScanner(unittest.TestCase):
 
     # Connect
 
+    @locked
     def test_started_by_another_program(self):
         """An 8200i that is ready before this driver started it: it is started again where that step may be sent, else nothing
         is scanned until it was switched off and on."""
@@ -405,6 +410,7 @@ class OnTheMadeUpScanner(unittest.TestCase):
         self.assertEqual(io.sent, [])
         self.assertEqual(drv.frame(1200)["dpi"], 1200)
 
+    @locked
     def test_a_carriage_away_from_home(self):
         said = []
         io = FakeScanner(started=True)

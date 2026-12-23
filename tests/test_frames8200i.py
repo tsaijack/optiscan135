@@ -95,7 +95,7 @@ class Frames8200i(unittest.TestCase):
         two = (s.table_jpg(raw=True), s.table_jpg())
         self.assertNotEqual(one[0], two[0])
         self.assertNotEqual(one[1], two[1])
-        self.assertEqual(len(list(s.cache.glob("table2-raw-p-L*.jpg"))), 1)  # the picture of the shorter pass is taken away
+        self.assertEqual(len(list(s.cache.glob("table3-raw-p-L*.jpg"))), 1)  # the picture of the shorter pass is taken away
 
     def test_a_scan_of_the_135_keeps_its_cache_names(self):
         out = self.frame()
@@ -105,7 +105,7 @@ class Frames8200i(unittest.TestCase):
         s = openscan.Scan(out.resolve(), False)
         s.load()
         s.table_jpg(raw=True)
-        self.assertTrue((s.cache / "table2-raw-p.jpg").exists())
+        self.assertTrue((s.cache / "table3-raw-p.jpg").exists())
 
     def test_a_frame_after_cut_reset_is_kept_and_the_earlier_ones_keep_their_places(self):
         out = self.frame()

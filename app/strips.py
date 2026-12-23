@@ -12,7 +12,7 @@ from pathlib import Path
 from optiscan import atomic
 from optiscan.picture import drift
 
-CACHED = re.compile(r"(meta|preview|strip|table2|noise|sharpness)-.*|gains.*\.npy|auto-crop.*\.json")  # of app-cache: made anew from the pass
+CACHED = re.compile(r"(meta|preview|strip|table[23]|noise|sharpness)-.*|gains.*\.npy|auto-crop.*\.json")  # of app-cache: made anew from the pass
 _busy = threading.Lock()
 
 

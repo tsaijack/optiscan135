@@ -17,6 +17,7 @@ import numpy as np
 from optiscan import driver, driver135i, editor8200i, frames, framescan, models, moves, of135i, scan, session, strip135i, usbio
 from optiscan.driver135i import Driver135i, narrowed, widened
 from test_framescan import Model135i
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 TRIAL = {models.TRIAL_VARIABLE: "preview,frames"}
 FIRST = "start,load,eject,quit,preview,frames"  # the steps a build for an owner has had so far
@@ -58,6 +59,7 @@ def made(folder):
 
 
 class Strip(unittest.TestCase):
+    @locked
     def test_preview_stays_then_the_frames_on_the_way_back(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, TRIAL):
             io, d = made(folder)
@@ -109,6 +111,7 @@ class Strip(unittest.TestCase):
             self.assertFalse(d.strip_open)
             self.assertTrue(io.status() & 0x08)
 
+    @locked
     def test_nothing_without_the_trial_and_what_is_not_written(self):
         with tempfile.TemporaryDirectory() as folder:
             io, d = made(folder)
@@ -460,6 +463,7 @@ class OnAWholeUnit(unittest.TestCase):
         tables = [i for i, (reg, _) in enumerate(io.written) if reg == 0x32 and (0x33, 0x0E) in io.written[i:i + 3]]
         return [[v for reg, v in io.written[i:] if reg == 0x2B][1] for i in tables]
 
+    @locked
     def test_the_stages(self):
         io, d = self.connected(loaded=False)
         at = lambda: (d.stage()["stage"], d.stage()["holder"], d.stage()["why"]["135i"])
@@ -568,6 +572,7 @@ class OnAWholeUnit(unittest.TestCase):
         line = np.fromfile(self.folder / "f/frame-1.raw", "<u2").reshape(400, 5184, 3)[200]
         self.assertEqual([line[x].tolist() for x in (900, 2000, 5000)], [[300] * 3, [24000, 18000, 12000], [300] * 3])
 
+    @locked
     def test_a_holder_it_was_switched_on_with(self):
         for holder, deep in ((SLOT, False), (DEEP, True)):
             with self.subTest(holder=holder):
@@ -771,6 +776,7 @@ class RoundsOfTheTester(unittest.TestCase):
             self.assertEqual(r["cancelled"], "ended at the person's wish")
             self.assertEqual(io.status() & 0x09, 0x08)
 
+    @locked
     def test_nothing_from_elsewhere_or_without_the_trial(self):
         with tempfile.TemporaryDirectory() as folder:
             io = Scanner()
@@ -886,6 +892,7 @@ class InfraredInTheEditorsScan(unittest.TestCase):
             sent[s:, :, c] = film[:3000 - s]
         self.assertEqual(infrared.along_shift(infrared.of_pass(sent, frames.SHIFT), sent, green=frames.SHIFT[1]), 0)
 
+    @locked
     def test_from_the_command_line(self):
         from optiscan import of135i
 

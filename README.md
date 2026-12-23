@@ -139,16 +139,17 @@ half a minute to a frame.
 ## State of the project
 
 This is young software that runs a scanner's motor without the maker's program. It has been used on
-one scanner, the author's. A fault could leave the holder stuck or strain the transport: **use it at
+the author's OpticFilm 135 and, as an experiment, on a few owners' scanners. A fault could leave the holder stuck or strain the transport: **use it at
 your own risk.** The project is not affiliated with Plustek.
 
 - Works: the OpticFilm 135 (USB `07b3:1422`) with the film strip holder.
 - Not tested: the slide holder.
-- Being tried: the **OpticFilm 135i** (`07b3:1436`). Its steps are written from owners' recordings and
-  sent to a 135i only by trial builds, step by step, and most of them have run on an owner's scanner. The
-  same way the **OpticFilm 8200i** (`07b3:1825`) and the **OpticFilm 8300i** (`07b3:181f`; nothing of ours
-  has been sent to one yet). **If you own one:** the Scanner Tester (release `tester-latest`, sources in
-  [tools/tester](tools/tester)) runs the steps one at a time and packs what it saw.
+- Experimental, from 0.2.0 on: the **OpticFilm 135i** (`07b3:1436`) and the **OpticFilm 8200i**, SE and Ai
+  (`07b3:1825`). The author has neither: the commands were written from owners' recordings and have run on one
+  135i and two 8200i. Stay beside the scanner, and tell us how it went.
+- Not supported: the **OpticFilm 8300i** (`07b3:181f`). A driver is written, but nothing of it has been sent to one
+  yet. **If you own one,** the Scanner Tester (release `tester-latest`, sources in [tools/tester](tools/tester)) runs
+  the steps one at a time and packs what it saw.
 - macOS is where it is made and used. Linux and Windows builds are made automatically and start, but
   have not met a scanner yet ([docs/linux-windows.md](docs/linux-windows.md)).
 
@@ -168,7 +169,7 @@ What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 OptiScan is open source under the MIT licence: the driver, the editor and the notes on how the scanner
 talks over USB. It exists because the NordicLab community pays for it, and it needs that support to go
-on: a 135i to write a driver for, other scanners, and Linux and Windows tried with a real scanner.
+on: a 135i and an 8200i, other scanners, and Linux and Windows tried with a real scanner.
 
 - **[Ko-fi: ko-fi.com/nordiclab](https://ko-fi.com/nordiclab)**
 - [YouTube: @nordiclab](https://www.youtube.com/@nordiclab)

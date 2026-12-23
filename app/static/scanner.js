@@ -129,14 +129,16 @@ function paintButtons() {
     say(b, on ? "Stop the pass: the holder comes home and stays inside (a pass running backward to the home sensor stops where it is; the message then says how to get the holder out). Eject stops the scan and brings the holder out" : b.dataset.title);
   }
 }
-const mirror = () => $("sc-side").value === "up";
 // The side of the film: of the scan on screen, when it is one of the connected scanner's kind; else the side last chosen
-// for that kind. At first a 135's film lies emulsion up and an 8200i's emulsion down: its sensor is under the film (the author, 2026-12-21).
+// for that kind. At first a 135's film lies emulsion up and an 8200i's emulsion down. The picture of either has to be turned
+// over then: the pass of an 8200i comes the other way round (an owner's film with writing on its edge, issue 15, 2026-12-22).
 let openScan = null;  // {hand: made by an 8200i or 8300i, mirror}
 const byHand = () => (snap?.key ? !!snap.by_hand : !!openScan?.hand);  // the scanner that answered last is remembered while it is off
+const sideOf = (turned, hand) => (turned !== hand ? "up" : "down");
+const mirror = () => $("sc-side").value === sideOf(true, byHand());
 function putSide() {
-  const hand = byHand(), last = (hand ? kept.sideHand : kept.side) ?? (hand ? "down" : "up");
-  $("sc-side").value = openScan && openScan.hand === hand ? (openScan.mirror ? "up" : "down") : last;
+  const hand = byHand(), last = (hand ? kept.sideByHand : kept.side) ?? (hand ? "down" : "up");
+  $("sc-side").value = openScan && openScan.hand === hand ? sideOf(openScan.mirror, hand) : last;
 }
 async function press(name, body) {
   const { data } = await post(`/api/scanner/${name}`, body);
@@ -180,8 +182,11 @@ function handChoice() {
   const dpi = +$("sc-hand-dpi").value, typed = $("sc-hand-exp").value.trim(), most = snap?.offers?.longest?.[dpi] ?? 8;
   return { dpi, most, exposure: typed === "" ? null : Math.min(most, Math.max(1, Math.round(10 * +typed) / 10)), colours: dpi <= 3600 && $("sc-hand-colours").checked };
 }
+const LOUD = 3;  // an 8200i: its carriage then goes in single steps that are heard (issue 15: 3.7 and 6.8 on an owner's)
 const AROUND = 9;  // seconds of what comes before and after the lines of a pass (the owners' logs, issues 15 and 16)
 let offered = "";
+// Said once the scanner is ready: only the 135 is the author's own, the others ran on a scanner or two of their owners
+const experimental = (s, line) => (!s.error && !s.busy && s.key && s.key !== "135" && line.startsWith("Ready") ? ` Experimental on this model (${s.key}): stay beside the scanner.` : "");
 // The choices of the Frame section as the scanner connected has them; what no recording of it has is said in the hint
 function applyOffers(offers) {
   const key = JSON.stringify(offers);
@@ -211,6 +216,7 @@ function handNote() {
     const seconds = passes.reduce((s, x) => s + offers.seconds[dpi] * x + AROUND, 0) + (infrared && !snap.infrared_ready ? offers.infrared_seconds + AROUND : 0);
     text = `${passes.length > 1 ? `Passes at ${passes.join(", ")}` : `Exposure ${e}`}: about ${seconds < 90 ? `${Math.round(seconds / 5) * 5} s` : `${(seconds / 60).toFixed(1)} min`}${!infrared ? "" : snap?.infrared_ready ? ", infrared is there from the preview" : " with infrared"}.`;
     if (a && e > a.advised) text += ` Above ${a.advised} the thinnest places are cut off.`;
+    if (snap.key === "8200i" && Math.max(...passes) > LOUD) text += ` The motor is loud above exposure ${LOUD}.`;
   }
   if ($("sc-hand-note").textContent !== text) $("sc-hand-note").textContent = text;
 }
@@ -429,6 +435,7 @@ $("sc-eject").onclick = () => (STOPPABLE.includes(snap?.busy) ? stopNow(snap.bus
 // The person's choices are the defaults from then on: kept with the other choices, put back on load.
 const FIELDS = { dpi: "sc-dpi", side: "sc-side" };
 const kept = { ...pref("scanner", {}) };
+delete kept.sideHand;  // until 2026-12-22 the words of an 8200i's side were the wrong way round
 if (kept.width === "half" || kept.width === "ultra") kept.dpi = kept.width === "ultra" ? "7200" : "1800";  // the Sensor choice of before
 delete kept.width;
 for (const [key, id] of Object.entries(FIELDS)) {
@@ -436,7 +443,7 @@ for (const [key, id] of Object.entries(FIELDS)) {
 }
 for (const [key, id] of Object.entries(FIELDS)) {
   $(id).addEventListener("change", () => {
-    kept[key === "side" && byHand() ? "sideHand" : key] = $(id).value;
+    kept[key === "side" && byHand() ? "sideByHand" : key] = $(id).value;
     setPref("scanner", { ...kept });
   });
 }
@@ -521,7 +528,7 @@ function apply(s) {
   const line = s.error ? s.error.text : s.message || "", msg = $("sc-msg"), notes = (s.notes || []).join(" ");
   if (msgLine !== line) { msgLine = line; msgSince = Date.now(); }
   const old = !s.error && !busy && Date.now() - msgSince > MSG_SECONDS * 1000;
-  const says = old && notes ? notes : line;  // what the person should know of the last scan (no infrared, another exposure) stays till the next
+  const says = old && notes ? notes : line + experimental(s, line);  // what the person should know of the last scan (no infrared, another exposure) stays till the next
   if (msg.textContent !== says) msg.textContent = msg.title = says;
   msg.className = `text ${s.error ? "err" : "note"}`;
   const p = s.pass;
@@ -931,7 +938,7 @@ function reveal(now) {
 const LUT = Uint8ClampedArray.from({ length: 65536 }, (_, v) => 255 * Math.pow(v / 65535, 1 / 2.2));
 function paint(from, to) {
   if (!live.ctx || !live.height) return;
-  const w = live.width, flip = mirror();
+  const w = live.width, flip = !mirror();  // as openscan.Scan.flipped
   if (live.hand) { paintHand(from, to, w, flip); return; }
   const img = live.ctx.createImageData(w, to - from);
   for (let y = from; y < to; y++) {
@@ -943,7 +950,7 @@ function paint(from, to) {
   }
   live.ctx.putImageData(img, 0, from);
 }
-function paintHand(from, to, w, flip) {  // the rows are columns: from the left, from the right on a film turned over
+function paintHand(from, to, w, flip) {  // the rows are columns: from the left, from the right where the pass is turned over
   const n = to - from, img = live.ctx.createImageData(n, w);
   for (let r = 0; r < n; r++) {
     const row = live.rows[from + r], x = flip ? n - 1 - r : r;

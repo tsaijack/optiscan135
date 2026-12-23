@@ -3839,8 +3839,8 @@ a 135i on USB `python -m optiscan` routes every command but `status` there:
   scan" and "scan stopped", `reload` for a load from ejected, `ultra` above 3600.
 - **The gate** (`models.step_allowed`, `usbio.UsbIo.step`): a model that is not writable as a whole takes a
   step when it is in `models.PROVEN` for the model (after an owner's archive shows it ran) or the build names
-  it in the environment (`OPTISCAN_TRIAL=start,load`: a trial build, one new kind of risk a build). `PROVEN` of
-  the 135i is empty. The transport refuses every write to a 135i outside a named and allowed step.
+  it in the environment (`OPTISCAN_TRIAL=start,load`: a trial build, one new kind of risk a build). `PROVEN` holds
+  what ran on an owner's 135i and 8200i since 2026-12-22. The transport refuses every write to a 135i outside a named and allowed step.
 - **The log of a run** (`optiscan/runlog.py`): every transfer of a step, the reads of the state before and after
   it included, goes to `usb-<time>-<step>.log` in the run's directory in the format of the usbtrace recordings
   (table uploads in `.log.bulk`, image reads by length, interrupt bytes, NOTE lines for the step, the stage and
@@ -4081,6 +4081,35 @@ exposure 1, 0.46 at 2, 0.90 at 3.9 and over it at 5 (`picture/fill.py`, `scale_o
 nobody has measured on a 135i: the exposures are planned with the 135's number, and the editor names it as not measured.
 
 #### Pins that differ from one 135i to another (2026-12-21)
+
+#### The second run of our driver on that 135i (2026-12-22, Scanner Tester 0.10.0) **[hw]**
+
+schabert68 (issue 3) ran every round, 117 commands; each that was sent came to its end, and two were refused before a write because the
+scanner stood elsewhere. For the first time on a real 135i:
+
+- **Without the switch**: a second whole scan with the holder inside (`again`), also after a stopped scan, twice; a second preview;
+  the next strip straight after an eject (`reload`); `out` with the holder in the slot at switching on, and with it left deep inside
+  after a load, where one move was enough.
+- **29 loads of 29** took the holder at the first try (4 of 18 failed the day before). The second try of a load was not needed, so that
+  repair has still not been seen at work. A start with a holder in the slot moves it out in 1.598 s, a quit in 0.88 s.
+- **Six frames in a row**, back from the far end: 166.7 s, 35298 lines. All six whole, 0 to 24 lines from where the preview has
+  them. **Two frames** and **one three times** (exposure 1 back, 2 forth, 4 back): whole too. A frame after a crossing at 300 dpi lies
+  96 to 108 lines earlier than its motor place: the shift `framescan.ahead_of` plans with.
+- **7200**: 72441 lines of 72441 in 565.7 s. Even and odd columns see a place 4 lines apart in all three colours (correlation 0.28 to 0.61
+  against 0.14 to 0.22 unshifted), as on the 135; the colour rows lie 24 lines apart; even and odd columns differ by 0.2 to 0.6 % in level.
+- **Repeated scans** at 1200 lie within 0 to 3 lines of 3600 on each other and differ by up to 1.4 % in level; two previews by 9 lines.
+- **Exposure**: the level of a frame is the same at 1, 2 and 4 (the shading table brings every pass to one level); the lightest half per
+  cent of the frame reads 28055, 28511, 29281 in red, so red does not run full at 4 on that film. The local noise in the
+  flattest places, film grain included, in percent of the level (every twelfth pixel, one frame):
+
+  | Level | red 1 / 2 / 4 | green | blue |
+  |---|---|---|---|
+  | 2000 to 4000 | 5.4 / 3.9 / 3.1 | 5.9 / 4.4 / 3.6 | 5.9 / 4.5 / 3.7 |
+  | 8000 to 16000 | 3.9 / 3.1 / 2.7 | 4.5 / 3.8 / 3.7 | 3.7 / 3.0 / 2.6 |
+
+  So exposure 2 takes most of what there is to take in the light parts, 4 still helps in the dense ones.
+
+Not seen yet: a load that is asked for again after the rollers missed, the app itself on a 135i, and any of this on a second unit.
 
 A third owner's 135i (Apple silicon Mac, QuickScan Plus 2.8.8.1, Scanner Tester 0.5.0; `recordings/135i-jlwilliamsomaha`,
 the analysis in `journal/2026-12-21/135i-jlwilliamsomaha.md`) reads two registers otherwise than the first owner's:
@@ -5537,9 +5566,28 @@ against -0.08 to 0.13 with no shift. At 3600 and 1200 they lie on the same lines
 the 135 has between its two rows (`wide.row_distance`). Until that day a frame at 7200 was stored with the shift in it. An
 8300i is taken to have the same (3.95 lines by pyopticfilm's notes; no log has its pass at 7200).
 
-**Missing.** On a real 8200i have not run: the editor (`Station.frame`; on the simulated scanner only), `8200i-restart`,
-`8200i-home`, 1800 and 2400, infrared at any resolution but 3600, exposure 2 on the Ai, any other exposure. Unknown: the travel
-outside the recorded windows and exposures other than 1, 2 and 4, and how full the pixel's well is.
+**Run by our driver on the Ai** (2026-12-22, issue 15, Scanner Tester 0.10.0 and `trial-3`): `8200i-restart` (16 ms, nothing moves);
+`8200i-home` in 0.3 s from beside the home sensor (`0x101` d0, d9, d8; not from farther away) and a whole infrared pass after it;
+1800 (1720 lines), exposure 2 (levels 2.0 times those of 1), infrared at 1200 (nine passes whole), the editor from Connect to Export
+with passes at exposure 1.7, 3.7 and 6.8 at 3600. A line took 9.52, 20.73 and 38.09 ms, as reckoned. A pass at 7200 and exposure 1.7 was
+stopped by hand at line 4075 of 6881 and ended clean. The start sent to a cold and to a started scanner is the same to the byte.
+
+**Which way round.** A pass laid as the scanner gives it shows a film that lies emulsion down as its mirror image (the owner's film with
+writing on its edge), and one that lies emulsion up the right way: the reverse of the 135. The editor turned it over for the wrong side
+until that day. Told by one owner; the 8300i is taken to do the same.
+
+**The sound of the slow passes.** The owner heard the motor loud at exposure 3.7 and 6.8. The pass makes 14400 steps an inch, quarter
+steps (reg 0xa0 = 12: bits 0-2 for the pass, 3-5 for the fast moves), 714 a second at 3600 and exposure 1, 420 at 1.7, 193 at 3.7
+and 105 at 6.8, and as few at 7200 and 1.7. VueScan's recordings go no lower than exposure 2. Eighth steps made the slow passes of the
+135 quiet (reg 0xa0 there). `of8200i.image_pass(fine=True)` writes 0xa0 = 13 before the pass, with a table of half the periods, so the
+carriage goes as fast; the next scan writes 12 again. It has the step `8200i-fine`, is in the Scanner Tester only and has **not run on
+a scanner**. That the sound does no harm is not proved either.
+
+**Asleep.** After two to five minutes without use the light turns orange and the scanner leaves the USB: a command then ends in
+"Other error", a Connect finds no scanner. A button on it wakes it (the owner's words; no log holds the moment).
+
+**Missing.** On a real 8200i have not run: a whole pass at 7200 on the Ai (6878 lines on the SE), 2400, the way home from farther than
+beside the sensor, eighth steps. Unknown: the travel outside the recorded windows, and how full the pixel's well is.
 
 ## The OpticFilm 8300i
 

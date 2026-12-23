@@ -38,18 +38,18 @@ def by_hand(folder: Path) -> bool:
 
 
 def last_side(scans: Path, hand: bool = False) -> bool:
-    """The side of the film of the newest scan in `scans` that tells it: what the person chose last in the editor.
-    `hand`: of the scans of an 8200i or an 8300i, else of the other scanners': the film lies the other way in each. False when no
-    scan tells."""
+    """The side of the film (scan.json "mirror") of the newest scan in `scans` that tells it: what the person chose last in the editor.
+    `hand`: of the scans of an 8200i or an 8300i, else of the other scanners': the film lies the other way in each. When no
+    scan tells, a film that lies emulsion down in the first and is not turned over in the second."""
     try:
         folders = sorted((d for d in scans.iterdir() if d.is_dir()), key=lambda d: d.name, reverse=True)
     except OSError:
-        return False
+        return hand
     for d in folders:
         found = side(d)
         if found is not None and by_hand(d) == hand:
             return found
-    return False
+    return hand
 
 
 def to_words(picture: np.ndarray) -> np.ndarray:

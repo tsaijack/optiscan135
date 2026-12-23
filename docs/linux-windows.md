@@ -50,8 +50,8 @@ WinUSB driver. The free tool [Zadig](https://zadig.akeo.ie) does the switch:
 1. Plug in the scanner and switch it on.
 2. Open Zadig and choose Options > List All Devices.
 3. Pick the device with USB ID `07B3 1422` (its name may be "OpticFilm 135"
-   or "Film Scanner"). A trial build is for another scanner: `07B3 1436` is
-   the 135i, `07B3 1825` the 8200i, `07B3 181F` the 8300i.
+   or "Film Scanner"). For another scanner: `07B3 1436` is the 135i,
+   `07B3 1825` the 8200i.
 4. Make sure the target driver is WinUSB.
 5. Press Replace Driver.
 
@@ -73,12 +73,14 @@ the program is not signed: choose More info, then Run anyway.
 
 ## A build for other scanners (trial)
 
-The usual build sends nothing to a 135i, an 8200i or an 8300i. For an owner
-who agreed to try one, a trial build is made on that system with the names
-of the steps it may send:
+The usual build scans with the 135, and as an experiment with the 135i and
+the 8200i: it sends them what has run on an owner's scanner
+(`optiscan/models.py`, `PROVEN`). An 8300i it only reads. For an owner who
+agreed to try a step that has not run yet, a trial build is made on that
+system with the names of the steps it may send:
 
 ```
-python packaging/build.py --trial 8200i-start,8200i-scan
+python packaging/build.py --trial 8300i-start,8300i-scan
 ```
 
 It goes to `local/appbuild/dist-trial`, and its archive has `trial` in its

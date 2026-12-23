@@ -113,6 +113,24 @@ def in_order(test, nodes, what):
     test.assertEqual(idx, sorted(idx), f"{what}: not in this order in the file")
 
 
+class ModuleTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_no_module_waits_at_its_top(self):
+        """No `await` outside a function in the page's modules. WebKit before Safari 27 (bug 242740) runs an importer of
+        such a module before it is ready when several scripts import it: on an owner's macOS 26.7 Edit and the large view
+        of Scan stayed dead, "Loading..." for good (issue 3, 2026-12-22)."""
+        # the body of a plain function: `await` is a syntax error there unless it stands in an async function of its own
+        check = """const fs = require("fs"), bad = [];
+for (const f of process.argv.slice(1)) {
+  const text = fs.readFileSync(f, "utf8").replace(/^import [^;]*;/gm, "").replace(/^export (?=const|let|function|async|class)/gm, "").replace(/^export \\{[^}]*\\};?/gm, "");
+  try { new Function('"use strict";' + text); } catch (e) { bad.push(f + ": " + e.message); }
+}
+console.log(JSON.stringify(bad));"""
+        files = sorted(str(f) for f in STATIC.glob("*.js"))
+        out = subprocess.run(["node", "-e", check, *files], capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(out.stdout or "null"), [], out.stderr)
+
+
 class TopBarTests(unittest.TestCase):
     def test_title(self):
         """The window title starts with the product's name."""

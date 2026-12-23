@@ -18,6 +18,7 @@ import joins  # noqa: E402
 import livepicture  # noqa: E402
 import simulated  # noqa: E402
 from optiscan import driver, frames, framescan, models, session  # noqa: E402
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 LINES = 400
 OPTS = {"dpi": 300, "exposure": 1, "mirror": False}
@@ -221,6 +222,7 @@ class Order(Base):
         self.assertIsNone(fake.io)
         self.assertEqual((s["connected"], s["error"]), (True, None))
 
+    @locked
     def test_a_model_that_is_only_read_says_so_and_stays_connected_with_its_name(self):
         """An OpticFilm 135i answers `status` and nothing is written to it (optiscan/models.py): the page keeps the
         connection and the name of the scanner (its label hangs on "model" of the snapshot alone), and says why."""

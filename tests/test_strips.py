@@ -2,6 +2,7 @@
 what is written, kept and put back. How well a real frame is straightened was looked at on a 135i's scan of 2026-12-22."""
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -74,6 +75,13 @@ class Straightened(unittest.TestCase):
             drift.undo(d)
             self.assertEqual((d / "pass.raw").read_bytes(), before)
             self.assertEqual((drift.state(d), drift.undo(d)), ([], []))
+
+    def test_the_pictures_of_the_whole_pass_are_made_anew(self):
+        """The names openscan gives them have a number that goes up (table2, then table3): strips.CACHED has to know the one in use."""
+        made = set(re.findall(r'f"((?:table|strip-)\d)', (ROOT / "app/openscan.py").read_text(encoding="utf-8")))
+        self.assertTrue(made)
+        for name in made:
+            self.assertTrue(strips.CACHED.match(f"{name}-raw-p.jpg"), name)
 
     def test_a_record_that_does_not_fit_changes_nothing(self):
         with tempfile.TemporaryDirectory() as t:

@@ -18,6 +18,7 @@ from optiscan import afe, driver, driver8200i as d, models, of8200i as m, runlog
 from optiscan.of135i import Refused, Stopped  # noqa: E402
 from owners import owner  # noqa: E402
 from test_of8200i import LINE, LOGS, joined, ours, recorded, scans  # noqa: E402
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 ALL = {models.TRIAL_VARIABLE: ",".join(d.STEP.values())}
 REFERENCE, FRAME = 2300, 60
@@ -248,6 +249,20 @@ class OnAMadeUpScanner(unittest.TestCase):
         period = int.from_bytes(bytes(io.regs[x] for x in (0x7D, 0x7E, 0x7F)), "big")
         self.assertEqual((period, period % 16), (25200, 0))
 
+    def test_a_pass_in_eighth_steps_is_a_trial_of_its_own(self):
+        io = FakeScanner(started=True)
+        with self.assertRaises(Refused):
+            d.Run(io, self.out, io.sleep, io.clock, self.only("8200i-scan")).scan(600, exposure=3.7, fine=True)
+        for kwargs in ({"exposure": 1}, {"exposure": 3.7, "infrared": True}):
+            with self.assertRaises(Refused):
+                self.drive(io).scan(600, fine=True, **kwargs)
+        self.assertEqual(io.sent, [])
+        r = d.Run(io, self.out, io.sleep, io.clock, self.only("8200i-fine")).scan(600, exposure=3.7, fine=True)
+        self.assertEqual((r["step"], r["lines"], r["stage_after"], io.regs[0xA0]), ("8200i-fine", FRAME, "ready", 0x13))
+        self.assertTrue(json.loads((self.out / "pass.json").read_text())["fine"])
+        self.assertEqual(self.drive(io).scan(600)["lines"], FRAME)   # the next one has the steps of the recordings again
+        self.assertEqual(io.regs[0xA0], 0x12)
+
     def test_exposures_out_of_reach_are_refused(self):
         self.assertEqual([m.longest_exposure(d) for d in (600, 1200, 3600, 7200)], [8, 8, 8, 4.6])
         for dpi, window in d.WINDOWS.items():  # every step period fits a motor table
@@ -270,6 +285,7 @@ class OnAMadeUpScanner(unittest.TestCase):
         self.drive(io).scan(600)
         self.assertEqual(seen, [(n, 0, False) for n in range(1, 8)])
 
+    @locked
     def test_refused_with_nothing_sent(self):
         away = FakeScanner(started=True)
         away.at = 500
@@ -353,6 +369,7 @@ class OnAMadeUpScanner(unittest.TestCase):
     def only(self, *steps):
         return {models.TRIAL_VARIABLE: ",".join(steps)}
 
+    @locked
     def test_started_again(self):
         """VueScan on Windows sends the block to a scanner it started before, at home (TestTheStart below)."""
         io = FakeScanner(started=True)
@@ -364,6 +381,7 @@ class OnAMadeUpScanner(unittest.TestCase):
         self.assertEqual((r["step"], r["stage_after"], self.moves(io)), ("8200i-restart", "ready", []))
         self.assertEqual([op for op in io.sent if op[0] != "bulk"], [tuple(op) for op in ours(m.power_on())])
 
+    @locked
     def test_home_from_where_a_pass_was_cut(self):
         io = FakeScanner(started=True)
         io.at = 14000
@@ -390,6 +408,7 @@ class OnAMadeUpScanner(unittest.TestCase):
         self.assertIn("wait 30 s", str(caught.exception))
         self.assertEqual(io.sent, [])
 
+    @locked
     def test_the_start_waits_for_the_carriage(self):
         io = FakeScanner()     # the carriage away, whatever the other registers say: the block would set it off, so it is the way home's step
         io.at = 6000

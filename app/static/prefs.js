@@ -1,11 +1,12 @@
 // What the person chose in the page (keys, panels, layout, the options of the scanner), kept by the server in
 // editor.json of the scans folder. The page's own storage would not do: the application serves the page from another
-// port at every start, and the browser keeps its storage per address.
+// port at every start, and the browser keeps its storage per address. They come inside the page (#prefs, written there
+// by server.Handler.page) and are not asked for here: with an `await` at the top of this module, which nearly every other
+// imports, some WebKits may run an importer before the answer is there, and that window then stays dead (tests/test_page.py).
 let data = {};
 try {
-  const r = await fetch("/api/prefs");
-  if (r.ok) data = await r.json();
-} catch (e) { /* no server answer: the defaults */ }
+  data = JSON.parse(document.getElementById("prefs").textContent) || {};
+} catch (e) { /* a page without them: the defaults */ }
 
 let queue = Promise.resolve();
 const write = () => {

@@ -51,24 +51,25 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     `infrared.raw`, the marks of the Dust window from it, the settings Infrared capture and its mode, the model in
     the Scanner panel; the stand-in scan `local/scans/135i-ir-20261217` (one Toggle frame, another owner's unit).
     Left: the repair from those marks judged on the frame.
-  - **Where each step stands** (2026-12-22). A step is sent only by a build made with its name in `OPTISCAN_TRIAL` (`TRIAL` of
-    the builds): `models.PROVEN` is empty for every model but the 135. "First", "second", "third" are the owners schabert68,
-    alfonscarpio and jlwilliamsomaha. The number in the last column is the order for an owner. Trials 1, 3, 6 and 7 are in
-    Scanner Tester 0.9.0 (out since 2026-12-21; no owner's answer is here yet), the others in the next one (written, not
-    released, run only on made-up scanners).
+  - **Where each step stands** (2026-12-22). The steps that ran are in `models.PROVEN` since 2026-12-22 (the
+    author's decision: released as experimental from 0.2.0 on, one owner's word a model is enough). Any other is sent only by a build
+    made with its name in `OPTISCAN_TRIAL` (`TRIAL` of the builds): `calibrate`, `8200i-fine`, all of the 8300i. "First", "second", "third" are the owners schabert68,
+    alfonscarpio and jlwilliamsomaha. The number in the last column is the order for an owner. All of them went
+    through on the first owner's on 2026-12-22 (Scanner Tester 0.10.0; `docs/protocol.md`, "The second run of our driver on that
+    135i"). Left: a missed load asked for again, the app itself, a second unit.
 
     | Step of a 135i | `OPTISCAN_TRIAL` | Written from | Ran on a real 135i | To try next, and what it tells |
     |---|---|---|---|---|
-    | Start, load, quit, eject | `start`, `load`, `quit`, `eject` | recordings of all three | the first's, 2026-12-19 to 21; 4 loads of 18 missed by the rollers | 1. Three rounds without the switch, the holder taken out and put back: does a load missed by the rollers go through when it is asked for again |
-    | The holder inside at switching on | `out` | VueScan on the second's, and our own reads | the first's, once; the check at its end is corrected since | 2. Switched on with the holder in the slot; later with it deep inside |
+    | Start, load, quit, eject | `start`, `load`, `quit`, `eject` | recordings of all three | the first's, 2026-12-19 to 21; 4 loads of 18 missed by the rollers, then 29 of 29 on 2026-12-22 | 1. Three rounds without the switch, the holder taken out and put back: does a load missed by the rollers go through when it is asked for again |
+    | The holder inside at switching on | `out` | VueScan on the second's, and our own reads | the first's, in the slot and deep inside, 2026-12-22 | 2. Switched on with the holder in the slot; later with it deep inside |
     | Scan at 1200 and 3600, a stop | `scan` | recordings of all three | the first's: whole scans, a stop at line 3728 | 3. Scan, eject and a new start, twice; two stops: the states after them |
-    | Another scan with the holder inside | `again` besides | recordings of all three; after a stop VueScan only | no | 4. 1200 twice, 1200 after a stop, two previews: Preview pressed again in the app hangs on it |
-    | The next strip straight after an eject | `reload` besides | four recordings of the second's | no | 5. Scan, eject, the next strip, scan: saves the owner a Connect a strip |
-    | Preview to the far end, frames on the way back | `preview`, `frames` | the 135's own passes; on no recording | the first's: a preview, two frames, crossings, a stop | 6. Two frames again: are they whole, now that the plan goes by `framescan.ahead_of`; then six in a row |
-    | A frame at several exposures | the same | the same | exposures 1 and 2 only | 7. A frame at 1, 2 and 4: noise against exposure and where red runs full, which nobody has measured (T7) |
+    | Another scan with the holder inside | `again` besides | recordings of all three; after a stop VueScan only | the first's: after a scan, after a stop, a second preview, 2026-12-22 | 4. 1200 twice, 1200 after a stop, two previews: Preview pressed again in the app hangs on it |
+    | The next strip straight after an eject | `reload` besides | four recordings of the second's | the first's, once, 2026-12-22 | 5. Scan, eject, the next strip, scan: saves the owner a Connect a strip |
+    | Preview to the far end, frames on the way back | `preview`, `frames` | the 135's own passes; on no recording | the first's: a preview, two frames, crossings, a stop; six in a row, all whole, 2026-12-22 | 6. Two frames again: are they whole, now that the plan goes by `framescan.ahead_of`; then six in a row |
+    | A frame at several exposures | the same | the same | 1, 2 and 4, 2026-12-22 (noise: `docs/protocol.md`) | 7. A frame at 1, 2 and 4: noise against exposure and where red runs full, which nobody has measured (T7) |
     | Scan with infrared (Toggle) | `infrared` | recordings of the first's and the third's | the first's, 72398 lines | with the next row on one frame: which of the two the 135i gets (below) |
     | Infrared pass of its own | `preview`, `frames` | the Mac driver read; on no recording | the first's, one frame at 1800 | places found against Toggle's on the same frame, at 1800 and 3600 (T8) |
-    | Scan at 7200 | `ultra` besides | the third's and the second's | no | 8. Last: ten minutes, 4.6 GB; the piece of 1024 x 1024 shows how the two rows lie beside each other |
+    | Scan at 7200 | `ultra` besides | the third's and the second's | the first's, 72441 lines, 2026-12-22 | 8. Last: ten minutes, 4.6 GB; the piece of 1024 x 1024 shows how the two rows lie beside each other |
     | Scan at 600, 1800, 2400 | `scan` | the third's, the second's; 1800 the first's too | no | In no trial: the command line only |
 
   - **Not written for a 135i**, and why: the load with the lamp on (the ordinary load serves from the same state); a pass again
@@ -106,8 +107,8 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     `infrared` of the gate), and so were the two ways an owner tries all of it: Scanner Tester 0.6.0 with the
     driver's commands one at a time (`tools/tester/drive.py`) and a trial build of the app
     (`TRIAL=... zsh packaging/macos/build.sh`; `packaging/build.py --trial ...` on Linux and Windows).
-    Order for an owner: the tester first, the app after its archive is read. The trial build `trial-2` (2026-12-21, for the 135i
-    and the 8200i) is out; what was written on 2026-12-22 is not in it, and nobody has reported on the app from a real 135i.
+    Order for an owner: the tester first, the app after its archive is read. The trial build `trial-4` (2026-12-22, for the 135i
+    and the 8200i) has what was written up to that day. The app of `trial-3` previewed and scanned on schabert68's 135i on 2026-12-22, but showed nothing: `await` at the top of `prefs.js` on macOS 26 (docs/editor.md). To see: the same with the repaired page.
   - **To write, in this order** (each tried on recordings standing in for the scanner):
     1. A profile per model in `optiscan/models.py` for the sequence modules (registers, clock and its time limits,
        32 shading banks, `MAXWD` and `BUFSEL`, motor curve and ticks, front end, levels, row shift); the model
@@ -293,21 +294,21 @@ Walked through by the author on a real strip, start to export; each point is "as
 
 - **The OpticFilm 8200i** (banenaa's Ai, issue 15, and AlLaguna's SE, issue 16; no scanner at hand): `optiscan/of8200i.py`,
   `optiscan/driver8200i.py`; `docs/protocol.md`, "The OpticFilm 8200i Ai". Scanner Tester's trials through 0.7.2 ran on the Ai,
-  a checkout on Windows on the SE. The trial builds of the app `trial-8200i-1` and `trial-2` (the exposure from the preview,
-  OptiScan, infrared at 1200) are out since 2026-12-21, an answer awaited; the rows "no" with a step of their own, and 1800,
-  need a newer one or the next Scanner Tester.
+  a checkout on Windows on the SE. The trial builds of the app went to banenaa from 2026-12-21 on;
+  `trial-3` and Scanner Tester 0.10.0 ran on the Ai on 2026-12-22 (`docs/protocol.md`, "Run by our driver on the Ai").
 
   | Step of an 8200i | `OPTISCAN_TRIAL` | Written from | Ran on a real one | To try next, and what it tells |
   |---|---|---|---|---|
   | Start | `8200i-start` | VueScan on the Ai, 11 recordings | both | |
   | Scan at 600, 1200, 3600, a stop | `8200i-scan` | the same | both | The app: Connect, Preview, a film of three frames, Export |
-  | Scan at 7200 | `8200i-scan` | the same | the SE, 6878 lines | The window of 6881 lines; the comb of the sensor's columns laid right |
-  | Exposure 2 | `8200i-scan` | the same | the SE | On the Ai, a plain scan after it. Longer ones are the editor's Auto and OptiScan |
-  | Scan at 1800 | `8200i-scan` | one recording | no | The editor offers it |
+  | Scan at 7200 | `8200i-scan` | the same | the SE, 6878 lines; the Ai to line 4075, stopped by hand | A whole one on the Ai. The window of 6881 lines; the comb of the sensor's columns laid right |
+  | Exposure 2; 1.7, 3.7, 6.8 | `8200i-scan` | the same; worked out | 2 on both, the others on the Ai | The slow ones are loud: the row below |
+  | A slow pass in eighth steps | `8200i-fine` | the 135 | no (Scanner Tester 0.11.0) | Exposure 3.7 as it is, then so: which is quieter. Into the editor only after that |
+  | Scan at 1800 | `8200i-scan` | one recording | the Ai | |
   | Infrared at 3600 | `8200i-infrared` | the same | both | |
-  | Infrared at 1200 | `8200i-infrared` | worked out from 600 and 3600 | no (in `trial-2`) | The editor makes every infrared pass so: does the dust show as reckoned |
-  | The start of a scanner that is started | `8200i-restart` | the 11 recordings open so | no | Start, start again, a scan: the app opened again without the switch |
-  | The way home | `8200i-home` | one recording, VueScan on a Mac | no | A scan given up before its pass, the way home, a scan at once: no recording has that scan |
+  | Infrared at 1200 | `8200i-infrared` | worked out from 600 and 3600 | the Ai | |
+  | The start of a scanner that is started | `8200i-restart` | the 11 recordings open so | the Ai | |
+  | The way home | `8200i-home` | one recording, VueScan on a Mac | the Ai, from beside the sensor | From farther away, after a pass that was cut |
 
   Not written for it: the infrared pass on the way back (on no recording; the reference is read before the carriage leaves
   it), 2400 in the editor (it cannot store it), a crop, and the holder for slides.

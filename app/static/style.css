@@ -5,9 +5,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; user-select: none; }
 #app { display: grid; height: 100vh; grid-template-columns: 280px 120px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 110px; }
 #controls { grid-column: 1; grid-row: 1 / 3; background: var(--panel); border-right: 1px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
-#strip { grid-column: 2; grid-row: 1 / 3; background: var(--panel2); border-right: 1px solid var(--line); overflow: hidden; }
-#strip-box { position: relative; width: 120px; height: 100%; }
-#strip-img { display: block; width: 120px; height: 100%; }
+#strip { grid-column: 2; grid-row: 1 / 3; background: var(--panel2); border-right: 1px solid var(--line); overflow: hidden auto; scrollbar-width: none; }
+/* the strip in the shape of its film: a short one ends early, one longer than the window is made narrower, then scrolls */
+#strip-box { position: relative; width: clamp(72px, calc(100vh * var(--strip-ratio, 0.1437)), 120px); aspect-ratio: var(--strip-ratio, 0.1437); margin: 0 auto; }
+#strip-img { display: block; width: 100%; height: 100%; }
 .win { position: absolute; border: 1px solid var(--dim); cursor: pointer; }
 .win span { position: absolute; left: 2px; top: 0; font-size: 11px; color: var(--text-hi); text-shadow: 0 0 2px #000; }
 .win.on { border: 2px solid var(--accent); }
@@ -207,7 +208,7 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #app:is(.tab-scan, .tab-cut) { grid-template-columns: 280px minmax(0, 1fr) 0; }
 #app.tab-scan { grid-template-rows: minmax(0, 1fr) 0; }
 #app:is(.tab-scan, .tab-cut) #strip { display: flex !important; justify-content: center; align-items: flex-start; grid-column: 2; grid-row: 1; padding: 16px; overflow: auto; background: var(--ctl); }
-#app:is(.tab-scan, .tab-cut) #strip-box { flex: none; width: min(480px, 100%); height: auto; aspect-ratio: var(--strip-ratio, 121 / 842); box-shadow: 0 0 0 1px var(--line); }
+#app:is(.tab-scan, .tab-cut) #strip-box { flex: none; width: min(480px, 100%); height: auto; margin: 0; aspect-ratio: var(--strip-ratio, 0.1437); box-shadow: 0 0 0 1px var(--line); }
 #app:is(.tab-scan, .tab-cut) :is(#strip-img, #live) { width: 100%; height: 100%; }
 #app.tab-cut .win span { font-size: 14px; left: 5px; top: 2px; }
 #app.tab-cut #filmstrip { grid-column: 2; display: flex !important; }

@@ -13,6 +13,7 @@ from test_135i import BLACK, BLACK_FF, DARK_LINES, OPEN1, PLAIN1, WHITE, WHITE_L
 import struct
 import trace_io
 from trace_io import interrupts
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 TRIAL = {models.TRIAL_VARIABLE: "start,load,scan,quit,eject"}
 COLD = {"gpio": 0x00, "037": 0x15, "031": 0xFF, "032": 0x03, "100": 0x00, "101": 0x40}
@@ -72,6 +73,7 @@ class Stage(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
+    @locked
     def test_steps_of_a_model(self):
         self.assertTrue(models.step_allowed(models.OF135, None, {}))
         self.assertFalse(models.step_allowed(models.OF135I, None, TRIAL))
@@ -79,8 +81,8 @@ class Gate(unittest.TestCase):
         self.assertTrue(models.step_allowed(models.OF135I, "start", {models.TRIAL_VARIABLE: "start"}))
         self.assertFalse(models.step_allowed(models.OF135I, "load", {models.TRIAL_VARIABLE: "start"}))
         self.assertEqual(models.trial_steps({models.TRIAL_VARIABLE: " start, flash ,"}), {"start"})
-        self.assertEqual(models.PROVEN[models.OF135I.product_id], frozenset())  # nothing has run on a 135i
 
+    @locked
     def test_the_transport_refuses(self):
         io = usbio.UsbIo(SimpleNamespace(idProduct=models.OF135I.product_id, idVendor=models.VENDOR_ID))
         for step in (None, "start"):
@@ -90,6 +92,7 @@ class Gate(unittest.TestCase):
             with self.assertRaises(usbio.MotionRefused):
                 io.bulk_out(bytes(512))
 
+    @locked
     def test_no_step_without_the_trial(self):
         io = SimpleNamespace(model=models.OF135I)
         with tempfile.TemporaryDirectory() as d:
@@ -560,6 +563,7 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(of135i.command(self.io(LOADED), SimpleNamespace(cmd="stage"), say=said.append), 0)
         self.assertEqual(said[-1], "stage: loaded")
 
+    @locked
     def test_what_is_not_written_and_what_is_not_tried(self):
         said = []
         self.assertEqual(of135i.command(self.io(LOADED), SimpleNamespace(cmd="prescan"), say=said.append), 7)

@@ -55,8 +55,9 @@ scanner reads the next one (`app/ahead.py`), and what is left at the end of a sc
 
 ## Scan: a scanner fed by hand (OpticFilm 8200i, 8300i)
 
-Written 2026-12-20 to 22, on the simulated scanner and owners' recorded passes; the editor has not been reported on from a
-real one. Only a trial build sends anything to these scanners ([linux-windows.md](linux-windows.md),
+Written 2026-12-20 to 22, on the simulated scanner and owners' recorded passes; run by an owner on an 8200i Ai on
+2026-12-22 (`trial-3`), not on an 8300i. From 0.2.0 on the usual build scans with an 8200i, as an experiment; only a trial build
+sends anything to an 8300i ([linux-windows.md](linux-windows.md),
 `packaging/macos/build.sh`; the steps: [plan.md](plan.md), 5.3).
 
 - **Connect** (`Driver8200i.prepare`): a scanner just switched on is started; an 8200i that another program or an earlier run
@@ -93,6 +94,11 @@ real one. Only a trial build sends anything to these scanners ([linux-windows.md
 - Ctrl-C, Stop or a read that fails while the chip brings the carriage home stops nothing: the way home is waited out.
 - An 8200i whose lamp another program left on is started again before a scan. The picture of a pass is not kept in the log
   folders (`<scans>/<model>-logs`), only the log and the calibration lines.
+- **Emulsion**: *Down* turns the picture of these scanners over, *Up* does not, the reverse of the 135 (until 2026-12-22 it was the
+  same, and a film lying emulsion down came out mirrored). A scan made before keeps the way round it was stored with, and so shows
+  the other word; choosing the other side of an open scan turns it over.
+- A scanner that does not answer while nothing was under way, or is not found, may be asleep (orange light): the message says to press
+  its IntelliScan button, then Connect.
 - **No streaks taken out**: the columns of such a scan are lines of the carriage, not pixels of the sensor. The correction for a
   135 put 0.3 % (up to 1.8 %) of the shapes of one frame into the others, and the file of bad columns does not fit either.
 - Frames scanned at 7200 before 2026-12-22 have jagged edges, a comb of 4 lines between even and odd columns
@@ -274,6 +280,10 @@ the infrared light.
   the button to press next) and `contrast` (High Contrast: black and yellow, square corners). The picture lies on a
   middle grey without a tint in both. The choice is "Look" in the settings window and two items of the Mac app's
   Settings menu; it is kept in editor.json (`look`) and the server writes it into `<html data-look>` of the page.
+- The person's choices (editor.json) come inside the page (`#prefs`), and no module of the page may have an `await`
+  outside a function: WebKit before Safari 27 (bug 242740) starts some of the scripts that import such a module before it
+  is ready. Up to 0.1.3 and `trial-3` `prefs.js` had one; on an owner's macOS 26.7 the page stayed at "Loading..." and
+  showed neither the preview nor the scan (issue 3, 2026-12-22). It does not happen on macOS 27, where this was looked for.
 - A line over the top bar (`#busy`) says when the page or a scan is loading. After a change of the cut the other
   windows read the frames again in place; so they do when a scan ends or the side of the film is changed, unless Cut or
   Dust is on the screen. The page still loads anew when another scan is opened from the list.

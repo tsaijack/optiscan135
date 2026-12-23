@@ -12,6 +12,7 @@ from unittest import mock
 
 from optiscan import __main__ as cli
 from optiscan import models, session, tables, usbio
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 FILES = Path(__file__).resolve().parent.parent / "local/vendor-copy/OpticFilm135i-2.8.8.2"
 HAVE_FILES = all((FILES / m.config).exists() for m in models.MODELS.values())
@@ -77,6 +78,7 @@ class WhichScanner(unittest.TestCase):
             cli._vendor_app_running, cli.UsbIo = saved
         return code, out.getvalue(), err.getvalue(), dev
 
+    @locked
     def test_commands_on_a_135i(self):
         code, out, _, dev = self.run_cli(0x1436, "status")
         self.assertEqual(code, 0)
@@ -90,6 +92,26 @@ class WhichScanner(unittest.TestCase):
             self.assertEqual((code, dev.sent), (7, []), command)
             self.assertTrue("nothing sent" in out or "is not written for" in out, out)
 
+    def test_what_has_not_run_on_the_135i_here_waits_for_a_trial(self):
+        """Local addition: models.HELD."""
+        held = {"out", "again", "reload", "ultra"}
+        self.assertEqual({s for s in models.STEPS if models.step_allowed(models.OF135I, s, {})},
+                         {"start", "load", "scan", "infrared", "eject", "quit", "preview", "frames"})
+        for step in held:
+            self.assertEqual({s for s in held if models.step_allowed(models.OF135I, s, {models.TRIAL_VARIABLE: step})}, {step})
+
+    @mock.patch.object(models, "HELD", {})
+    def test_what_a_usual_build_sends(self):
+        """Without a word of a trial: what has run on an owner's scanner, and nothing else."""
+        def may(model):
+            return {step for step in models.STEPS if models.step_allowed(model, step, {})}
+        self.assertEqual(may(models.OF135I), {"start", "load", "scan", "infrared", "eject", "quit", "out", "preview", "frames", "again", "reload", "ultra"})
+        self.assertEqual(may(models.OF8200I), {"8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home"})
+        self.assertEqual(may(models.OF8300I), set())
+        for model in (models.OF135I, models.OF8200I, models.OF8300I):
+            self.assertFalse(models.step_allowed(model, None, {}))  # the 135's own sequences go to none of them
+
+    @locked
     def test_a_step_belongs_to_one_model(self):
         """A trial build for one model opens nothing on another, whatever it names."""
         self.assertEqual({models.step_model(step) for step in models.STEPS}, {"135i", *models.BY_HAND})
@@ -119,6 +141,7 @@ class WhichScanner(unittest.TestCase):
         usbio.UsbIo(dev).control_out(0x83, 0, b"\x03\x20", brequest=0x04)
         self.assertEqual(asked, [0xA0, 0x04])
 
+    @locked
     def test_commands_on_a_scanner_moved_by_hand(self):
         for product, key in ((0x1825, "8200i"), (0x181F, "8300i")):
             with mock.patch.dict("os.environ", {models.TRIAL_VARIABLE: f"start,scan,{key}-start,8200i-scan"}):

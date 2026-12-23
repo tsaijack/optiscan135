@@ -124,6 +124,12 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
+- **0.11.0** (2026-12-22). After the first owner of an 8200i Ai ran every new step of 0.10.0. Ticked now for an 8200i: a slow scan
+  (3600 dpi, exposure 3.7) as it is and in motor steps of half the size, to make OptiScan's longer passes quieter, and a whole
+  scan at 7200 dpi. What has run is still in the list. A scan stopped before its pass whose carriage came home by itself is asked for
+  again before the way home. A Stop pressed by the person
+  counts in the steps made for a stop. The trials of the 135i and the 8300i are the same;
+  every one of the 135i has gone through on one scanner now, and the texts say so. Run only on the made-up scanner.
 - **0.10.0** (2026-12-22). The first trials of an 8300i: the state, the start, 1200 dpi, a scan ended early, twice the light and
   1200 dpi right after it, infrared at 1200 dpi, 3600 dpi. The 8200i: the start of a scanner that is started already,
   1800 dpi, twice the light, the carriage brought home after a scan that was given up before its pass, infrared at

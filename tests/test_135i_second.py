@@ -20,6 +20,7 @@ from test_135i import (
 )
 from test_135i_units import LOGS as THIRD, ProgramPolls
 from test_framescan import Model135i
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 third = unittest.skipUnless(THIRD, "the third 135i owner's recordings are not here")
 SECOND = owner("135i-alfonscarpio")
@@ -517,6 +518,7 @@ class Standing:
 class WhichSteps(unittest.TestCase):
     """What a request needs allowed (of135i.steps_needed), and that nothing is sent without it."""
 
+    @locked
     def test_steps(self):
         for args, steps in ((("scan", "loaded"), ("scan",)), (("scan", "after scan"), ("scan", "again")), (("infrared", "scan stopped"), ("infrared", "again")),
                             (("scan", "loaded", 7200), ("scan", "ultra")), (("scan", "after scan", 7200), ("scan", "again", "ultra")),
@@ -532,6 +534,7 @@ class WhichSteps(unittest.TestCase):
         self.assertNotIn("ejected", of135i.starts_from("load", environ=allowed("load,again")))
         self.assertEqual(of135i.starts_from("frames", environ=allowed("frames")), ("loaded",))
 
+    @locked
     def test_refused_without_them(self):
         for regs, steps, ask, missing in (
             (AFTER_SCAN, "scan", lambda run: run.scan(1200), "again"), ({**AFTER_SCAN, **STOPPED_TOO}, "infrared", lambda run: run.scan(3600, infrared=True), "again"),

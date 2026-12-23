@@ -299,7 +299,7 @@ class Served(unittest.TestCase):
         """The large picture of the pass is sent as it lies in app-cache: a link under its name handed out another file."""
         outside = self.dir / "outside.txt"
         outside.write_text("KEEP")
-        code, _ = self.opened_with(self.folder / "app-cache" / "table2-raw-p.jpg", outside, mirror=False)
+        code, _ = self.opened_with(self.folder / "app-cache" / "table3-raw-p.jpg", outside, mirror=False)
         self.assertNotEqual(self.call("/api/strip.jpg?size=table&look=raw")[1], b"KEEP")
         self.assertEqual(code, 400)
 

@@ -195,6 +195,7 @@ class Served(Bed):
             self.assertLessEqual(max(im.size), 1024)
             tags = dict(im.tag_v2)
         self.assertEqual(tuple(tags[50706]), (1, 4, 0, 0))  # DNGVersion
+        self.assertEqual((tags[272], tags[50708]), ("OpticFilm 135", "Plustek OpticFilm 135"))  # Model, UniqueCameraModel
         self.assertIn(b"optiscan:Settings", bytes(tags[700]))
         with Image.open(self.folder / json.loads(self.call("/api/export", {"frames": [1], "format": "tiff"})[1])["files"][0]) as full:
             size = full.size

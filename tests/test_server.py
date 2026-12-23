@@ -115,6 +115,13 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.ask("PUT", "/api/prefs", body=json.dumps({"a": 1}).encode())[0], 200)
         self.assertEqual(json.loads(self.ask("GET", "/api/prefs")[1]), {"a": 1})
 
+    def test_prefs_come_inside_the_page(self):
+        chosen = {"film": "bw", "note": "</script><b>"}
+        self.assertEqual(self.ask("PUT", "/api/prefs", body=json.dumps(chosen).encode())[0], 200)
+        page = self.ask("GET", "/")[1].decode()
+        inside = page.split('id="prefs">', 1)[1].split("</script>", 1)[0]
+        self.assertEqual(json.loads(inside), chosen)
+
     def test_infrared_is_a_setting_of_the_135i_only(self):
         """"Infrared capture" and how it is taken: on by default for an OpticFilm 135i, as a pass of its own at 1800, the
         one way the editor has there; never offered for a 135; kept with the other choices (editor.json) and read by
@@ -338,10 +345,43 @@ class StripNumbers(unittest.TestCase):
             strip = np.asarray(Image.open(io.BytesIO(s.strip_jpg)).convert("RGB"), np.float32) / 255
             kl, kp = max(1, openscan.STRIP_PIXELS * s.dpi // frames.DPI), s.strip_pixels()
             for n, (x0, x1, p0, p1) in enumerate(s.windows, 1):
-                part = strip[:, ::-1] if mirror else strip
+                part = strip if mirror else strip[:, ::-1]
                 got = part[x0 // kl + 2:x1 // kl - 2, p0 // kp + 2:p1 // kp - 2].mean()
                 whole = colour.to_srgb(chain.render_wide(s.density[n], s.look(chain.clean(None)), s.exposure, *s.stats[n])).mean()
                 self.assertAlmostEqual(got, whole, delta=0.04, msg=f"frame {n}, mirror {mirror}")
+
+    def test_the_pass_lies_as_its_frames_do(self):
+        """The strip, the table picture and a crop laid over a frame of Edit by a turn alone, not as its mirror image."""
+        import numpy as np
+        from PIL import Image
+        from optiscan import frames, session
+        from optiscan.picture import negative
+        w, (y0, y1) = frames.WIDTH, frames.ACROSS
+        data = np.full((session.pass_lines(300), w, 3), 600, "<u2")
+        for a, b in frames._windows(300):
+            data[a:b, y0:y1] = 6000
+            data[a:(a + b) // 2, y0:(y0 + y1) // 2] = 40000   # one corner of each frame lets the light through
+        (self.preview / "pass.raw").write_bytes(data.tobytes())
+        for mirror in (False, True):
+            s = openscan.Scan(self.preview, mirror)
+            s.load()
+            x0, x1, p0, p1 = s.windows[2]
+            edit = negative.window(data, x0, x1, p0, p1, 300, mirror)[..., 1]
+            h, v = edit.shape[0] // 4, edit.shape[1] // 4
+            corners = np.array([[edit[h, v], edit[h, 3 * v]], [edit[3 * h, v], edit[3 * h, 3 * v]]])
+            for name, body, light in (("table", s.table_jpg(raw=True), 1), ("strip", s.strip_jpg, -1), ("crop", s.raw_crop(0, 0, s.pass_lines(), w, 4)[0], 1)):
+                got = np.asarray(Image.open(io.BytesIO(body)).convert("L"), float)
+                kl, kp = got.shape[0] / s.pass_lines(), got.shape[1] / w
+                left, right = (w - p1, w - p0) if s.flipped else (p0, p1)
+                part = got[int(x0 * kl):int(x1 * kl), int(left * kp):int(right * kp)]
+                h, v = part.shape[0] // 4, part.shape[1] // 4
+                seen = np.array([[part[h, v], part[h, 3 * v]], [part[3 * h, v], part[3 * h, 3 * v]]])
+                self.assertIn(True, [np.array_equal(np.rot90(seen, k) * light > (seen * light).mean(), corners > corners.mean()) for k in (1, 3)], (name, mirror))
+                self.assertEqual(np.argmax(np.rot90(seen, 1).ravel() * light), np.argmax(corners.ravel()), (name, mirror))
+
+    def test_the_shape_of_the_pass_is_the_films(self):
+        s = self.opened(self.preview)
+        self.assertAlmostEqual(s.info()["strip"]["ratio"], (5184 / 3600) / (s.pass_lines() / s.dpi), places=4)
 
     def test_a_strip_kept_before_the_shift_is_made_again(self):
         first = self.opened(self.preview)
@@ -354,11 +394,11 @@ class StripNumbers(unittest.TestCase):
     def test_the_table_is_made_again_for_other_numbers(self):
         s = self.opened(self.preview)
         s.table_jpg(), s.table_jpg(raw=True)
-        first = sorted(p.name for p in s.cache.glob("table2-*.jpg"))
+        first = sorted(p.name for p in s.cache.glob("table3-*.jpg"))
         self.assertEqual(len(first), 2)
         s.numbers = dict(s.numbers, low=[v / 3 for v in s.numbers["low"]])  # numbers of another kind
         s.table_jpg()
-        again = sorted(p.name for p in s.cache.glob("table2-*.jpg"))
+        again = sorted(p.name for p in s.cache.glob("table3-*.jpg"))
         self.assertEqual(len(again), 2)
         self.assertNotEqual(first, again)
-        self.assertIn("table2-raw-p.jpg", again)
+        self.assertIn("table3-raw-p.jpg", again)

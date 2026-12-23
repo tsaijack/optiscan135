@@ -38,9 +38,9 @@ from .sequence import (BREQUEST, BUFEMPTY, LAMP, LOADER as HOME, MOTORENB, MTRPW
 from .session import BulkIn, Wait, _w
 from .usbio import ProtocolError
 
-STEP = {"start": "8200i-start", "scan": "8200i-scan", "infrared": "8200i-infrared", "restart": "8200i-restart", "home": "8200i-home"}
+STEP = {"start": "8200i-start", "scan": "8200i-scan", "infrared": "8200i-infrared", "restart": "8200i-restart", "home": "8200i-home", "fine": "8200i-fine"}
 # the stages each step starts from (`stage`); anywhere else it sends nothing
-STARTS_FROM = {"8200i-start": ("not started",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",),
+STARTS_FROM = {"8200i-start": ("not started",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",), "8200i-fine": ("ready",),
                "8200i-restart": ("ready",), "8200i-home": ("away", "moving"),
                "8300i-start": ("not started",), "8300i-scan": ("ready",), "8300i-infrared": ("ready",)}
 # registers that hold these values once `start` was sent, and through every scan; reg 0x0b is the model's (Profile.started)
@@ -497,13 +497,14 @@ class Run:
         return True
 
     def scan(self, dpi: int, infrared: bool = False, progress=None, cancelled=None, stop_at: float | None = None,
-             exposure: float = 1) -> dict:
+             exposure: float = 1, fine: bool = False) -> dict:
         """The recorded window at `dpi` into pass.raw. `stop_at`: the part of the pass after which it is cancelled;
         `cancelled()`: asked before the first write and during the pass: in between the
         carriage may stand just off its sensor, where only the end of a pass brings it home from.
         `exposure`: the line period times this, on the calibration of a single exposure, as VueScan's second pass of its
         multi-exposure does it (2, recorded at 1200 and in a crop at 3600, colour only; 4 on the Mac; on the 8300i 4). Any number up to
         of8200i.longest_exposure; `not_recorded` tells which have not run on a scanner, and so does the report.
+        `fine`: the pass in eighth steps, a step of its own to be allowed (of8200i.image_pass).
         A pass that did not reach its end leaves no pass.raw, but for one that `stop_at` ended."""
         of = self._known()
         known = windows(self.io.model)
@@ -513,9 +514,12 @@ class Run:
             raise Refused(f"exposure {exposure}: from 1 to {m.longest_exposure(dpi, of)} at {dpi} dpi")
         if infrared and exposure != 1:
             raise Refused("an infrared scan has a single exposure in every recording")
-        return self._scan(self._step("infrared" if infrared else "scan"), m.placed(known[dpi], exposure, of), infrared, progress, cancelled, stop_at, exposure)
+        if fine and (infrared or not m.fine_allowed(exposure, of)):
+            raise Refused(f"eighth steps are for a colour pass of an 8200i at an exposure of {m.FINE_FROM} or more")
+        step = self._step("infrared" if infrared else "fine" if fine else "scan")
+        return self._scan(step, m.placed(known[dpi], exposure, of), infrared, progress, cancelled, stop_at, exposure, fine)
 
-    def _scan(self, step, window, infrared, progress=None, cancelled=None, stop_at=None, exposure=1) -> dict:
+    def _scan(self, step, window, infrared, progress=None, cancelled=None, stop_at=None, exposure=1, fine=False) -> dict:
         of = self._known()
         m.check(window, exposure, of)
         measured, total, got = Measured(window, infrared, of), window.lines * window.line_bytes, [0]
@@ -570,7 +574,7 @@ class Run:
             for op in m.wake(before["033"], of):
                 sender.send(op)
             i, block = 0, bytearray()
-            ops = m.scan(window, measured.cal, exposure, infrared, of)
+            ops = m.scan(window, measured.cal, exposure, infrared, of, fine)
             try:
                 while i < len(ops):
                     op, following = ops[i], ops[i + 1] if i + 1 < len(ops) else None
@@ -589,7 +593,7 @@ class Run:
                         except OSError as e:  # they are for whoever reads the log; a disk that is full ends the pass, from where it comes home
                             io.note("lines-%d.bin not written: %s" % (len(measured.blocks) + 1, e))
                         measured.add(bytes(block))
-                        ops = m.scan(window, measured.cal, exposure, infrared, of)  # the same transfers, with what is known now
+                        ops = m.scan(window, measured.cal, exposure, infrared, of, fine)  # the same transfers, with what is known now
                     else:
                         sender.send(op, image, window.feed, last_upload=not isinstance(following, Bulk))
                     i += 1
@@ -617,7 +621,8 @@ class Run:
                 raise
             else:
                 sender.write(_w("037=%02x" % (sender.read(0x37) & ~0x04)))
-            return {"not_recorded": m.not_recorded(window.dpi, exposure, infrared, of)}
+            new = m.not_recorded(window.dpi, exposure, infrared, of)
+            return {"not_recorded": " and ".join(filter(None, (new, "eighth steps" if fine else "")))}
 
         try:
             result = self._run(step, work)
@@ -627,7 +632,7 @@ class Run:
                 cal = measured.cal
                 self._write("pass.json", {
                     "model": of.name, "written": runlog.written_by(), "dpi": window.dpi, "line_pixels": window.pixels, "lines": got[0] // window.line_bytes, "of_lines": window.lines,
-                    "window": window._asdict(), "exposure": exposure, "infrared": infrared, "blocks": len(measured.blocks), "gains": cal.gains,
+                    "window": window._asdict(), "exposure": exposure, "infrared": infrared, **({"fine": True} if fine else {}), "blocks": len(measured.blocks), "gains": cal.gains,
                     "pass_gains": cal.pass_gains, "offsets": cal.offsets, "dark_offsets": cal.dark_offsets, "white_offsets": cal.white_offsets,
                     "spans": measured.spans})
             if self.out.parent.name.endswith("-logs"):  # the editor's (app/scanner.py); an owner's trials keep all they made

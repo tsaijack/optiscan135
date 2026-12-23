@@ -110,17 +110,27 @@ NOT_WRITABLE = (
 # A model that is not writable as a whole is written to step by step (docs/plan.md, item 3): a step is one
 # sequence of this package, and it enters PROVEN for the model once an owner's archive shows it ran on a scanner
 # of that model. Until then a step is sent only by a build made for that trial, which names it in the
-# environment (OPTISCAN_TRIAL=start,load): one new kind of risk a build. Nothing is proven on a 135i yet.
+# environment (OPTISCAN_TRIAL=start,load): one new kind of risk a build.
 # "preview" and "frames" are not the vendor's: the 135's passes of a strip (optiscan/framescan.py) on that model
 # "out": a holder left inside, an inch out (start.BringOut135i); "infrared": the vendor's scan with infrared lines in turn (optiscan/toggle.py)
 # "again": passes from the state a pass leaves, without a new load; "reload": the load after an eject, without the
 # scanner switched off; "ultra": 7200 dpi, both rows of the sensor.
 # The 8200i's and the 8300i's have names of their own, so that a trial of one model opens nothing on another.
-# "restart": the start sent to a scanner that was started before; "home": the carriage brought home by the start-up block
+# "restart": the start sent to a scanner that was started before; "home": the carriage brought home by the start-up block;
+# "fine": a pass in eighth steps of the motor, where the vendor's makes quarter ones (of8200i.image_pass)
 STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "out", "preview", "frames", "again", "reload", "ultra",
-         "8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home",
+         "8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home", "8200i-fine",
          "8300i-start", "8300i-scan", "8300i-infrared")
-PROVEN: dict = {0x1436: frozenset()}
+# What each of these ran on: docs/plan.md, item 3 and 5.3. Released as experimental at the author's word (2026-12-22), from
+# one owner's 135i and two 8200i's (an Ai and an SE). Not among them, and still for a trial build only: "calibrate" of the
+# 135i, "8200i-fine" and everything of the 8300i, which nothing of ours was ever sent to.
+PROVEN: dict = {
+    0x1436: frozenset({"start", "load", "scan", "infrared", "eject", "quit", "out", "preview", "frames", "again", "reload", "ultra"}),
+    0x1825: frozenset({"8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home"}),
+}
+# Local addition (Film-scanner, 2026-12-23): proven on another owner's 135i, not yet on the one here. Held back until each ran
+# here with a person beside it; OPTISCAN_TRIAL=reload opens one. A step that ran is taken out of this list.
+HELD: dict = {0x1436: frozenset({"out", "again", "reload", "ultra"})}
 TRIAL_VARIABLE = "OPTISCAN_TRIAL"
 STEP_REFUSED = (
     "this is an %s: `%s` has not run on one yet (docs/plan.md, item 3). It is sent only by a build made for "
@@ -147,7 +157,8 @@ def step_allowed(model: "Model", step: str | None, environ=None) -> bool:
         return True
     if step is None or step_model(step) != KEYS.get(model.product_id):
         return False
-    return step in PROVEN.get(model.product_id, ()) or step in trial_steps(environ)
+    proven = step in PROVEN.get(model.product_id, ()) and step not in HELD.get(model.product_id, ())
+    return proven or step in trial_steps(environ)
 
 
 def by_product(product_id: int) -> Model:

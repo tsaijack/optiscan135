@@ -3,6 +3,26 @@
 What changed for the people who use the program. The newest version is at the top; the version of a copy is in
 Settings › General › About and in `optiscan --version`.
 
+## 0.2.0 (2026-12-22)
+
+Two more scanners, as an experiment. The author has neither of them; what is sent to them has run on their owners'
+scanners. Stay beside the scanner, and switch it off if it grinds or knocks, or if the motor does not stop.
+
+- **OpticFilm 135i**: Connect, Preview, a scan of the strip frame by frame at 1800 or 3600 dpi, OptiScan, an infrared pass
+  for the Dust window, Eject. Every step ran on one owner's scanner. Not in the app: 7200 dpi.
+- **OpticFilm 8200i, SE and Ai**: the holder is pushed by hand and scanned a frame at a time, up to 7200 dpi, with
+  infrared for the Dust window. Ran on two owners' scanners, the app on one. The motor is loud at exposures above 3; the
+  app says so before the scan.
+- **The app could stay at "Loading..." on macOS 26 and older** and show neither the preview nor the scan, though both were
+  made and stored. Found on an owner's Mac; the repair has not been tried on macOS 26 yet. If you still see it, please
+  tell us (Help > Report a Problem).
+- The pictures in Scan and Cut and the strip in Edit were the mirror image of the frames in Edit and of the exported
+  files. They lie the same way now.
+- The preview and the strip in Edit keep the shape of the film, and the strip shows each frame at its own density.
+- Reset frame keeps the frame turned as it was, and a DNG names the scanner that made it.
+- Linux and Windows: the same program for the same scanners. On Windows the scanner's driver has to be changed first
+  (docs/linux-windows.md). The builds have not run with a scanner yet.
+
 ## 0.1.3 (2026-12-20)
 
 Nothing of this version has run on a scanner with this program yet: it was tried on recorded scans and on the model of

@@ -18,10 +18,10 @@ const minAlong = () => Math.max(1, Math.floor(cut.dpi / 10));
 const minAcross = () => 100 * Math.max(1, Math.round(cut.pixels / 5184));
 const numbers = () => { const order = boxes.map((b, i) => i).sort((a, b) => boxes[a].x0 - boxes[b].x0); return boxes.map((b, i) => order.indexOf(i) + 1); };  // frame number of each box
 
-// pass units <-> fractions of the strip picture (y: lines, x: sensor pixels, turned over when the film is mirrored)
+// pass units <-> fractions of the strip picture (y: lines, x: sensor pixels, turned over where the server says so)
 const toFrac = (b) => {
   const sw = cut.strip_width, left = b.y0 / cut.kp / sw, right = b.y1 / cut.kp / sw;
-  return { top: b.x0 / cut.kl / strip.height, h: (b.x1 - b.x0) / cut.kl / strip.height, left: cut.mirror ? 1 - right : left, w: right - left };
+  return { top: b.x0 / cut.kl / strip.height, h: (b.x1 - b.x0) / cut.kl / strip.height, left: cut.flipped ? 1 - right : left, w: right - left };
 };
 
 function problems() {
@@ -127,7 +127,7 @@ const cursorOf = (zone) => (zone && !zone.includes("-") ? CURSORS[zone] : zone ?
 const toLines = (py, r) => (py / r.height) * strip.height * cut.kl;
 const toPixels = (px, r) => {
   const sw = cut.strip_width, s = (px / r.width) * sw;
-  return (cut.mirror ? sw - s : s) * cut.kp;
+  return (cut.flipped ? sw - s : s) * cut.kp;
 };
 
 function down(e) {
@@ -169,8 +169,8 @@ function move(e) {
     } else {
       if (z.includes("top")) b.x0 = Math.round(clamp(s.x0 + dl, 0, s.x1 - minAlong()));
       if (z.includes("bottom")) b.x1 = Math.round(clamp(s.x1 + dl, s.x0 + minAlong(), cut.lines));
-      // dp is in pixels of the pass already; a screen edge is the pass edge it shows (the left one is y1 when the film is mirrored)
-      const low = (z.includes("left") && !cut.mirror) || (z.includes("right") && cut.mirror), high = (z.includes("right") && !cut.mirror) || (z.includes("left") && cut.mirror);
+      // dp is in pixels of the pass already; a screen edge is the pass edge it shows (the left one is y1 when the pass is turned over)
+      const low = (z.includes("left") && !cut.flipped) || (z.includes("right") && cut.flipped), high = (z.includes("right") && !cut.flipped) || (z.includes("left") && cut.flipped);
       if (low) b.y0 = Math.round(clamp(s.y0 + dp, 0, s.y1 - minAcross()));
       if (high) b.y1 = Math.round(clamp(s.y1 + dp, s.y0 + minAcross(), cut.pixels));
     }

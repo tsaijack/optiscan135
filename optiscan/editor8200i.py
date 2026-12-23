@@ -42,6 +42,9 @@ NOT_KEPT = {2400: "2400 dpi: the editor cannot keep a frame at 2400. Scan at 180
 STAGES = {"not started": "cold", "ready": "ready", "away": "away", "moving": "moving"}
 SWITCH = "Switch the scanner off for 30 s, on, then Connect."
 AWAY = f"The carriage is not at home. {SWITCH}"
+# After two to five minutes without use an 8200i goes to sleep: its light turns orange and it leaves the USB (issue 15,
+# 2026-12-22). A button on it wakes it; what the start had set is lost then, and Connect starts it again.
+ASLEEP = "If its light is orange, the scanner sleeps: press its IntelliScan button, wait for the light to change, then Connect."
 MOVING = f"The carriage does not come to rest. {SWITCH}"
 # An 8200i that reads as started before this driver started it was started by another program, or by an earlier run of
 # this one: what that left in it is not known (SilverFast leaves the lamp on, 0x101 = ec; issue 16), so nothing is

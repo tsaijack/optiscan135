@@ -150,6 +150,19 @@ class NoScanner(unittest.TestCase):
         self.assertEqual((*m.REFERENCE_TABLE[:3], m.REFERENCE_TABLE[-1]), (8116, 4863, 4006, 1041))
         self.assertEqual(m.scan_table(m.FRAME_3600)[:3], (3516, 3500, 3500))
 
+    def test_eighth_steps(self):
+        """The same speed of the carriage from steps of half the size, and nothing else of the pass is changed."""
+        for window, exposure in ((m.FRAME_3600, 3.7), (m.FRAME_3600, 2), (m.FRAME_7200, 2)):
+            as_is, fine = m.scan_table(window, exposure), m.scan_table(window, exposure, fine=True)
+            self.assertAlmostEqual(as_is[-1] / fine[-1], 2, delta=0.001)
+            self.assertEqual(tuple(fine), tuple(sorted(fine, reverse=True)))
+            plain, small = m.image_pass(window, exposure), m.image_pass(window, exposure, fine=True)
+            writes = [op for op in small if op not in plain and op[0] != "bulk"]
+            self.assertIn(m._w(m.FINE_STEPS), writes)
+            self.assertEqual(len(small), len(plain) + 1)
+        self.assertEqual([m.fine_allowed(e) for e in (1, 1.7, 2, 3.7)], [False, False, True, True])
+        self.assertFalse(m.fine_allowed(3.7, m.OF8300I))
+
 
 @recorded
 class MatchesTheRecordings(unittest.TestCase):

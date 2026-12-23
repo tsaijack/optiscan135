@@ -65,6 +65,8 @@ FILM_GAIN = (1.07, 1.10, 1.12)
 FAST_TABLE = motor_tables.curve_table(TICK_NS, False, (30, 12000, 260), step_select=0)
 REFERENCE_TABLE = motor_tables.curve_table(TICK_NS, False, (60, 2400, 360), step_select=0)
 SCAN_CURVE = (30, 20000, 260)
+FINE_STEPS = "0a0=13"                 # eighth steps in the pass, 12 as recorded: quarter ones, of both kinds of move
+FINE_FROM = 2                         # the shortest exposure they are asked for at: the steps of a slow pass are what is heard
 
 SCAN_TABLE = (
     "001=22 002=78 004=02 005=48 006=f0 007=00 008=00 009=00 00a=40 00b=4c 00c=00 00d=00 011=00 012=04 013=08 014=01 015=80 016=27 017=0c 018=10 019=02 01a=00 01b=00 01c=20 01d=80 01e=20 01f=00 020=0c 021=00 022=1a 023=00 024=1a",
@@ -297,9 +299,11 @@ def _curve(of: Profile, slowest: int) -> tuple:
     return motor_tables.curve_table(of.tick_ns, False, of.scan_curve, step_select=0, slowest_period=slowest)
 
 
-def scan_table(window: Window, exposure: float = 1, of: Profile = OF8200I) -> tuple:
-    """Step periods of the pass: up to the period at which the carriage goes one line in one line time."""
-    return _curve(of, line_period(exposure, of) * window.dpi * (line_turns(window, False, of) + 1) // STEPS_PER_INCH)
+def scan_table(window: Window, exposure: float = 1, of: Profile = OF8200I, fine: bool = False) -> tuple:
+    """Step periods of the pass: up to the period at which the carriage goes one line in one line time. `fine`: steps of
+    half the size, twice as many a second, on the same curve of speed."""
+    period = line_period(exposure, of) * window.dpi * (line_turns(window, False, of) + 1) // (STEPS_PER_INCH << fine)
+    return motor_tables.curve_table(of.tick_ns, False, of.scan_curve, step_select=int(fine), slowest_period=period)
 
 
 def still_table(window: Window, of: Profile = OF8200I) -> tuple:
@@ -519,15 +523,22 @@ def _requests(window: Window, of: Profile) -> list:
             for op in (_setup(0x10000000, min(one, length - at), False)._replace(index=8), BulkIn(min(one, length - at)))]
 
 
-def image_pass(window: Window, exposure: float = 1, infrared: bool = False, of: Profile = OF8200I) -> list:
+def fine_allowed(exposure: float, of: Profile = OF8200I) -> bool:
+    """Whether a pass at `exposure` may be asked for in eighth steps: an 8200i's, slow enough (FINE_FROM)."""
+    return of is OF8200I and exposure >= FINE_FROM
+
+
+def image_pass(window: Window, exposure: float = 1, infrared: bool = False, of: Profile = OF8200I, fine: bool = False) -> list:
     """The pass; then the chip takes the carriage back by itself (reg 0x02 = 30). In infrared the 8300i's logs have reg 0x01 =
     03 here, no shading by the chip, for the program flattens the lines itself; ours stays 23, as VueScan scans an 8200i:
-    the light falls by a quarter towards the edges (white lines of 07-1200-infrared.log) and the table takes that out."""
-    table = scan_table(window, exposure, of)
+    the light falls by a quarter towards the edges (white lines of 07-1200-infrared.log) and the table takes that out.
+    `fine`: the pass in eighth steps (reg 0xa0 bits 0-2 = 3 for 2; the moves, bits 3-5, stay as they are; the next scan's set_up
+    puts 12 back). No program sends it to an 8200i: it is what made the slow passes of the 135 quiet."""
+    table = scan_table(window, exposure, of, fine)
     # reg 0x2b of a long exposure: on the 8300i as at exposure 1 (10 at 3600 and exposure 4, 10-3600-infrared-long.log 49.40 s)
     buffers = _ramp_blocks(window, scan_table(window, 1, of), 1, of) if of.anew else _ramp_blocks(window, table, exposure, of)
     lamp = _w("003=20" if infrared else "003=30")
-    ops: list = _scan_tables(table) + [lamp]
+    ops: list = _scan_tables(table) + ([_w(FINE_STEPS)] if fine else []) + [lamp]
     ops += [_w(f"002=30 03d=00 03e=00 03f=01 {_hex(0x7D, line_period(exposure, of), 3)} 01c=20 {NO_CHANNEL_PERIODS} 0ae=00 0af=ff 0ac=00 0ad=01 "
                f"00d=07 {_width(window)} 02b={buffers:02x} {_hex(0x25, window.lines, 3)} 005=40")]
     ops += [_w("001=23"), START, Wait(DATA)] + _requests(window, of)
@@ -544,11 +555,11 @@ def pass_end(infrared: bool = False, stopped: bool = False, of: Profile = OF8200
     return ops + [Wait(HOME)]
 
 
-def scan(window: Window, cal: Calibration, exposure: float = 1, infrared: bool = False, of: Profile = OF8200I) -> list:
+def scan(window: Window, cal: Calibration, exposure: float = 1, infrared: bool = False, of: Profile = OF8200I, fine: bool = False) -> list:
     """A whole scan, as recorded; the registers a program reads before it writes them back (0x33, 0x37) aside."""
     check(window, exposure, of)
     return (set_up(infrared, of) + calibrate_front_end(window, cal, of) + calibrate_shading(window, cal, infrared, of)
-            + to_window(window, exposure, of) + image_pass(window, exposure, infrared, of))
+            + to_window(window, exposure, of) + image_pass(window, exposure, infrared, of, fine))
 
 
 # from levels to codes
