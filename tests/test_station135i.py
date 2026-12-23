@@ -500,8 +500,13 @@ class WithWhatRanHere(Rounds):
     def test_the_next_holder_after_an_eject_is_loaded_by_itself(self):
         io, station = self.connected()
         self.preview(station)
+        station.new_strip()                                # the holder is inside: the preview is next
+        self.said(station.snapshot(), "New strip: Preview finds its frames.")
         station.eject()
         self.assertIsNone(wait(station)["error"])
+        for _ in range(2):                                 # pressed twice it says the same
+            self.assertTrue(station.new_strip())
+            self.said(station.snapshot(), "New strip: put it in the holder and push the holder in: it is loaded by itself.")
         io.take()
         io.push()
         self.until(lambda: station.snapshot()["message"].startswith("Ready"))
@@ -556,6 +561,9 @@ class WithTheFirstSteps(Rounds):
         station.eject()                                    # pressed once more: it is out, and nothing is sent
         self.said(wait(station), "Holder out. Press Connect, then push the holder in.")
         self.assertEqual(len(io.log), sent)
+        for _ in range(2):
+            self.assertTrue(station.new_strip())
+            self.said(station.snapshot(), "New strip: put it in the holder, press Connect, then push the holder in.")
 
 
 class Simulated(Rounds):

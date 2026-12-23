@@ -102,6 +102,8 @@ MORE_OUT = "Eject again, or hold Eject on the scanner: an inch a move."
 BY_THE_INCH = "an inch a press. Once it stands at the slot, take it out, then press Connect."  # a 135i: its button held repeats nothing
 OUT_BY_CONNECT = "Holder out. Press Connect, then push the holder in."  # where the next holder is not loaded by itself
 OUT_BY_ITSELF = "Holder out. Push it in again, or the next strip: it is loaded by itself."
+NEXT_BY_CONNECT = "New strip: put it in the holder, press Connect, then push the holder in."  # New strip with the holder out
+NEXT_BY_ITSELF = "New strip: put it in the holder and push the holder in: it is loaded by itself."
 HOME_FIRST = "Stopping: the holder comes home first"  # a 135i's pass on its way home is not ended (Driver135i._may_stop)
 ROOM = "Make room on the disk, then Scan again."
 NO_TOGGLE = ("No infrared in this scan: one pass for colour and infrared (Toggle) is not made from here. "
@@ -321,17 +323,19 @@ class Station(LivePicture):
     def new_strip(self) -> bool:
         """Another strip of film next: the frames, the preview and the live picture of the one before are forgotten, so
         that the next preview is a whole pass and the next scan of frames does not add to the old one. The files stay
-        on the disk. False while a job runs."""
+        on the disk. With the holder out the page goes on saying how the next one is loaded. False while a job runs."""
         with self._lock:
             if self._busy:
                 return False
+            out = self._holder is False  # what was said after the eject knows whether the driver loads the next one by itself
+            next_one = NEXT_BY_ITSELF if out and self._message in (OUT_BY_ITSELF, NEXT_BY_ITSELF) else NEXT_BY_CONNECT if out else None
             self._plan, self._previewed, self._strip_root, self._scanned, self._loaded_at = None, {}, None, {}, time.time()
             self._rows, self._fine, self._pending, self._lines, self._back = [], [], bytearray(), 0, None
             self._only = None
             self._revision, self._changes = 0, {"coarse": [], "fine": []}
             self._pass, self._error, self._folder, self._raw = None, None, None, None
             self._message = ("New strip: push the holder to a frame, then Scan." if self._by_hand
-                             else "New strip: Preview finds its frames.")
+                             else next_one or "New strip: Preview finds its frames.")
             self._film, self._advice, self._seen, self._picture, self._notes = {}, None, None, None, []
         return True
 
