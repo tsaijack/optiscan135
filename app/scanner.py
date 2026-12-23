@@ -12,6 +12,7 @@ is app/livepicture.py's, what becomes of the files of the passes app/joins.py's.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -241,6 +242,7 @@ class Station(LivePicture):
         self._advice = None  # the exposures the frame in the window can take (editor8200i.advise), after its preview
         self._film: dict = {}  # dpi -> the scan of this film its next frame at that dpi adds to, the one scanned into last at the end (Station.frame)
         self._picture = None  # HandPicture of the colour pass under way, or made last
+        self._held = False  # the folders of the scans are being tidied: no job begins (holding; local addition)
         self._told_new: set = set()  # the resolutions of which the person was told that no recording has them (_first_of_its_kind)
 
     # ---- what the page asks ----
@@ -323,7 +325,7 @@ class Station(LivePicture):
         that the next preview is a whole pass and the next scan of frames does not add to the old one. The files stay
         on the disk. False while a job runs."""
         with self._lock:
-            if self._busy:
+            if self._busy or self._held:
                 return False
             self._plan, self._previewed, self._strip_root, self._scanned, self._loaded_at = None, {}, None, {}, time.time()
             self._rows, self._fine, self._pending, self._lines, self._back = [], [], bytearray(), 0, None
@@ -335,10 +337,48 @@ class Station(LivePicture):
             self._film, self._advice, self._seen, self._picture, self._notes = {}, None, None, None, []
         return True
 
+    # ---- strips taken away from the disk (app/strips.py; local addition) ----
+    @contextlib.contextmanager
+    def holding(self):
+        """No job begins inside the block; gives False when one runs (or another block holds), and nothing is held then."""
+        with self._lock:
+            mine = not self._busy and not self._held
+            if mine:
+                self._held = True
+        try:
+            yield mine
+        finally:
+            if mine:
+                with self._lock:
+                    self._held = False
+
+    def built_on(self) -> set:
+        """The names of the previews that the strip in the scanner is built on, till New strip: its frames were scanned from
+        them, and the next ones add to those; or its frames were found on one and the holder is in."""
+        with self._lock:
+            names = {name for name, _, _ in self._previewed} | ({self._strip_root} if self._strip_root else set())
+            return names | ({self._plan[1]["name"]} if self._plan and (self._holder or self._strip_open()) else set())
+
+    def forget(self, folder: Path) -> None:
+        """The scan in `folder` is gone from the disk: the next frames are not laid over it, and the frames only it had are not
+        scanned any more."""
+        with self._lock:
+            for key, scan in list(self._previewed.items()):
+                if Path(scan) == folder:
+                    del self._previewed[key]
+                    self._scanned.pop(key[1], None)
+            self._film = {dpi: scan for dpi, scan in self._film.items() if Path(scan) != folder}
+            if self._plan and self._plan[0][0] == str(folder):
+                self._plan = None
+            if self._folder is not None and Path(self._folder) == folder:
+                self._folder = None
+            if self._raw is not None and Path(self._raw.get("out") or Path(self._raw["path"]).parent) == folder:
+                self._raw = None
+
     def set_scans(self, folder: Path) -> bool:
         """Another scans folder for the jobs to come. False while a job runs: a job reads the folder as it goes."""
         with self._lock:
-            if self._busy:
+            if self._busy or self._held:
                 return False
             self.scans = folder
             self._film = {}  # a film in progress of a scanner fed by hand lies in the old folder: the next frame starts one in the new
@@ -585,7 +625,7 @@ class Station(LivePicture):
 
     def _submit(self, name: str, fn) -> bool:
         with self._lock:
-            if self._busy:
+            if self._busy or self._held:
                 return False
             self._busy, self._error, self._out_after = name, None, False
             self._moving, self._live_failed, self._notes = None, False, []

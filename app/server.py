@@ -226,6 +226,18 @@ class Handler(BaseHTTPRequestHandler):
             Handler.station.new_strip()
         return self.json(doc, status)
 
+    @staticmethod
+    def put_away(folder: Path) -> None:
+        """The scan in `folder` closed wherever the editor has it open, before its folder goes (app/strips.py). Local addition."""
+        for name in ("scan", "early"):
+            scan = getattr(Handler, name)
+            if scan is not None and scan.dir == folder:
+                scan.dropped = True  # what still works on it stops at the next frame
+                setattr(Handler, name, None)
+        with Handler.handed_lock:
+            if Handler.handed and Handler.handed[1].dir.resolve() == folder:
+                Handler.handed = None
+
     def infrared(self, query: dict):
         """For the settings: whether infrared is offered here, and the choice."""
         station = getattr(Handler, "station", None)

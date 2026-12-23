@@ -1348,6 +1348,19 @@ def marks_of(scan) -> Marks:
         return m
 
 
+def at_work(folder: Path) -> bool:
+    """Whether a repair or a search runs on the scan in `folder`, whichever scan the editor has open. Local addition."""
+    with _open_lock:
+        m = (_open or {}).get(Path(folder).resolve())
+    return m is not None and (m.job["running"] or m.mending.locked())
+
+
+def forget(folder: Path) -> None:
+    """The scan in `folder` is gone: its record is not kept for a folder of that name (one put back is read anew). Local addition."""
+    with _open_lock:
+        (_open or {}).pop(Path(folder), None)
+
+
 def route(h, method: str, parts: list, scan) -> None:
     """/api/dust/...: `h` is the editor's request handler, `scan` its open scan."""
     if scan is None or not scan.ready:

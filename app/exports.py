@@ -56,6 +56,7 @@ EXPORT_EXT = {"tiff-prophoto": "tif", "tiff": "tif", "dng": "dng"}  # the others
 # The bar of an export inside one frame (Scan.export_many, export_progress): up to where the rows of its develop fill it
 # (the rest is the writing of its files), the same when its dust repair is still to be made, and where that repair ends.
 EXPORT_ROWS, EXPORT_ROWS_MENDING, EXPORT_MENDED = 0.9, 0.1, 0.95
+AT_WORK: list = []  # the folders of the scans being exported, whichever is open (app/strips.py; local addition)
 
 
 class Exports:
@@ -107,6 +108,7 @@ class Exports:
         something to say}; None when another export is running. export_state follows the rows of the frame."""
         if not self.export_lock.acquire(blocking=False):
             return None
+        AT_WORK.append(self.dir)
         try:
             from optiscan import tiff
 
@@ -225,6 +227,7 @@ class Exports:
             return [j["out"] for j in jobs]
         finally:
             self.export_state = {"running": False}
+            AT_WORK.remove(self.dir)
             self.export_lock.release()
 
     def _to_mend(self, n: int, s: dict) -> bool:
