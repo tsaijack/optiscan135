@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import frames, framescan, meter, models, session  # noqa: E402
 from optiscan.picture import fill, wide  # noqa: E402
 import jsonfile  # noqa: E402  (app/jsonfile.py)
-from joins import (INFRARED_PART, across_window, cut_windows, infrared_across, infrared_along, infrared_parts, join_frames, join_infrared,  # noqa: E402
+from joins import (INFRARED_PART, across_window, anew, cut_windows, infrared_across, infrared_along, infrared_parts, join_frames, join_infrared,  # noqa: E402
                    join_passes, join_preview, made_at, model_of, own_fills, preview_place, scale_for, station_model, table_level)
 from livepicture import (ALIGN_REACH, ALIGN_ROWS, FINE, FINE_PIXELS, FINE_WIDTH, STRIP_PIXELS, STRIP_WIDTH, film_columns,  # noqa: E402
                          fine_step, strip_step, thin)
@@ -327,7 +327,7 @@ def halve_infrared(out: Path, count: int, width: int, late: dict) -> None:
         one = np.fromfile(path, dtype="<u2").reshape(-1, width)
         at = np.clip(np.arange(len(one) + len(one) % 2) + late.get(n, 0), 0, len(one) - 1)
         pairs = one[at].reshape(-1, 2, width)
-        np.rint(pairs.mean(axis=1, dtype=np.float32)).astype("<u2").tofile(path)
+        anew(path, np.rint(pairs.mean(axis=1, dtype=np.float32)).astype("<u2"))
         late[n] = 0
 
 

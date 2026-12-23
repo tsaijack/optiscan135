@@ -106,11 +106,11 @@ def developing():
         raise NotDeveloped(f"{type(e).__name__}: {e}") from e
 
 
-def develop_whole(out: Path) -> list:
+def develop_whole(out: Path, only=None) -> list:
     """After a run of frames cut short (Driver._note_whole), or one whose rows could not be joined (Driver._developed):
     frame-N.raw of every pass of passes.json's "whole" that has only its frame-N-sensor.raw yet (sensor speed 1), as
     Driver._develop_frames makes them, the sensor file removed once averaged. Returns "whole" (the passes from 1 read
-    to their last line), [] when `out` holds no such record. Nothing is sent to the scanner."""
+    to their last line), [] when `out` holds no such record. `only`: of these passes alone. Nothing is sent to the scanner."""
     out = Path(out)
     try:
         about = json.loads((out / "passes.json").read_text())
@@ -120,7 +120,7 @@ def develop_whole(out: Path) -> list:
     average = bool(about.get("averaged", True))
     for n in whole:
         source, path, p = out / f"frame-{n}-sensor.raw", out / f"frame-{n}.raw", passes[n - 1]
-        if about.get("sensor_speed") != 1 or path.exists() or not source.exists():
+        if only is not None and n not in only or about.get("sensor_speed") != 1 or path.exists() or not source.exists():
             continue
         if about.get("widened"):  # a 135i's lines, made as wide as those of both rows (optiscan/driver135i.py)
             from .driver135i import narrowed_frame

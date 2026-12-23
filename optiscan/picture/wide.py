@@ -197,7 +197,7 @@ def halve(path: Path, width: int, lines: int | None = None) -> int:
             f.write(bytes((lines - n) * width * 6))
             n = lines
     del src
-    tmp.replace(path)
+    atomic.move(tmp, path, 20.0)  # nothing waits for this but the scan itself
     side = path.with_suffix(".json")
     if side.exists():
         about = json.loads(side.read_text())

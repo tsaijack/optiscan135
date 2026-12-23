@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import editor8200i, frames, framescan, load as load_seq, meter, models, of8200i, scan as scan_seq, session  # noqa: E402
+from optiscan import atomic, editor8200i, frames, framescan, load as load_seq, meter, models, of8200i, scan as scan_seq, session  # noqa: E402
 from optiscan.driver import Busy, DiskFull, Refused, ScanOptions, Stopped  # noqa: E402
 from optiscan.picture import infrared, wide  # noqa: E402
 from optiscan.driver135i import Driver135i  # noqa: E402
@@ -258,7 +258,7 @@ class SimulatedDriver:
             self._calibration_lines(out)
             if wide and average:  # as the driver: the sensor files are removed once they are averaged
                 for sensor in out.glob("frame-*-sensor.raw"):
-                    sensor.unlink()
+                    atomic.remove(sensor)
             (out / "passes.json").write_text(json.dumps({"dpi": dpi, "passes": passes, **({"sensor_speed": 1, "averaged": average} if wide else {}),
                                                          # as Driver._note_whole: the passes read to their last line before the stop
                                                          **({"whole": whole, "stopped": True} if cancelled else {})}))
@@ -418,7 +418,8 @@ class SimulatedDriver135i(SimulatedDriver):
             for n, p in enumerate(passes, 1):
                 path = Path(out) / f"frame-{n}.raw"
                 if p.get("infrared") and path.exists() and path.stat().st_size == p["lines"] * session.LINE_BYTES:
-                    path.write_bytes(self._infrared(p).tobytes())
+                    with open(path, "r+b") as f:  # as long as it was: Windows cuts no file short that something has mapped
+                        f.write(self._infrared(p).tobytes())
         if stay:
             self.strip_infrared = self.infrared_separate
         return {**r, "notes": notes}

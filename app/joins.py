@@ -221,6 +221,7 @@ def join_passes(out: Path, passes: list, count: int, dpi: int = frames.DPI, widt
 
 def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: dict) -> list:
     said = []
+    recs = [r for r in recs if r["number"] <= len(passes)]  # a file whole_frames could not remove is of no pass
     for frame in range(1, count + 1):
         if frame in made:
             said.append(made[frame])
@@ -234,7 +235,7 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: d
                 del lines
                 atomic.remove(mine[0]["path"])
             else:
-                atomic.move(mine[0]["path"], out / f"part-{frame}.raw")
+                atomic.carry(mine[0]["path"], out / f"part-{frame}.raw")
             said.append({})
             continue
         merged, entry, joiner = merge.join_group(frame, mine, log=lambda text: None)
@@ -247,8 +248,8 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: d
             atomic.remove(r["path"])  # the live picture may still have it open: that must not cost the scan
     for r in recs:
         if passes[r["number"] - 1].get("crossing"):
-            r["path"].unlink(missing_ok=True)  # the holder only passed there
-            (out / f"frame-{r['number']}-sensor.raw").unlink(missing_ok=True)  # kept by an ultra scan, not of a frame
+            atomic.remove(r["path"])  # the holder only passed there
+            atomic.remove(out / f"frame-{r['number']}-sensor.raw")  # kept by an ultra scan, not of a frame
     return said
 
 
@@ -278,6 +279,14 @@ def join_hand(made: list, dpi: int) -> tuple:
 
 
 INFRARED_PART = "infrared-part-%d.raw"  # of a frame: its infrared lines on the lines of its part-F.raw, until laid
+
+
+def anew(path: Path, lines: np.ndarray) -> None:
+    """A part of a frame written anew in its place, by a file beside it: Windows writes no file from its start that something has
+    mapped, and lets it be replaced once it is let go."""
+    tmp = path.with_name(path.name + ".tmp")
+    np.ascontiguousarray(lines).tofile(tmp)
+    atomic.move(tmp, path, 20.0)  # nothing waits for this but the scan itself
 
 
 def infrared_parts(out: Path, passes: list, width: int) -> None:
@@ -325,7 +334,7 @@ def infrared_across(out: Path, count: int, width: int, late: dict) -> dict:
         shifts = infrared.across_shifts(one[a + d:b + d], part[a:b])
         seen[n] = {"shifts": shifts, "late": d}
         if shifts:
-            np.ascontiguousarray(infrared.moved_across(one, shifts)).tofile(out / (INFRARED_PART % n))
+            anew(out / (INFRARED_PART % n), infrared.moved_across(one, shifts))
     if seen:
         atomic.write(out / "infrared.json", json.dumps({"frames": seen}, indent=1))
     return seen
@@ -542,17 +551,24 @@ def whole_frames(out: Path, passes: list, chosen: list) -> tuple | None:
     for n in range(1, len(passes) + 1):
         if n not in keep:
             for path in files(n):
-                path.unlink(missing_ok=True)
-    develop_whole(out)  # frame-N.raw of the passes kept (the sensor files of the others are gone)
+                atomic.remove(path)
+    develop_whole(out, keep)  # frame-N.raw of the passes kept (the sensor files of the others are gone)
     keep = [n for n in keep if (out / f"frame-{n}.raw").exists()]
     if not colour <= set(keep):
         raise OSError("a pass read whole has no frame file")
-    for new, n in enumerate(keep, 1):  # down to the numbers free now, the lowest first
+    less = []
+    for n in keep:  # down to the numbers free now, the lowest first
+        while len(less) + 1 < n and any(path.exists() for path in files(len(less) + 1)):
+            # Windows removed no file of that number, something has it open: to the join it is a crossing, which it drops
+            less.append({k: v for k, v in passes[len(less)].items() if k != "infrared"} | {"frame": 1, "pass_of_frame": -1, "crossing": True})
+        new = len(less) + 1
         if new != n:
             for src, dst in zip(files(n), files(new)):
-                if src.exists():
-                    src.replace(dst)
-    less = [{**passes[n - 1], "frame": place[passes[n - 1]["frame"]]} for n in keep]
+                if src == files(n)[2] and about.get("averaged", True):
+                    atomic.remove(src, 0)  # its lines are in frame-N.raw: only a file still in use is there yet
+                elif src.exists():
+                    atomic.carry(src, dst)
+        less.append({**passes[n - 1], "frame": place[passes[n - 1]["frame"]]})
     about.pop("whole", None)
     atomic.write(out / "passes.json", json.dumps({**about, "passes": less}, indent=1) + "\n")
     return less, [chosen[f - 1] for f in frames_kept]

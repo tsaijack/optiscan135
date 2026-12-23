@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import sys
 import threading
 import time
@@ -50,6 +51,27 @@ def remove(path: Path, seconds: float = 5.0) -> bool:
             time.sleep(0.05)
 
 
+def carry(src: Path, path: Path, seconds: float | None = None) -> None:
+    """`src` made into `path`, as `move` does, where something may still read `src`. Windows renames no file that is open, but it
+    lets it be read: refused for longer than `move` waits, `src` is copied, and removed when it is let go (`remove`). With a
+    `path` there already, which may be what is in use, the refusal is raised."""
+    src, path = Path(src), Path(path)
+    more = () if seconds is None else (seconds,)
+    try:
+        return move(src, path, *more)
+    except PermissionError:
+        if sys.platform != "win32" or path.exists():
+            raise
+    tmp = _beside(path.with_name(path.name + ".copy"))  # `path` is there whole or not at all, copied too
+    try:
+        shutil.copyfile(src, tmp)
+        move(tmp, path, *more)
+    except BaseException:
+        remove(tmp, 0)
+        raise
+    remove(src)
+
+
 @contextlib.contextmanager
 def writing(path: Path, mode: str = "wb"):
     """An open file that becomes `path` when the block ends without an exception; otherwise it is removed."""
@@ -58,9 +80,10 @@ def writing(path: Path, mode: str = "wb"):
     try:
         with open(tmp, mode) as fh:
             yield fh
-        move(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+        carry(tmp, path)  # a virus scanner may look into the new file: that must not cost what was written
+    except BaseException:
+        remove(tmp, 0)
+        raise
 
 
 def write(path: Path, data: str | bytes) -> None:
