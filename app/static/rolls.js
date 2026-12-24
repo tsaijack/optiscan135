@@ -9,6 +9,7 @@
 import { pref, setPref } from "./prefs.js";
 import { LOUPE, MAGS, loupeSpot, loupeStepper, loupeSwitch } from "./viewbar.js";
 import { setRow } from "./manystrips.js";
+import { askFinish, goOn } from "./finish.js";
 import { askClear, askClearAll, askDelete, askPreviews, frames as framesOf, page, straighten } from "./strips.js";
 
 const $ = (id) => document.getElementById(id), app = $("app");
@@ -354,7 +355,7 @@ function ofRoll(r) {
   const k = rolls.indexOf(r);
   return [r.name, null, ["Scan into this roll", () => { into(r.id); $("tabs").querySelector('[data-tab="scan"]').click(); }], ["Change the name", () => { naming = r.id; draw(); }], null,
     ["Move up", () => changed("order", { id: r.id, before: rolls[k - 1].id }), k > 0 ? "" : false], ["Move down", () => changed("order", { id: r.id, before: rolls[k + 2]?.id ?? null }), k < rolls.length - 1 ? "" : false], null,
-    ["Undo the roll (its strips stay)", () => changed("undo", { id: r.id })]];
+    ["Finish roll…", () => askFinish(r), r.strips.length ? "" : false], ["Undo the roll (its strips stay)", () => changed("undo", { id: r.id })]];
 }
 async function straight(name, what) {  // of the strip that is open (app/strips.py): this one is opened first
   choose({ strip: name });
@@ -549,3 +550,4 @@ window.addEventListener("optiscan:opened", () => { if (loaded && rows.has(optisc
 say(sessionStorage.getItem("optiscan-strips-said") || "");
 sessionStorage.removeItem("optiscan-strips-said");
 const first = load();
+first.then(() => goOn(rolls));  // one that is being finished

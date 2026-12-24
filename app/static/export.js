@@ -5,6 +5,7 @@
 // choices of the page (prefs.js, key "export"); the frames ticked are kept for the scan open now. The Export button of the Edit window writes the targets for its frame.
 import { lastPart } from "./paths.js";
 import { pref, setPref } from "./prefs.js";
+import { inPlace, look as lookPlace, place, reveal as revealPlace } from "./rollplace.js";  // of a strip in a roll; local addition
 
 const $ = (id) => document.getElementById(id);
 // DNG first: the format of a first start and of "+ Format" (the author's choice, 2026-12-12)
@@ -79,10 +80,10 @@ function drawTargets() {
       + `<div class="row"><span class="lab">Folder</span><button class="folder"></button><button class="default" title="Back to the folder next to the scan"${t.folder ? "" : " hidden"}>Default</button><button class="show" title="Show this folder in the Finder">Show</button></div>`
       + `<div class="where"></div>`;
     const folder = el.querySelector(".folder");
-    folder.textContent = t.folder ? `Into ${lastPart(t.folderText || t.folder)}` : "Next to the scan";
+    folder.textContent = t.folder ? `Into ${lastPart(t.folderText || t.folder)}` : place() ? `Into ${place().name}, ${SUB[t.format]}` : "Next to the scan";
     folder.title = t.folder ? `Into ${t.folderText || t.folder}, the name of the scan first in each file name. Click to choose another folder`
-      : `Into export/${SUB[t.format]} beside the pass of each scan. Click to choose a folder`;
-    el.querySelector(".where").textContent = t.folder ? (t.folderText || t.folder) : `export/${SUB[t.format]} beside the scan`;
+      : place() ? `Into ${inPlace(SUB[t.format])}. Click to choose another folder for this format` : `Into export/${SUB[t.format]} beside the pass of each scan. Click to choose a folder`;
+    el.querySelector(".where").textContent = t.folder ? (t.folderText || t.folder) : place() ? inPlace(SUB[t.format]) : `export/${SUB[t.format]} beside the scan`;
     el.querySelector(".where").title = el.querySelector(".where").textContent;
     const change = (part) => { const now = targets(); now[i] = { ...now[i], ...part }; keep(now); drawTargets(); };
     el.querySelector(".on").onchange = (e) => change({ on: e.target.checked });
@@ -114,6 +115,7 @@ function drawTargets() {
 }
 
 async function reveal(t) {
+  if (!t.folder && place()) return revealPlace(inPlace(SUB[t.format]));
   const sub = scan ? `${scan.path}/export/${SUB[t.format]}` : "";
   for (const path of t.folder ? [t.folder] : [sub, scan ? `${scan.path}/export` : "", scan?.path].filter(Boolean)) {
     const r = await fetch("/api/reveal", { method: "POST", body: JSON.stringify({ path }) });
@@ -252,6 +254,7 @@ async function loadFrames() {
   }
   if (fresh || before !== JSON.stringify([scan.at, scan.frames])) drawFrames();  // the same frames as they were: the row stays as it is
   schedulePreview(true);
+  lookPlace(s.frames[0]?.strip || s.id, drawTargets);
   follow();
 }
 const cardOf = (n) => $("ex-frames").querySelector(`.ex-card[data-n="${n}"]`);
@@ -367,6 +370,7 @@ async function run(numbers, places = null) {  // numbers: of the strip the page 
   halt = stop.disabled = false;
   stop.hidden = !places || !(places[0]?.strip && window.optiscanMany);  // of a roll; a strip alone is as it was
   $("ex-go").disabled = true;
+  await lookPlace(places?.[0]?.strip || optiscanStrip.id, drawTargets);
   const done = [], jobs = !places ? [{ on: optiscanStrip.id, frames: numbers }]
     : [...new Set(places.map((p) => p.strip))].map((on) => ({ on, frames: places.filter((p) => p.strip === on).map((p) => p.own) }));
   let on = jobs[0].on;  // the strip in work: the page may show another before it ends (strip.js)
@@ -407,7 +411,7 @@ async function run(numbers, places = null) {  // numbers: of the strip the page 
     list.forEach((t, i) => done.push({ t, out: { ...out.results[i], seconds: i ? 0 : out.seconds, ...(i ? {} : { dust: dusty }) } }));
     }
     const files = done.reduce((n, d) => n + d.out.files.length, 0), seconds = done.reduce((n, d) => n + d.out.seconds, 0);
-    const where = [...new Set(done.map((d) => `${SHORT[d.t.format]}: ${d.t.folder ? d.t.folderText || d.t.folder : `export/${SUB[d.t.format]} beside the scan`}`))].join("; ");
+    const where = [...new Set(done.map((d) => `${SHORT[d.t.format]}: ${d.t.folder ? d.t.folderText || d.t.folder : place() ? inPlace(SUB[d.t.format]) : `export/${SUB[d.t.format]} beside the scan`}`))].join("; ");
     const title = done.map((d) => d.out.files.join(", ") + (d.out.note ? `. ${d.out.note}` : "")).join("\n");
     const dust = dustText(done);  // said in the line itself, not in its tooltip: dust left in a file is to be seen
     const small = done.flatMap((d) => (d.out.optisave || []).map((o) => `${o.frame}: ${Math.round(100 * o.scale)} %`));

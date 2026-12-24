@@ -109,14 +109,15 @@ class Exports:
             self.export_note = done[0]["note"]
         return done[0]["files"]
 
-    def export_many(self, numbers: list[int], targets: list[dict]) -> list[dict] | None:
+    def export_many(self, numbers: list[int], targets: list[dict], roll=None) -> list[dict] | None:
         """The frames in every target at once: a target is the options of one format ({"format", "border", "fit",
         "margin", "margin_colour", "optisave"} as export_options gives them, and "into", see `export`). Each frame is
         developed once for all the formats of one colour space (sRGB TIFF, JPEG and Instagram are one 16-bit frame
         written three ways), and for the two spaces together the frame is rendered once and burned twice: the files
         are those of one export per format, byte for byte. The dust repair is laid in once per space, before any
         file of it is written. Returns for each target {"format", "files", and "note", "optisave" when there is
-        something to say}; None when another export is running. export_state follows the rows of the frame."""
+        something to say}; None when another export is running. export_state follows the rows of the frame. `roll`: a
+        rollfolder.Files, which names the files of a strip in a roll and remembers them (local addition)."""
         if not self.export_lock.acquire(blocking=False):
             return None
         AT_WORK.append(self.dir)
@@ -162,8 +163,12 @@ class Exports:
                     label = self.labels[n - 1] if n <= len(self.labels) else n  # the number on the film
                     window = self.windows[n - 1]
                     path = {id(j): self.unused(j["folder"] / f"{j['stem']}-{label}.{j['ext']}") for j in jobs}
+                    if roll:
+                        roll.begin(n, s, label, jobs, path)
 
                     def done(job, p):
+                        if roll:
+                            roll.wrote(job["format"], p)
                         job["out"]["files"].append(str(p.relative_to(self.dir)) if p.is_relative_to(self.dir) else str(p))
 
                     def put(job, words):  # one file of the developed frame (16 bit, turned, the dust repair in it)

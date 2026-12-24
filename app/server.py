@@ -36,9 +36,11 @@ from optiscan.picture import chain, defects, infrared  # noqa: E402
 import desk  # noqa: E402  (app/desk.py)
 import desktop  # noqa: E402  (app/desktop.py)
 import dust  # noqa: E402  (app/dust.py)
+import finish  # noqa: E402  (app/finish.py)
 import framelist  # noqa: E402  (app/framelist.py)
 import handover  # noqa: E402  (app/handover.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
+import rollfolder  # noqa: E402  (app/rollfolder.py)
 import rolls  # noqa: E402  (app/rolls.py)
 import scanner  # noqa: E402  (app/scanner.py)
 import simulated  # noqa: E402  (app/simulated.py)
@@ -497,7 +499,11 @@ class Handler(BaseHTTPRequestHandler):
                     m["into"] = Path(str(t["folder"])).expanduser()
                     if not m["into"].is_absolute() or not m["into"].is_dir():
                         return self.json({"error": f"The export folder is not there: {t['folder']}. Choose another."}, 400)
-            results = scan.export_many(wanted, many)
+            try:
+                roll = rollfolder.Files.of(scan, many, wanted, Handler.desk)  # a strip in a roll: into the folder of the roll; local addition
+            except strips.No as e:
+                return self.json({"error": str(e)}, e.status)
+            results = scan.export_many(wanted, many, roll)
             if results is None:
                 return self.json({"error": "an export is running"}, 409)
             out = {"results": results, "seconds": round(time.time() - started, 1)}
@@ -926,6 +932,8 @@ class Handler(BaseHTTPRequestHandler):
         d, bad = self.folder_of(body)
         if bad:
             return self.json({"error": bad[0]}, bad[1])
+        if d.resolve() in finish.GOING:  # local addition
+            return self.json({"error": "This strip is on its way to the Recycle Bin."}, 409)
         if not (d / "pass.raw").is_file():
             if (d / "sensor.raw").is_file():
                 return self.json({"error": "This folder holds a wide pass that was not developed (sensor.raw, no pass.raw). That kind is not opened yet."}, 404)

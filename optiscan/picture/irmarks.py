@@ -166,6 +166,12 @@ def bend(found: np.ndarray, size) -> np.ndarray | None:
 
 def _laid(cv2, a, where: dict | None, size, reach, nearest=False, bent=None):
     """`a` (with `reach` around it) on the lines and pixels of the colour picture."""
+    rows, cols = _places_of(where, size, reach, bent)
+    return cv2.remap(a, cols, rows, cv2.INTER_NEAREST if nearest else cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+def _places_of(where: dict | None, size, reach, bent=None) -> tuple:
+    """(line, pixel) of the infrared, with `reach` around it, for every pixel of the colour picture."""
     h, w = size
     dy, dx = (where["dy"], where["dx"]) if where else ((0.0,) * 4, (0.0,) * 4)
     y, x = np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32)
@@ -174,7 +180,25 @@ def _laid(cv2, a, where: dict | None, size, reach, nearest=False, bent=None):
     cols = x[None] + np.float32(reach[1]) + (dx[0] + dx[1] * v + dx[2] * u + dx[3] * v * v).astype(np.float32)
     if bent is not None:
         rows, cols = rows + bent[:, :1] + bent[:, 2:3] * u.astype(np.float32), cols + bent[:, 1:2] + bent[:, 3:4] * u.astype(np.float32)
-    return cv2.remap(a, cols, rows, cv2.INTER_NEAREST if nearest else cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return rows, cols
+
+
+def _kept(cv2, a, where: dict | None, size, reach, bent, cut, step: int) -> np.ndarray:
+    """`a` on the colour picture as `_laid`, of the window `cut` alone and with one line for `step` of it. The infrared is read at 1800
+    dpi and stored with every line held twice, or now and then once or three times (infrared.of_pass, moved_along): it is taken here
+    from the lines that were read. Laid at 3600 and drawn together after, a tenth of the dust was lost (2026-12-24)."""
+    first = np.flatnonzero(np.r_[True, (a[1:, ::16] != a[:-1, ::16]).any(1)])  # where another line begins
+    held = len(a) / len(first)
+    centre = (first + np.r_[first[1:], len(a)] - 1) / 2
+    rows, cols = (v[cut] for v in _places_of(where, size, reach, bent))
+    rows = np.interp(rows, centre, np.arange(len(first), dtype=np.float32)).astype(np.float32)
+    a = a[first]
+
+    def drawn(v):  # the mean of every `step` lines, the last one for those missing of its group
+        v = np.concatenate([v, np.repeat(v[-1:], -len(v) % step, 0)])
+        return v.reshape(-1, step, v.shape[1]).mean(1)
+    lay = lambda rows, cols: cv2.remap(a, cols, rows, cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)  # noqa: E731
+    return lay(drawn(rows), drawn(cols)) if held > 0.75 * step else drawn(lay(rows, cols))
 
 
 def _mean(cv2, a, n: int) -> np.ndarray:
@@ -211,11 +235,12 @@ def _even(cv2, t, inside, n: int = 31, wide: int = 127) -> np.ndarray:
     return out
 
 
-def look(data, ir, window, dpi: int, shift, least=LEVEL) -> dict:
+def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False) -> dict:
     """The infrared of one frame window of a scan (`data`: the pass, `ir`: infrared.raw, both as window_mask takes them):
     {"picture": the light let through, 1.0 clean film (lines x pixels of the window), "places": infrared.shapes with "d",
     "depth": per pixel ten times the "d" of the place it belongs to, 0 outside, "noise", "level", "least": percent,
-    "place": see `place`}."""
+    "place": see `place`}. `keep`: with "laid" too, the infrared of the window as it lies on the colour picture, one line for
+    every 1/1800 inch, before it is evened out and before the light of the dyes is taken off: 1.0 is clean film (irjpeg.py keeps it)."""
     cv2 = _cv2()
     l0, l1, p0, p1 = (int(v) for v in window)
     la, lb = max(0, l0 - MARGIN), min(len(data) - max(shift), len(ir), l1 + MARGIN)
@@ -229,6 +254,7 @@ def look(data, ir, window, dpi: int, shift, least=LEVEL) -> dict:
     # the level of every pixel of the sensor goes out before the picture is moved: it belongs to the pixel, not to the film
     area = _film_area(cv2, raw)
     raw /= np.maximum(infrared.clear_level(raw, area=area), np.float32(1e-6))
+    whole = raw.copy() if keep else None  # with the bars of the holder as dark as they are
     raw[~area] = 1.0
     grey = _grey(colours)
     where = place(raw, grey)
@@ -262,6 +288,8 @@ def look(data, ir, window, dpi: int, shift, least=LEVEL) -> dict:
     level, low, rest = max(least, NOISES * noise), max(min(LEAST, least), LEAST_NOISES * noise), max(REST, REST_NOISES * noise)
     out = {"noise": round(noise, 2), "level": round(level, 1), "least": round(low, 1), "place": where}
     cut = slice(l0 - la, l0 - la + max(0, l1 - l0)), slice(p0 - pa, p0 - pa + max(0, p1 - p0))
+    if keep:
+        out["laid"] = _kept(cv2, whole, where, size, REACH, bent, cut, max(1, dpi // 1800))
     t = t[cut]
     places, depth = _places(cv2, t, low, rest)
     return {**out, "picture": t, "places": places, "depth": depth}

@@ -101,6 +101,20 @@ def exported(folder: Path, scans: Path) -> dict:
     return {"files": len(files), "bytes": sum(p.stat().st_size for p in files), "inside": projects.exports_inside(folder, scans)}
 
 
+RECORD = "exports.json"  # of a strip in a roll: what was exported of it to the folder of the roll (app/rollfolder.py)
+
+
+def record(folder: Path) -> list:
+    """The files RECORD names, the oldest first."""
+    files = jsonfile.read(folder / RECORD).get("files")
+    return [f for f in files if isinstance(f, dict) and isinstance(f.get("path"), str)] if isinstance(files, list) else []
+
+
+def exported_outside(folder: Path) -> bool:
+    """Whether one of them is still where it was put."""
+    return any(os.path.isfile(f["path"]) for f in record(folder))
+
+
 def edited(folder: Path) -> bool:
     """Whether the person set anything of a frame in Edit. A frame turned upright by the program alone is not edited."""
     kept, turned = jsonfile.read(folder / "edit.json").get("frames"), jsonfile.read(folder / "turns.json")
