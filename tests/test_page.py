@@ -710,6 +710,7 @@ console.log(JSON.stringify(out));
         self.assertIn('busy("Loading the scan…")', SCRIPTS["main.js"])
         self.assertIn('window.optiscanStale === true && tab !== now', SCRIPTS["tabs.js"])
         self.assertNotIn("location.reload", SCRIPTS["tabs.js"] + SCRIPTS["cut.js"])
+        self.assertNotIn("location.reload", SCRIPTS["main.js"].split("const again = ")[1].split("const frameInfo")[0])  # Measured and Standard: the frame shown stays
 
 
     def test_the_look_is_chosen_in_the_settings(self):

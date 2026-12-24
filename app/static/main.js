@@ -67,13 +67,17 @@ function showFilmLine() {
   const own = !state.scan?.start?.frames?.[state.frame];  // else this frame starts from the colours of its roll (rollstart.js)
   document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.classList.toggle("on", !!state.scan && own && (b.dataset.own === "1") === (state.scan.own === true)));
 }
+const again = () => {  // the strip shown was opened anew by the server: into the page, on the frame shown (rollstart.js does the same)
+  window.dispatchEvent(new CustomEvent("optiscan:opened", { detail: { frame: state.frame } }));
+  window.optiscanMany?.changed([state.scan.id]);  // its small pictures in the row of a roll
+};
 document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.addEventListener("click", async () => {
   if (between || !state.scan?.ready || (!state.scan.start?.on && !state.scan.start?.frames?.[state.frame] && (b.dataset.own === "1") === (state.scan.own === true))) return;
   const name = state.scan.name;
   await window.optiscanSave();  // the filters set just now belong to the start they were set on
   if (between || state.scan?.name !== name) return;
   fetch(`/api/film-line?scan=${encodeURIComponent(state.scan.id)}`, { method: "POST", body: JSON.stringify({ own: b.dataset.own === "1" }) })
-    .then((r) => r.json()).then((said) => { if (said.error) $("message").textContent = said.error; else if (said.anew) location.reload(); })
+    .then((r) => r.json()).then((said) => { if (said.error) $("message").textContent = said.error; else if (said.anew) again(); })
     .catch(() => { $("message").textContent = "The server did not take the start of the colours"; });
 }));
 const frameInfo = () => state.scan.frames[state.frame - 1];

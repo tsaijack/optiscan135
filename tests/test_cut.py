@@ -176,6 +176,22 @@ class Cutting(unittest.TestCase):
         s.put_cut([w[1], [w[1][1] + 300, w[1][1] + 600, w[1][2], w[1][3]]], origin=[2, None])
         self.assertEqual(json.loads((self.folder / "turns.json").read_text()), {"1": "hand"})
 
+    def test_the_filters_put_by_for_the_other_start_follow_their_frame(self):
+        (self.folder / "edit.json").write_text(json.dumps({"frames": {"1": {"cmy": [1, 0, 0]}, "2": {"cmy": [2, 0, 0]}}}))
+        (self.folder / "film-line.json").write_text(json.dumps({"own": True}))
+        s = self.scan()
+        s.set_own_line(False)
+        s.put_settings(2, {**s.settings(2), "cmy": [0, 5, 0]})
+        w = [list(x) for x in self.found]
+        s.put_cut([w[1], [w[1][1] + 300, w[1][1] + 600, w[1][2], w[1][3]]], origin=[2, None])  # frame 2 is frame 1 now, after it a new one
+        s = self.scan()
+        self.assertFalse(s.own)
+        self.assertEqual([s.settings(n)["cmy"] for n in (1, 2)], [[0.0, 5.0, 0.0], [0.0] * 3])
+        s.set_own_line(True)
+        self.assertEqual([s.settings(n)["cmy"] for n in (1, 2)], [[2.0, 0.0, 0.0], [0.0] * 3])
+        s.set_own_line(False)
+        self.assertEqual(s.settings(1)["cmy"], [0.0, 5.0, 0.0])
+
     def test_without_origin_the_turn_record_of_a_frame_no_longer_there_is_forgotten(self):
         (self.folder / "turns.json").write_text(json.dumps({"1": "hand", "2": "auto"}))
         s = self.scan()
