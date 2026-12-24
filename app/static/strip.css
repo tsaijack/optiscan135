@@ -16,4 +16,16 @@
 .mates:not(:empty) { margin: 6px 0; }
 .mates .mate { width: auto; height: 75px; }
 .mates .mate-gone { width: auto; }
-#app.switching .mate { pointer-events: none; }
+/* While another strip comes a click on a frame counts all the same (style.css holds the rest of the window still) */
+#app.switching.tab-edit #filmstrip :is(.card, .mate) { pointer-events: auto; }
+/* The whole roll in the Dust window (rollwork.js) */
+.mates .mate b { position: absolute; right: 2px; bottom: 2px; padding: 0 4px; border-radius: 7px; background: rgba(0, 0, 0, .6); color: #fff; font-size: 10px; font-weight: normal; line-height: 14px; }
+.mates .mate b.unread { background: #fff; color: #000; }
+.roll-bar { height: 4px; margin: 6px 0 4px; background: var(--ctl2); border-radius: 2px; overflow: hidden; }
+.roll-bar[hidden], #roll-work .row[hidden], #roll-work .note:empty { display: none; }
+.roll-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
+#roll-work button, #copy-roll { flex: 1; }
+#copy-roll[hidden], .row:has(> #copy-roll[hidden]) { display: none; }
+body.roll-works :is(#stop-row, #ir-stop-row) { display: none; }
+#ex-stop { margin-top: 6px; }
+#ex-stop[hidden] { display: none; }
