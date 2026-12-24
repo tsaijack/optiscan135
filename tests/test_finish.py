@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -69,6 +70,23 @@ class Names(unittest.TestCase):
                 self.assertEqual((got.shape, size), (want.shape, (41, 30) if turn % 180 == 0 else (30, 41)))
                 self.assertLess(float(np.abs(got - want).mean()), 0.03)
                 self.assertGreater(np.corrcoef(got.ravel(), want.ravel())[0, 1], 0.95)
+
+
+class Modules(unittest.TestCase):
+    def python(self, code):
+        done = subprocess.run([sys.executable, "-c", f"import sys; sys.path[:0] = ['.', 'app']; {code}"], cwd=bed.ROOT, capture_output=True, text=True)
+        return done.returncode, done.stderr[-600:]
+
+    def test_every_module_of_the_editor_can_be_the_first_one_loaded(self):
+        names = sorted(p.stem for p in (bed.ROOT / "app").glob("*.py"))
+        with ThreadPoolExecutor(4) as pool:
+            for name, got in zip(names, pool.map(lambda n: self.python(f"import {n}"), names)):
+                self.assertEqual(got[0], 0, (name, got[1]))
+
+    def test_the_list_of_strips_loads_no_editor(self):
+        """It is asked for with only the scans folder at hand; tools/dust.py has the name of app/dust.py, too."""
+        code = "import strips, pathlib, tempfile; d = tempfile.TemporaryDirectory(); t = pathlib.Path(d.name); (t / 's').mkdir(); strips.listed(t, [{'name': 's'}]); assert not {'dust', 'openscan'} & set(sys.modules)"
+        self.assertEqual(self.python(code), (0, ""))
 
 
 class Roll(several.Several):
