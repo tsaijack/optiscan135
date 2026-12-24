@@ -108,7 +108,7 @@ def _place(cv2, pool, a, b, reach) -> dict | None:
 
 
 NEAR, HALF = 8, 9    # pixels a speck may still lie off, and half the side of the piece around it that is compared
-AGAIN = 2            # times the specks are looked for again after a bend of more than half of NEAR
+AGAIN = 6            # times at the most the specks are looked for again after a bend of more than half of NEAR: until nothing moves any more
 WIDE, FINE = 260.0, 55.0  # lines over which the specks are drawn together: the slow part first, then what the motor does
 
 
