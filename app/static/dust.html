@@ -255,7 +255,7 @@ function draw() {
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#404040'; g.fillRect(0, 0, c.width, c.height);
   if (said != mode) { $('what').innerHTML = WHAT[mode]; said = mode; } $('size').textContent = r + ' px';
   const p = pieces(), b = piece(), at = Math.min(ti, p.length - 1) + 1;
-  const look = mode == 'repaired', row = window.optiscanMany?.active && window.optiscanMany.list;
+  const look = mode == 'repaired', row = window.optiscanMany?.active && window.optiscanMany?.list;
   $('piece').textContent = look ? `${lab(frame)} of ${row ? row.length : info.frames}` : p.length ? `${at} of ${p.length}` : '';
   const shown = picture || rough || (look ? repaired : null), d = dims();
   c.style.cursor = pan ? 'grabbing' : space || look ? 'grab' : shown && d ? 'none' : 'default';  // over the picture the ring of the brush is the pointer
