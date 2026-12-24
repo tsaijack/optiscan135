@@ -659,6 +659,9 @@ class Scan(Exports):
             atomic.write(self.dir / "edit.json", json.dumps({"frames": moved}, indent=1))
             if self.start.doc:  # local addition: the start of each frame goes with it
                 atomic.write(self.dir / rollstart.FILE, json.dumps(rollstart.renumbered(rollstart.read(self.dir), {n: i for i, n in enumerate(origin, 1) if n is not None}), indent=1))
+            line = jsonfile.read(self.dir / OWN_FILE)
+            if line.get("cmy"):  # local addition: and the filters put by for the other of Measured and Standard (set_own_line)
+                atomic.write(self.dir / OWN_FILE, json.dumps({**line, "cmy": {str(i): line["cmy"][str(n)] for i, n in enumerate(origin, 1) if n is not None and str(n) in line["cmy"]}}, indent=1))
             by = self.turned_by()
             turned = {str(i): by[str(n)] for i, n in enumerate(origin, 1) if n is not None and str(n) in by}
             if turned != by:
