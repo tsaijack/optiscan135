@@ -264,6 +264,22 @@ class Parcel(Roll):
         self.made()
         self.assertTrue((self.folder / "jpeg" / f"{A}-frame-1-v2.jpg").exists() and (self.folder / "dng" / f"{A}-frame-1-v2.dng").exists())
 
+    def test_dust_that_could_not_be_repaired_is_said_and_made_good_later(self):
+        def none(tile, hidden):
+            raise RuntimeError("no model here")
+        self.mark(A, 1)
+        marks = dust.marks_of(self.held(A))
+        marks.fill = none
+        self.assertEqual(self.made()["unrepaired"], [[1, "no model here"]])
+        self.assertIn("NOT repaired in the picture: no model here", (self.folder / "darkroom-notes.txt").read_text("utf-8-sig"))
+        self.assertEqual(self.states()[A, 1], "exported")
+        marks.fill = self.fill
+        self.ask("POST", f"/api/dust/repair/1?scan={A}")
+        self.until(lambda: self.job(A), lambda j: not j["running"])
+        self.assertEqual(self.states()[A, 1], "changed")
+        self.assertEqual(self.made()["unrepaired"], [])
+        self.assertTrue((self.folder / "jpeg" / f"{A}-frame-1-v2.jpg").exists())
+
     def test_stop_and_the_end_of_the_program(self):
         real = exports.Exports.export_many
 
@@ -327,7 +343,7 @@ class NothingGoes(Roll):
                 parcel.check_dng(bad, want)
 
     def test_a_frame_changed_after_the_check(self):
-        for n, words in ((1, "frame 1"), (4, "frame 4")):  # one that was left out counts as well
+        for n, words in ((1, "frame 7"), (4, "frame 10")):  # one that was left out counts as well
             self.made()
             self.ask("PUT", f"/api/frame/{n}/settings?scan={B}", {"brightness": 0.1 * n})
             self.stay(words)
@@ -445,6 +461,15 @@ class NothingGoes(Roll):
         self.assertTrue(junction(self.scans / A / "way", self.top / "bin"))  # a link in what goes
         self.stay("holds a link")
         os.rmdir(self.scans / A / "way")
+
+    def test_a_folder_chosen_for_a_format_inside_a_strip(self):
+        old = self.scans / A / "export" / "jpeg" / "frame-1.jpg"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"a picture of before")
+        (self.scans / A / "mine").mkdir()
+        jsonfile.change(self.scans / "editor.json", export={"targets": [{"format": "jpeg", "folder": str(self.scans / A / "mine")}]})
+        self.assertIn("chosen for exports lies inside", self.made()["refused"])
+        self.stay("chosen for exports lies inside")
 
     def test_a_strip_on_its_way_is_not_opened(self):
         with mock.patch.object(finish, "GOING", {self.scans.resolve() / A}):

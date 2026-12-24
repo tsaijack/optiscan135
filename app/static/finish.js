@@ -109,7 +109,10 @@ function question(p) {
   const lines = [li(`${count(p.frames, "frame")}, ${count(p.files, "file")}, ${size(p.bytes)}. Every file was read again from the disk`)];
   if (p.left.length) lines.push(li(`Left out: ${spoken(p.left)}. ${p.left.length === 1 ? "It goes" : "They go"} with the scans`, true));
   if (p.without_infrared.length) lines.push(li(`Scanned without infrared: ${spoken(p.without_infrared)}`));
-  for (const [n, why] of p.unrepaired) lines.push(li(`Frame ${n}: the dust is not repaired in the picture (${why})`, true));
+  for (const why of new Set(p.unrepaired.map((u) => u[1]))) {
+    const them = p.unrepaired.filter((u) => u[1] === why).map((u) => u[0]);
+    lines.push(li(`Dust marked but not repaired in ${them.length === 1 ? "frame" : "frames"} ${spoken(them)}: ${why}`, true));
+  }
   const inside = [note("The parcel is made:"), place(p.folder), make("ul", {}, ...lines)], look = ["Show the folder", () => reveal(p.folder)];
   if (p.refused) { show(`${p.name}: the scans stay`, [...inside, note(p.refused, true)], [look, close]); return; }
   inside.push(make("div", { className: "note finish-question", textContent: `Move the scans of ${count(p.strips.length, "strip")} (${size(p.scans)}) to the Recycle Bin?` }),
@@ -120,6 +123,10 @@ function question(p) {
 function gone(g) {
   over = () => {  // as after a strip is deleted (strips.js): every window anew, with nothing open
     sessionStorage.removeItem("optiscan-frame-picks");
+    sessionStorage.removeItem("optiscan-row");
+    for (const k of ["", "-edit", "-before", "-scanner", "-ready"]) {  // what strip.js remembers of the strips that went
+      try { if (g.strips.includes(JSON.parse(sessionStorage.getItem(`optiscan-strip${k}`))?.id)) sessionStorage.removeItem(`optiscan-strip${k}`); } catch { /* nothing remembered */ }
+    }
     sessionStorage.setItem("optiscan-tab", "rolls");
     sessionStorage.setItem("optiscan-strips-said", `${roll.name} is finished: ${g.folder}`);
     location.reload();

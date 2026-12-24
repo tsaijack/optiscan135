@@ -107,6 +107,13 @@ def chosen(scans: Path) -> dict:
             "numbers": kept["numbers"] if kept.get("numbers") in ("strip", "roll") else NUMBERS}
 
 
+def targets(scans: Path) -> list:
+    """The folders the person chose for single formats in the Export window."""
+    kept = jsonfile.read(scans / scanner.PREFS_FILE).get("export")
+    of = kept.get("targets") if isinstance(kept, dict) else None
+    return [Path(t["folder"]) for t in of if isinstance(t, dict) and isinstance(t.get("folder"), str) and t["folder"]] if isinstance(of, list) else []
+
+
 def may_be(folder: Path, scans: Path) -> None:
     """`No` when the exports of a roll cannot go to `folder`."""
     if not folder.is_absolute() or not folder.is_dir():

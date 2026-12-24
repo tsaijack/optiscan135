@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -73,6 +74,7 @@ class Finish:
         self.state = dict(IDLE)  # always a new dict: the page reads it meanwhile
         self.parcel: dict | None = None  # of the last `make` that came to its end: what `remove` goes by
         self.scan = None  # the strip in work
+        self.station = None
 
     # ---- one job at a time ----
     def say(self, **now) -> None:
@@ -166,7 +168,7 @@ class Finish:
             for n in range(1, len(scan.windows) + 1):
                 key = rollfolder.key(scan, n)
                 mine = [f for f in files if f["format"] in rollfolder.PICTURES and (f["key"] == key or f["n"] == n)]
-                now = [f for f in mine if f["key"] == key]
+                now = [f for f in mine if f["key"] == key and not self._repaired_since(scan, n, f)]
                 out.append({"strip": folder.name, "n": n, "label": scan.labels[n - 1], "number": before[folder] + n, "state": "exported" if now else "changed" if mine else "none",
                             "where": sorted({str(Path(f["path"]).parent) for f in now or mine})})
                 w, h = scan.final_size(n, 0)
@@ -178,6 +180,11 @@ class Finish:
             raise No(about["problem"])
         self.say(look={"roll": roll, "name": r["name"], "folder": about["folder"], "cloud": about["cloud"], "strips": [f.name for f in folders], "previews": previews, "frames": out,
                        "earlier": older, "need": need + older["bytes"]})
+
+    @staticmethod
+    def _repaired_since(scan, n: int, f: dict) -> bool:
+        """Whether the dust of frame `n` could not be repaired when the picture `f` was exported, and is repaired now."""
+        return bool(f.get("unrepaired")) and dust.marks_of(scan).kept_patch(n, scan.look(scan.settings(n))) is not None
 
     @staticmethod
     def _there(folder: Path) -> list:
@@ -194,7 +201,7 @@ class Finish:
     # ---- the parcel ----
     def make(self, scans: Path, roll: str, leave: set, rows: list, desk, station) -> None:
         """The parcel of the roll without the frames `leave` ({(strip, n)}); what is there already and is right is taken."""
-        self.parcel = None
+        self.parcel, self.station = None, station
         r, folders, previews = self._roll(scans, roll, rows)
         exports.AT_WORK.extend(folders)  # nobody deletes or straightens them meanwhile
         try:
@@ -245,7 +252,7 @@ class Finish:
             for path, f in self._earlier(top, folders).items():
                 files[path] = f
             left = [told[k]["number"] for k in wanted if k not in kept]
-            for path in self._whole(r, top, folders, desk, wanted, told, pictures):
+            for path in self._whole(r, top, folders, desk, wanted, told, pictures, keys):
                 data = rollfolder.from_disk(path)
                 if path.suffix == ".jpg":
                     parcel._picture(data, _size(data))
@@ -253,7 +260,7 @@ class Finish:
             for path in files:
                 self._outside(path, folders)
             self.go_on()
-            self.parcel = {"roll": roll, "strips": list(r["strips"]), "folders": folders, "files": files, "keys": {f: [keys[g, n] for g, n in wanted if g == f] for f in folders}, "top": str(top)}
+            self.parcel = {"roll": roll, "strips": list(r["strips"]), "folders": folders, "files": files, "keys": {f: [keys[g, n] for g, n in wanted if g == f] for f in folders}, "before": before, "top": str(top)}
             size = sum(projects.folder_bytes(f) for f in folders)
             self.say(parcel={"roll": roll, "name": r["name"], "folder": str(top), "strips": [f.name for f in folders], "previews": previews, "frames": len(kept), "left": left, "files": len(files),
                              "bytes": sum(f["bytes"] for f in files.values()), "scans": size, "without_infrared": [told[k]["number"] for k in kept if not told[k]["infrared"]],
@@ -285,11 +292,17 @@ class Finish:
         size, expected = scan.final_size(n, s["rotation"]), None
         base, bad = rollfolder.stem(scan.dir.name, scan.labels[n - 1], number), set()
         for last in (False, False, True):
-            there = {os.path.normcase(f["path"]): f for f in self._there(scan.dir) if f["key"] == key and f["path"] not in bad}
+            there = {os.path.normcase(f["path"]): f for f in self._there(scan.dir) if f["key"] == key and f["path"] not in bad and not self._repaired_since(scan, n, f)}
             name, have = self._named(top.resolve(), base, kinds, there)
             made = dict(have)
             files = rollfolder.Files(scan, r, top, {n: number}, {n: name})
             todo = [k for k in ("jpeg", "dng") if k not in made]
+            infrared = "infrared" in kinds and "infrared" not in made
+            # the two take as long as each other and are made side by side, but not beside a scan: the scanner is not to wait for the processor
+            side = ThreadPoolExecutor(1) if infrared and todo and not (self.station and self.station.snapshot().get("busy")) else None
+            data = side.submit(parcel.infrared_jpeg, scan, n, s, name) if side else None
+            if side:
+                side.shutdown(wait=False)
             if todo:
                 self.scan = scan
                 while scan.export_many([n], [{"format": k, "into": top / parcel.KINDS[k][0], "of_roll": True} for k in todo], files) is None:  # another export of this strip ends first
@@ -299,8 +312,8 @@ class Finish:
                 made.update({f["format"]: f for f in files.made})
                 if set(todo) - set(made):  # Stop of the Export window ended it
                     raise Stopped()
-            if "infrared" in kinds and "infrared" not in made:
-                data, _ = parcel.infrared_jpeg(scan, n, s, name)
+            if infrared:
+                data, _ = data.result() if data else parcel.infrared_jpeg(scan, n, s, name)
                 path = top / "infrared" / f"{name}.jpg"
                 path.parent.mkdir(exist_ok=True)
                 atomic.write(path, data)
@@ -370,7 +383,7 @@ class Finish:
                 out[str(path.resolve())] = {"sha256": digest, "bytes": size, "frame": None, "number": None}
         return out
 
-    def _whole(self, r: dict, top: Path, folders: list, desk, wanted: list, told: dict, pictures: dict) -> list:
+    def _whole(self, r: dict, top: Path, folders: list, desk, wanted: list, told: dict, pictures: dict, keys: dict) -> list:
         rows = []
         for folder in folders:
             scan = self._open(folder, desk)
@@ -378,8 +391,9 @@ class Finish:
         text = parcel.notes(r, rows, time.strftime("%Y-%m-%d %H:%M")).encode("utf-8-sig")
         more = len({row["name"] for row in rows}) > 1
         cells = [(f"{told[k]['number']}" + (f"   strip {folders.index(k[0]) + 1}, frame {told[k]['label']}" if more or told[k]["label"] != told[k]["number"] else ""), pictures[k], not told[k]["name"]) for k in wanted]
-        sheet = parcel.contact_sheet(r["name"], f"{len(wanted)} frames, {len(folders)} strip{'' if len(folders) == 1 else 's'}, scanned {rows[0]['label']}" + (f" to {rows[-1]['label']}" if more else ""), cells)
-        return [parcel.put(top, parcel.NOTES, text, parcel.same_notes(text)), parcel.put(top, parcel.SHEET, sheet)]
+        of = rollfolder.checksum(repr([r["name"], [(text, left) for text, _, left in cells], [keys[k] for k in wanted]]).encode())
+        sheet = parcel.contact_sheet(r["name"], f"{len(wanted)} frames, {len(folders)} strip{'' if len(folders) == 1 else 's'}, scanned {rows[0]['label']}" + (f" to {rows[-1]['label']}" if more else ""), cells, of)
+        return [parcel.put(top, parcel.NOTES, text, parcel.same_notes(text)), parcel.put(top, parcel.SHEET, sheet, parcel.same_sheet(of))]
 
     # ---- the scans ----
     @staticmethod
@@ -396,7 +410,7 @@ class Finish:
             for folder in folders:
                 clearing.folder_of(scans, folder.name)
                 clearing.may_go(folder, scans, rows, station)
-                if projects.exports_inside(folder, scans) and not clearing.exported(folder, scans)["files"]:
+                if any(rollfolder.within(p, folder) and not rollfolder.within(p, folder / "export") for p in rollfolder.targets(scans)):  # what lies in export/ was copied
                     raise No(f"A folder that was chosen for exports lies inside the strip {folder.name}. Choose another in Export.")
             if room["why"]:
                 raise No(room["why"])
@@ -442,7 +456,7 @@ class Finish:
             for folder in folders:
                 seen[folder] = _stamps(folder)
                 if self._keys(self._open(folder, desk)) != made["keys"][folder]:
-                    raise No(f"Nothing was moved: {self._changed(self._open(folder, desk), made['keys'][folder])} of the strip {folder.name} changed after the parcel was made. Finish the roll again.")
+                    raise No(f"Nothing was moved: {self._changed(self._open(folder, desk), made['keys'][folder], made['before'][folder])} of {folder.name} changed after the parcel was made. Finish the roll again.")
                 if not self._copied(folder, made):
                     raise No(f"Nothing was moved: a file was exported into the strip {folder.name} after the parcel was made. Finish the roll again.")
             GOING.update(folders)
@@ -482,9 +496,10 @@ class Finish:
         rolls.undo(scans, roll)
         self.say(gone={"strips": [f.name for f in gone], "folder": made["top"]})
 
-    def _changed(self, scan, before: list) -> str:
+    def _changed(self, scan, keys: list, before: int) -> str:
+        """Which frames, by their numbers in the roll, are not what they were."""
         now = self._keys(scan)
-        return _frames([scan.labels[i] for i, (a, b) in enumerate(zip(now, before)) if a != b]).lower() if len(now) == len(before) else "the cut"
+        return _frames([before + n for n, (a, b) in enumerate(zip(now, keys), 1) if a != b]).lower() if len(now) == len(keys) else "the cut"
 
     @staticmethod
     def _copied(folder: Path, made: dict) -> bool:

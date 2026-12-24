@@ -155,8 +155,8 @@ def _font(size: int):
 ACROSS, CELL, GAP, HEAD, FOOT = 6, 480, 24, 110, 44
 
 
-def contact_sheet(title: str, under: str, cells: list) -> bytes:
-    """The whole roll on one JPEG. `cells`: [(words under the picture, its JPEG, whether it was left out)]."""
+def contact_sheet(title: str, under: str, cells: list, of: str) -> bytes:
+    """The whole roll on one JPEG. `cells`: [(words under the picture, its JPEG, whether it was left out)]; `of`: what it was made of, in short, for `same_sheet`."""
     pictures = [Image.open(io.BytesIO(data)).convert("RGB") for _, data, _ in cells]
     for p in pictures:
         p.thumbnail((CELL, CELL), Image.LANCZOS)
@@ -176,8 +176,20 @@ def contact_sheet(title: str, under: str, cells: list) -> bytes:
             draw.text((x + 4, y + h - FOOT + 6), text + (" · left out" if left else ""), (224, 176, 112) if left else (220, 220, 220), words)
         y += h + GAP
     out = io.BytesIO()
-    sheet.save(out, "JPEG", quality=90, dpi=(300, 300), icc_profile=develop.srgb_profile())
+    sheet.save(out, "JPEG", quality=90, dpi=(300, 300), icc_profile=develop.srgb_profile(), comment=of.encode())
     return out.getvalue()
+
+
+def same_sheet(of: str):
+    """Whether a contact sheet on the disk is whole and was made of the same frames, as they are now."""
+    def same(there: bytes) -> bool:
+        try:
+            with Image.open(io.BytesIO(there)) as sheet:
+                sheet.load()
+                return sheet.info.get("comment") == of.encode()
+        except (OSError, SyntaxError, ValueError):
+            return False
+    return same
 
 
 # ---- the darkroom notes ----
@@ -191,7 +203,7 @@ def method(scan) -> str:
 
 
 def _n(v) -> str:
-    return f"{v:.4g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else ", ".join(_n(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
+    return f"{v:.4g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else ", ".join(f"({_n(x)})" if isinstance(x, (list, tuple)) else _n(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
 
 
 def corrections(s: dict) -> list[str]:
@@ -235,7 +247,7 @@ def notes(roll: dict, strips: list, made: str) -> str:
         out += ["", str(roll["notes"])]
     out += ["", "What is in this folder", "  jpeg       the finished pictures", "  dng        the negatives as they were scanned: linear, 16 bit, not developed, without dust repair",
             "  infrared   the infrared pictures, for finding the dust again: same cut, same turn and same file name as the DNG, half as many pixels along the film",
-            f"             light let through = {irjpeg.WHITE} x (value / 255) squared; 1.0 is clean film", f"  {SHEET}   the whole roll, with the numbers used below"]
+            f"             light let through = {irjpeg.WHITE} x (value / 255) squared; 1.0 is clean film", f"  {SHEET}   the whole roll, with the numbers used below", "  The numbers below are rounded; in full they are inside each DNG, with the corrections of its frame (XMP, optiscan:Settings)"]
     for k, s in enumerate(strips, 1):
         out += ["", "", f"Strip {k}: scanned {s['label']} ({s['name']})", f"  {s['film']}, {s['dpi']} dpi, {s['scanner']}" + (", film lay the other side up" if s["mirror"] else ""),
                 f"  Start of the colours: {s['method']}, way {s['code']}"]
