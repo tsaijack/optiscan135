@@ -435,9 +435,13 @@ class DustAndBars(unittest.TestCase):
                 np.repeat(part()[:, :, None], 3, 2).astype("<u2").tofile(out / f"part-{n}.raw")
                 np.roll((18 * part()).astype("<u2"), 50, axis=0).tofile(out / (joins.INFRARED_PART % n))
             said = [{"late": (120.0, 0.0), "shifts": ((880.0, 0.0), (4300.0, 0.0)), "sure": sure} for sure in (30.0, 4.0)]
+            one = said[0]
             with mock.patch.object(joins.infrared, "dust_place", new=lambda *_: said.pop(0) if said else None):  # a Mock would hold the files open
                 late = joins.infrared_place(out, 3, WIDTH)
             kept = json.loads((out / "infrared.json").read_text())["frames"]
+            np.roll((18 * part()).astype("<u2"), 50, axis=0).tofile(out / (joins.INFRARED_PART % 1))
+            with mock.patch.object(joins.infrared, "dust_place", new=lambda *_: {**one, "sure": 1.6e6}):  # one grain that happens to agree
+                self.assertEqual(joins.infrared_by_dust(out, 1, WIDTH), {})
         self.assertEqual((late[1], kept["1"]["by"]), (0, "dust"))  # sure: laid, and nothing of ours moves it again
         for n in (2, 3):  # not sure and 70 lines off the bars; none, and the other frame lies 70 lines elsewhere
             self.assertNotIn("by", kept[str(n)])

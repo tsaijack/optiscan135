@@ -431,8 +431,8 @@ def infrared_by_dust(out: Path, count: int, width: int, dpi: int = frames.DPI, n
     """The infrared parts of `out` laid on their colour parts by the dust both show (infrared.dust_place), along and across:
     INFRARED_PART is rewritten. {frame: what was found} for those where it was sure; the others are left as they are.
     `near`: only within NEIGHBOUR lines of being so late, which leaves less to be mistaken for the place.
-    Local addition: so is a frame with too little dust to be sure of (DOUBTFUL) that the holder's bars put elsewhere (BARS_OFF);
-    `chosen` with `seen`: infrared_along."""
+    Local addition: so is a frame with too little dust to be sure of (DOUBTFUL) that the holder's bars put elsewhere (BARS_OFF),
+    and one with next to none (TOO_SURE); `chosen` with `seen`: infrared_along."""
     found = {}
     for n in range(1, count + 1):
         if n in skip:
@@ -448,7 +448,7 @@ def infrared_by_dust(out: Path, count: int, width: int, dpi: int = frames.DPI, n
             place = infrared.dust_place(infrared.moved_along(one, (near, 0.0)), part, frames.shift(dpi)[0], NEIGHBOUR)
             if place:
                 place["late"] = (place["late"][0] + near, place["late"][1])
-        if place is None:
+        if place is None or place["sure"] > TOO_SURE:
             continue
         laid = infrared.moved_across(infrared.moved_along(one, place["late"]), place["shifts"])
         if place["sure"] < DOUBTFUL and any(abs(d) > BARS_OFF for _, d, _ in _bars_say(laid, part, n, width, dpi, chosen, seen)):
@@ -463,6 +463,9 @@ NEIGHBOUR = 40  # lines: how far the bars may put a frame from where the dust pu
 # Local addition: "sure" of infrared.dust_place was 13 and more on 50 frames of our 135i, and 3.9 to 5.6 on five of a film with some
 # 20 specks a frame, whose drift along the frame it told 15 lines wrong; the edges of the bars lay within 7.4 lines of the sure ones
 DOUBTFUL, BARS_OFF = 8.0, 10.0
+# "sure" is the best match against the next best one. Dust gives 74 at the most; on clean film one grain that happens to agree has
+# no other to be held against, and came out at 1.6 million, 11 pixels beside the place
+TOO_SURE = 1000.0
 
 
 def infrared_place(out: Path, count: int, width: int, dpi: int = frames.DPI, chosen: list | None = None, seen=None) -> dict:

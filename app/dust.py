@@ -1332,8 +1332,7 @@ class Marks:
 
                 def progress(done, total):
                     told and told(done, total)
-                    if done < total:  # with the last piece filled there is nothing left to spare
-                        halt()
+                    halt()
             try:
                 if also is not None:  # the marks of the infrared are repaired by its own pixels, the others as ever
                     mask = also | defects(picture, marks_by_hand)
