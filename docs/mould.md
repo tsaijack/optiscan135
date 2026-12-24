@@ -36,7 +36,7 @@ That was the trial. As it is built (threads looked at along their own direction,
 | | threads seen, faint / middling / strong: before | now | specks left, before and now |
 |---|---|---|---|
 | the frame of the necklace | 97 / 73 / 18 % | 17 / 16 / 4 % | 2 and 5 of 347 |
-| a group of six | 32 / 22 / 6 % | 24 / 18 / 4 % | 2 and 1 of 300 |
+| a group of six | 32 / 22 / 6 % | 25 / 19 / 5 % | 2 and 1 of 300 |
 
 Real mould and 112 real specks laid over clean film: off by 7.2 of 255 against 8.8 and 10.1; specks missed 17 against 19.
 From 125 % of the measured strength dark threads begin to show; at 150 % they are plain.
@@ -48,6 +48,15 @@ From 125 % of the measured strength dark threads begin to show; at 150 % they ar
 - Offered for colour negatives at 3600 dpi with infrared only. 1800 dpi, slides and black and white film were not tried.
 
 ## Time and room
-The threads are found once for a frame, when the switch is moved or at its Repair; where the infrared lies is known from its reading. After that a
-preview of the part in the window takes half a second, and only the pixels that get light back are developed again (about 1 s). `mould-N.npz` is a few
-MB, the patch of such a frame some 30 MB.
+The threads are found once for a frame, when the switch is moved or at its Repair: 7 to 10 s, 23 s where the web is densest. After that a preview of
+the part in the window takes half a second, and only the pixels that get light back are developed again (1 to 2 s). The model has less to paint, so a
+whole repair, from nothing, takes about as long or less (seconds; one run each):
+
+| | ordinary | lifted |
+|---|---|---|
+| the frame of the necklace, model on the graphics chip | 44 | 52 |
+| a group of six, the same | 50 | 25 |
+| the same frame, 4 cores and no graphics chip | 844 | 461 |
+
+Nearly half of the search in the densest frame is the bend of the infrared, which its reading found too but does not hand on: `irmarks.look` could
+return it, at the next change of `optiscan/picture` that develops the frames again anyway. `mould-N.npz` is a few MB, the patch of such a frame some 30 MB.

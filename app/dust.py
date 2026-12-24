@@ -854,8 +854,13 @@ class Marks:
         try:
             self.fit(n, s)
             marks, key = self.patch_key(n, s)
-            with np.load(self.out / f"patch-{n}.npz") as kept:  # its values are not read: this is asked for every frame, often
-                return str(kept["key"]) == key and (done.get("marks"), done.get("pixels")) == (len(marks), len(kept["rows"]))
+            with np.load(self.out / f"patch-{n}.npz") as kept:  # its values are not read, the head of the rows says how many: this is asked for every frame, often
+                if str(kept["key"]) != key:
+                    return False
+                with kept.zip.open("rows.npy") as f:
+                    np.lib.format.read_magic(f)
+                    pixels, = np.lib.format.read_array_header_1_0(f)[0]
+                return (done.get("marks"), done.get("pixels")) == (len(marks), pixels)
         except Exception:  # no patch, a damaged one, or marks of another cut
             return False
 

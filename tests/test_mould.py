@@ -332,6 +332,13 @@ class InTheRepair(unittest.TestCase):
         self.assertEqual(ask("GET", "mould-places", "1.png")[0], 200)
         self.assertEqual(ask("GET", "mould-picture", "1.100.2.0.0.400.400.jpg")[0], 200)
         self.assertEqual(ask("GET", "mould-picture", "1.100.jpg")[0], 404)
+        h = bed.Handler()
+        for sent, frames in (({"on": True, "every": False}, []), ({"on": True, "every": True}, [1])):  # another strip of the roll: its frame 1 too
+            self.m.data["frames"]["1"].pop("mould", None)
+            h.body = mock.Mock(side_effect=[sent, AssertionError("read twice: the real one would wait for ever")])
+            with mock.patch.object(self.m, "infrared_read", lambda n, s=None: True):
+                dust.route(h, "POST", ["mould-all", "1"], self.scan)
+            self.assertEqual(h.sent, (200, {"frames": frames}))
         for name in ("bw", "positive"):  # silver is dark in infrared, and slides were not tried
             with mock.patch.object(type(self.scan), name, True):
                 self.assertFalse(ask("GET", "marks", "1")[1]["mould_can"])

@@ -325,7 +325,8 @@ def route(h, m, n: int, method: str, what: str, rest: list) -> bool:
     elif what == "mould" and method == "POST":
         h.json({"started": n}) if m.start("mould", n) else h.json({"error": "a repair or a search is running"}, 409)
     elif what == "mould-all" and method == "POST":
-        h.json({"frames": for_all(m, None if (h.body() or {}).get("every") else n, (h.body() or {}).get("on") is True)})
+        body = h.body()  # read once: a second time waits for ever
+        h.json({"frames": for_all(m, None if body.get("every") else n, body.get("on") is True)})
     elif what == "mould-places" and method == "GET":
         body = places(m, n)
         h.send(body, "image/png") if body else h.json({"error": "nothing was looked for yet"}, 404)
