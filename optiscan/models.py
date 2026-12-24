@@ -115,8 +115,9 @@ NOT_WRITABLE = (
 # "out": a holder left inside, an inch out (start.BringOut135i); "infrared": the vendor's scan with infrared lines in turn (optiscan/toggle.py)
 # "again": passes from the state a pass leaves, without a new load; "reload": the load after an eject, without the
 # scanner switched off; "ultra": 7200 dpi, both rows of the sensor.
-# "forward" (local addition, 2026-12-24, never run on any scanner): the last frame of a strip by passes forward only, the
-# holder back by crossings in between (framescan.from_where, forward_last). No command that "frames" does not send, in another order.
+# "forward" (local addition, 2026-12-24): the last frame of a strip at more than one exposure by passes forward only, the holder
+# back by crossings in between (framescan.from_where, forward_last); not run. At one exposure that order ran on a 135i on three
+# strips and needs no step (app/framesjob.py, last_forward). No command that "frames" does not send, in another order.
 # The 8200i's and the 8300i's have names of their own, so that a trial of one model opens nothing on another.
 # "restart": the start sent to a scanner that was started before; "home": the carriage brought home by the start-up block;
 # "fine": a pass in eighth steps of the motor, where the vendor's makes quarter ones (of8200i.image_pass)

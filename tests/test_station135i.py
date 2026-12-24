@@ -453,8 +453,14 @@ class AFault(Rounds):
     def test_a_usb_error_in_a_frame(self):
         io, station = self.connected()
         self.preview(station)
-        io.fails = (2, 3000, usb.core.USBError("Input/Output Error", None, errno.EIO))  # in the second pass from now
+
+        def back_over_5(io):  # frame 6 is made forward (framescan.from_where, `forward_last`); the crossings back are shorter than 3000 lines
+            if io.each < 0:
+                io.fails = (1, 3000, usb.core.USBError("Input/Output Error", None, errno.EIO))
+
+        io.at_pass = back_over_5
         s = self.frames(station, 6, 5)
+        io.at_pass = None
         self.assertEqual(s["error"]["kind"], "usb")
         self.assertIn(scanner.WAY_OUT, s["error"]["text"])
         self.assertIn("Frame 6 kept", s["error"]["text"])
@@ -485,7 +491,7 @@ class AFaultInAnEarlierBuild(Rounds):
         """Off and on, such a build leaves a holder where it is: the advice says who gets it out."""
         io, station = self.connected()
         self.preview(station)
-        io.fails = (1, 3000, usb.core.USBError("Input/Output Error", None, errno.EIO))
+        io.fails = (2, 3000, usb.core.USBError("Input/Output Error", None, errno.EIO))  # the first is the crossing back over it
         s = self.frames(station, 6)
         self.assertIn(scanner.WAY_OUT_BY_HAND, s["error"]["text"])
         self.assertNotIn(scanner.WAY_OUT, s["error"]["text"])

@@ -186,7 +186,9 @@ owner at its switch.
   `start`, `load`, `scan` (`--dpi 600|1200|1800|2400|3600|7200`, `--infrared` at 3600, `--keep`), `infrared` (one pass over
   the holder by the infrared light), `eject`, `quit`, `out` (a holder the scanner was switched on with, an inch at a time),
   `session`. The scan is the vendor's: half steps, exposure 1. A scan after another one, the holder still inside, needs the
-  step `again` too, a load straight after an eject `reload`, 7200 `ultra`.
+  step `again` too, a load straight after an eject `reload`, 7200 `ultra`. Local addition: the editor makes the last frame of
+  a strip by passes forward only, where the holder does not swing (`framescan.from_where`, `forward_last`), at one exposure;
+  at several only with the step `forward`, which has not run. `OPTISCAN_FORWARD=0` before the start switches both off.
 - **OpticFilm 8200i and 8300i** (`optiscan/driver8200i.py`): `stage`, `start`, `scan` (one frame: `--dpi`, `--exposure`,
   `--infrared` for the frame by the infrared light alone, `--out`). The holder is pushed by hand, so there is no load and no
   eject. Their steps are `8200i-start`, `8200i-scan`, `8200i-infrared`, `8200i-restart` (a scanner that is started already),

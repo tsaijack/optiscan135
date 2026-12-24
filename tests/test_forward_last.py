@@ -1,5 +1,6 @@
 """Local addition (Film-scanner, 2026-12-24): the last frame of a strip on a 135i by passes forward only (framescan.from_where,
-`forward_last`; the step "forward" of models.py). Plans, and one run of them with the made-up scanner; no real one has made it."""
+`forward_last`; framesjob.FramesJob.last_forward says when). Plans, and one run of them with the made-up scanner. A real one made
+it on three strips that evening: the six frames at one exposure, with infrared. At several exposures none has."""
 
 import itertools
 import os
@@ -77,17 +78,32 @@ class Plans(unittest.TestCase):
                     self.assertLessEqual(at + framescan.HOME_LINES, END)  # room for the short pass after a cancel
         self.assertGreater(made, 100)
 
-    def test_off_until_it_is_asked_for(self):
-        def planned(steps, swings=True):
-            with mock.patch.dict(os.environ, {models.TRIAL_VARIABLE: steps}):
-                job = framesjob.FramesJob(Path("x"), [frame(6, 4)], [frame(6, 4)], False, False, False, False, True, "p", swings=swings)
-                job.plan(END, 1800, [])
-            return kinds(job.passes)
-        usual = planned("")
-        self.assertEqual(usual, [(1, 4, "back"), (1, "infrared", "on")])
-        self.assertEqual(planned("reload,again"), usual)
-        self.assertEqual(planned("forward", swings=False), usual)  # a scanner of another model
-        self.assertEqual(planned("forward"), [(1, "crossing", "back"), (1, 4, "on"), (1, "crossing", "back"), (1, "infrared", "on")])
+    def planned(self, *sweep, five=(), steps="", swings=True, **switch):
+        """The passes of a job of frame 6 at the exposures `sweep` (and frame 5 at `five`), as the editor plans them."""
+        chosen = [*([frame(5, *five)] if five else []), frame(6, *sweep)]
+        with mock.patch.dict(os.environ, {models.TRIAL_VARIABLE: steps, **switch}):
+            if not switch:
+                os.environ.pop(framesjob.FORWARD_VARIABLE, None)
+            job = framesjob.FramesJob(Path("x"), chosen, chosen, False, False, False, False, True, "p", swings=swings)
+            job.plan(END, 1800, [])
+        return kinds(job.passes)
+
+    def test_at_one_exposure_it_is_the_usual_order(self):
+        back, on = [(1, 4, "back"), (1, "infrared", "on")], [(1, "crossing", "back"), (1, 4, "on"), (1, "crossing", "back"), (1, "infrared", "on")]
+        for steps in ("", "reload,again", "forward"):
+            self.assertEqual(self.planned(4, steps=steps), on)
+            self.assertEqual(self.planned(4, steps=steps, swings=False), back)  # a scanner of another model
+            self.assertEqual(self.planned(4, steps=steps, **{framesjob.FORWARD_VARIABLE: "0"}), back)  # switched off for a run
+        self.assertEqual(self.planned(4, five=(4, 6))[:4], [(2, *p[1:]) for p in on])  # by the last frame's own exposures
+
+    def test_at_several_it_waits_for_its_step(self):
+        usual = self.planned(4, 6)
+        self.assertEqual(usual, [(1, 4, "back"), (1, 6, "on"), (1, "infrared", "back")])
+        self.assertEqual(self.planned(4, 6, steps="reload,again"), usual)
+        self.assertEqual(self.planned(4, 6, steps="forward", **{framesjob.FORWARD_VARIABLE: "0"}), usual)
+        self.assertEqual(self.planned(4, 6, steps="forward"), [(1, "crossing", "back"), (1, 4, "on"), (1, "crossing", "back"), (1, 6, "on"),
+                                                               (1, "crossing", "back"), (1, "infrared", "on")])
+        self.assertEqual(self.planned(4, 6, five=(4,)), self.planned(4, 6, five=(4,), **{framesjob.FORWARD_VARIABLE: "0"}))
 
 
 class Run(unittest.TestCase):
