@@ -257,6 +257,7 @@ class Page(unittest.TestCase):
         open_ = open_[:open_.index("\n}\n")]
         self.assertIn("await optiscanStrip.swap(name, frame)", open_)  # it saves first, and stays when that fails (test_several_strips.py)
         self.assertNotIn("/api/open", open_)
+        self.assertIn("if (!ok && rows.has(open)) choose({ strip: open });", open_)  # the bar names the strip that is worked on, not the one refused
 
     def test_a_finished_scan_takes_nobody_away_and_waits_for_the_scan_window(self):
         self.assertIn('window.optiscanAway = () => rolls.length > 0 && !app.classList.contains("tab-scan");', self.text("rolls.js"))  # without a roll all is as it was

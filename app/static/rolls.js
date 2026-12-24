@@ -99,6 +99,7 @@ async function openStrip(name, frame = 1) {
   })();
   const ok = await opening;
   opening = null;
+  if (!ok && rows.has(open)) choose({ strip: open });  // the windows still work on that one, and the bar at the top says so
   window.dispatchEvent(new Event("optiscan:strip"));
   return ok;
 }
