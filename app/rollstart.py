@@ -212,10 +212,13 @@ opened, anew = (lambda folder: None), (lambda scan: None)
 
 
 def _ready(folders: list) -> None:
-    """No strip that something works on: asked of all before the first is changed."""
+    """No strip that something works on: asked of all before the first is changed. One being opened (they all are for some seconds after a
+    change) is waited for."""
     import strips
+    until = time.time() + 60
     for folder in folders:
-        scan = opened(folder)
+        while (scan := opened(folder)) is not None and not scan.ready and not scan.error and time.time() < until:
+            time.sleep(0.05)
         if scan is not None and (not scan.ready and not scan.error or strips.in_use(scan)):
             raise Busy("A strip of this roll is being opened, exported or repaired. Try again when that has ended.")
     for folder in folders:

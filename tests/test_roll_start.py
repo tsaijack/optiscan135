@@ -316,6 +316,19 @@ class Shown(several.Several):
         self.assertEqual(list(self.scans.rglob(rollstart.FILE)), [])
         self.assertIsNone(json.loads((self.scans / "rolls" / f"{self.roll}.json").read_text())["start"])
 
+    def test_an_act_right_after_another_waits_for_the_strips(self):
+        plain = {name: self.pictures(name) for name in (A, B)}
+        self.post(frames=self.frames())
+        self.post("/every")
+        self.post("/undo")
+        self.post(frames=[[A, 1]])
+        self.post("/undo")
+        self.assertEqual({name: rollstart.label(rollstart.read(self.scans / name), 1) != "" for name in (A, B)}, {A: True, B: True})
+        for name in (A, B):
+            self.ready(name)  # Measured is for a strip that is read (server.film_line)
+            self.assertEqual(self.ask("POST", f"/api/film-line?scan={name}", {"own": True}), (200, {"anew": True}))
+        self.assertEqual({name: self.pictures(name) for name in (A, B)}, plain)
+
     def test_nonsense_from_the_page_is_refused(self):
         for body in ({}, {"frames": [["x"]]}, {"frames": [[A, 0]]}, {"frames": []}, {"frames": [[A, 1]], "method": "magic"}):
             self.assertEqual(self.ask("POST", "/api/rolls/start", {"id": self.roll, **body})[0], 400, body)
