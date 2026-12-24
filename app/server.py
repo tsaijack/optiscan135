@@ -1099,6 +1099,7 @@ def main(argv=None) -> int:
             return 2
         Handler.scan = scan
         threading.Thread(target=scan.load, daemon=True).start()
+    threading.Thread(target=dust.warm, daemon=True, name="optiscan-bg-model").start()  # before a pass runs, not in one; local addition
     print(f"http://127.0.0.1:{args.port}/", flush=True)
     try:
         server.serve_forever()

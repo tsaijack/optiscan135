@@ -351,6 +351,25 @@ class Held(Several):
         self.assertEqual(self.ask("GET", "/api/scanner?scan=gone")[0], 200)
 
 
+class Warm(unittest.TestCase):
+    """What would keep the thread that takes the lines from the scanner waiting longest is done before a pass (docs/several-strips.md)."""
+
+    def test_the_model_is_run_before_it_is_wanted_and_its_absence_is_no_fault(self):
+        ran, there = mock.Mock(return_value=None), mock.Mock(**{"exists.return_value": True})
+        with mock.patch.object(dust, "model_file", return_value=there), mock.patch.object(dust, "lama", mock.Mock(return_value=ran)) as lama:
+            dust.warm()
+            self.assertEqual([a.shape for a in ran.call_args.args], [(dust.SIDE, dust.SIDE, 3), (dust.SIDE, dust.SIDE)])
+            with mock.patch.dict("os.environ", {"OPTISCAN_WARM": "0"}):
+                dust.warm()
+            there.exists.return_value = False
+            dust.warm()
+            self.assertEqual(lama.call_count, 1)
+            there.exists.return_value = True
+            lama.side_effect = dust.NotRepaired("no model")
+            with mock.patch("sys.stderr"):
+                dust.warm()
+
+
 PAGE = """
 const store = new Map(JSON.parse(process.argv[2])), calls = [], reloads = [];
 const answers = JSON.parse(process.argv[3]);
