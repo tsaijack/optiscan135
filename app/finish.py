@@ -1,4 +1,4 @@
-""""Finish roll..." of the Rolls page: what of the roll is exported, its parcel (app/parcel.py) made and read again, and only then, after
+""""Archive roll..." of the Rolls page: what of the roll is exported, its archive, called parcel here (app/parcel.py), made and read again, and only then, after
 a question of its own, its scans into the Recycle Bin. Local addition (Film-scanner, 2026-12-24), not upstream; the page's part is
 static/finish.js, the route is below /api/rolls (app/rolls.py).
 
@@ -283,7 +283,7 @@ class Finish:
                 need += (w * h * 6 if ("dng", key) not in there else 0) + (w * h if ("jpeg", key) not in there else 0)
         free = shutil.disk_usage(top).free
         if free < need:
-            raise No(f"There is not enough room on the disk of {top}: the parcel takes about {need / 1e9:.1f} GB and {free / 1e9:.1f} GB are free. The scans are where they were.")
+            raise No(f"There is not enough room on the disk of {top}: the archive takes about {need / 1e9:.1f} GB and {free / 1e9:.1f} GB are free. The scans are where they were.")
 
     def _frame(self, r: dict, top: Path, scan, n: int, s: dict, key: str, number) -> tuple[str, dict]:
         """The three files of frame `n` under one name: (the name, {kind: its entry in the record}), each read again from the disk.
@@ -423,7 +423,7 @@ class Finish:
         made, desk = self.parcel, handler.desk
         self.parcel = None  # once: whatever happens, the next time everything is looked at anew
         if made is None or confirm != [f.name for f in made["folders"]]:
-            raise No("The parcel has to be made first. Nothing was moved.")
+            raise No("The archive has to be created first. Nothing was moved.")
         folders, roll = made["folders"], made["roll"]
         busy = rollwork.work.state
         if busy["running"] and {f.name for f in folders} & {rollwork.framelist.folder_of(s).name for s in busy["strips"]}:
@@ -434,15 +434,15 @@ class Finish:
             rows = strips.listed(scans, entries())
             now = rolls._roll(rolls.listed(scans), roll)["strips"]
             if now != made["strips"]:
-                raise No("The strips of the roll are not those of the parcel any more. Nothing was moved.")
+                raise No("The strips of the roll are not those in the archive any more. Nothing was moved.")
             _, again, _ = self._roll(scans, roll, rows)
             if again != folders:
-                raise No("The strips of the roll are not those of the parcel any more. Nothing was moved.")
+                raise No("The strips of the roll are not those in the archive any more. Nothing was moved.")
             refused = self._may_go(scans, folders, rows, handler.station, sum(projects.folder_bytes(f) for f in folders))["refused"]
             if refused:
                 raise No(f"Nothing was moved. {refused}")
             for at, (path, f) in enumerate(made["files"].items(), 1):
-                self.say(text=f"Reading the parcel again: file {at} of {len(made['files'])}", part=at / len(made["files"]))
+                self.say(text=f"Checking the archive: file {at} of {len(made['files'])}", part=at / len(made["files"]))
                 self._outside(path, folders)
                 what = f"{Path(path).name} (frame {f['number']})" if f["number"] else Path(path).name
                 try:
@@ -456,9 +456,9 @@ class Finish:
             for folder in folders:
                 seen[folder] = _stamps(folder)
                 if self._keys(self._open(folder, desk)) != made["keys"][folder]:
-                    raise No(f"Nothing was moved: {self._changed(self._open(folder, desk), made['keys'][folder], made['before'][folder])} of {folder.name} changed after the parcel was made. Finish the roll again.")
+                    raise No(f"Nothing was moved: {self._changed(self._open(folder, desk), made['keys'][folder], made['before'][folder])} of {folder.name} changed after the archive was created. Archive the roll again.")
                 if not self._copied(folder, made):
-                    raise No(f"Nothing was moved: a file was exported into the strip {folder.name} after the parcel was made. Finish the roll again.")
+                    raise No(f"Nothing was moved: a file was exported into the strip {folder.name} after the archive was created. Archive the roll again.")
             GOING.update(folders)
             closed = []
             try:
@@ -476,7 +476,7 @@ class Finish:
                 if open_:
                     raise No(f"Nothing was moved: {open_} is still open, here or in another program. Try again in a moment.")
                 if any(_stamps(folder) != seen[folder] for folder in folders):
-                    raise No("Nothing was moved: a strip was changed at this very moment. Finish the roll again.")
+                    raise No("Nothing was moved: a strip was changed at this very moment. Archive the roll again.")
                 for folder in folders:
                     self.say(text=f"Moving strip {len(gone) + 1} of {len(folders)} to the Recycle Bin")
                     recycle.trash(folder)
@@ -489,7 +489,7 @@ class Finish:
                     if scan is not None and folder not in gone and (folder / "pass.raw").is_file():
                         reopen(scan)
                 if gone:
-                    raise No(f"{len(gone)} of {len(folders)} strips are in the Recycle Bin, the others stayed: {e} The parcel is whole: {made['top']}") from None
+                    raise No(f"{len(gone)} of {len(folders)} strips are in the Recycle Bin, the others stayed: {e} The archive is complete: {made['top']}") from None
                 raise No(str(e)) from None
             finally:
                 GOING.clear()
@@ -584,8 +584,8 @@ def route(handler, method: str, parts: list, scans: Path, entries) -> None:
         work = lambda: finish.make(scans, roll, {(str(s), int(n)) for s, n in leave}, rows, handler.desk, handler.station)  # noqa: E731
     else:
         if finish.parcel is not None and finish.parcel["roll"] != roll:
-            raise No("The parcel is of another roll. Nothing was moved.")
+            raise No("The archive is of another roll. Nothing was moved.")
         work = lambda: finish.remove(handler, scans, confirm, entries, handler.reopen)  # noqa: E731
     if not finish.start(what, roll, work):
-        raise No("A roll is being finished already.")
+        raise No("A roll is being archived already.")
     return handler.json({"started": what})

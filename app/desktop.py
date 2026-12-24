@@ -150,6 +150,15 @@ def show_folder(path: Path) -> None:
         _start(str(path))
 
 
+def show_inside(path: Path) -> None:
+    """Show what is in a folder: its first file or folder selected, so that nothing is started (show_folder). Local addition."""
+    if MAC or WINDOWS:
+        names = sorted(n for n in os.listdir(path) if not n.startswith(".") and n.lower() not in ("desktop.ini", "thumbs.db"))
+        show_file(Path(path) / names[0] if names else path)
+    else:
+        _start(str(path))
+
+
 def show_file(path: Path) -> None:
     """Show a file in its folder, selected where the file manager can do that."""
     if MAC:

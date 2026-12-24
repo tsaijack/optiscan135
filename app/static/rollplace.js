@@ -15,12 +15,12 @@ export const place = () => now;
 export const inPlace = (sub) => (now?.folder ? `${now.folder}${now.folder.includes("\\") ? "\\" : "/"}${sub}` : "");
 
 const say = make("div", { className: "note warn" }), path = make("div", { className: "place" }), title = make("b");
-const show = make("button", { textContent: "Show", title: "Show this folder" });
+const show = make("button", { textContent: "Open folder", title: "Open this folder" });
 const other = make("button", { textContent: "Change…", title: "Choose the folder in which the folders of all rolls are made" });
 const usual = make("button", { textContent: "Default", title: "Back to the folder beside the scans folder" });
 const through = make("input", { type: "checkbox" });
 const box = make("div", { hidden: true }, make("div", { className: "row" }, make("span", { className: "lab", textContent: "Roll" }), title, make("span", { className: "gap" }), show, other, usual), path, say,
-  make("label", { title: "The files are named by strip and by the number of the frame on it, which stay the same when the strips are put in another order. Ticked: the number in the roll comes before that, as in 05_20261223-233244-frame-5" }, through, " Number of the roll first in the names"));
+  make("label", { title: "The files are named by strip and by the number of the frame on it, which stay the same when the strips are put in another order. Ticked: the number of the frame in the roll comes before that, as in 05_20261223-233244-frame-5" }, through, " Begin the file names with the number of the frame in the roll"));
 box.id = "ex-roll";
 document.getElementById("ex-targets").after(box);
 
@@ -60,11 +60,12 @@ other.onclick = async () => {
 };
 usual.onclick = () => choose({ folder: null });
 through.onchange = () => choose({ numbers: through.checked ? "roll" : "strip" });
-/** The folder `at` in the file manager, or the nearest one above it that is there. */
+/** What is in the folder `at`, in the file manager; or in the nearest one above it that is there. True when one was opened. */
 export async function reveal(at) {
   for (let p = at; p && /[\\/]/.test(p); p = p.replace(/[\\/]+[^\\/]*$/, "")) {
-    const r = await fetch("/api/reveal", { method: "POST", body: JSON.stringify({ path: p }) }).catch(() => null);
-    if (!r || r.ok || r.status !== 404) return;
+    const r = await fetch("/api/reveal", { method: "POST", body: JSON.stringify({ path: p, inside: true }) }).catch(() => null);
+    if (!r || r.ok || r.status !== 404) return !!r?.ok;
   }
+  return false;
 }
 show.onclick = () => reveal(now.folder);
