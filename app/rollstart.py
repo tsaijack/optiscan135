@@ -3,7 +3,7 @@ it every strip starts from its own (openscan.Scan.numbers), and nothing here doe
 not upstream; its route is below /api/rolls (rolls.route), the page's part is static/rollstart.js. More: docs/roll-start.md.
 
 The roll (rolls/<id>.json) says which start its strips take:
-    "start": {"key", "method", "version", "numbers", "frames": [[strip, frame], ...], "made"}, "start-undo": {"act", "start": the one before, "what"}
+    "start": {"key", "method", "version", "numbers", "frames": [[strip, frame], ...], "strips": those of the roll then, "made"}, "start-undo": {"act", "start": the one before, "what"}
 A strip keeps what its own frames are developed with (roll-start.json in its folder), so nothing that happens to the roll changes a picture:
     "roll": the key of the start of its frames ("": its own, as film-line.json has it), "stay": {frame: key} for those that start from another,
     "starts": {key: {"method", "version", "numbers"}}, "cmy": {key: {frame: the filters set on that start, put by}},
@@ -426,7 +426,7 @@ def measure(scans: Path, roll: dict, chosen: list, method: str, desk) -> dict:
         raise ValueError("Tick at least one frame of a colour negative.")
     head = how.measure(got)
     numbers = {k: head[k] for k in NUMBERS}
-    return {"key": key_of(method, how.version, numbers), "method": method, "version": how.version, "numbers": numbers, "frames": used, "made": time.strftime("%Y-%m-%d %H:%M:%S")}
+    return {"key": key_of(method, how.version, numbers), "method": method, "version": how.version, "numbers": numbers, "frames": used, "strips": list(roll["strips"]), "made": time.strftime("%Y-%m-%d %H:%M:%S")}
 
 
 # ---- what the page is told ----
@@ -462,19 +462,21 @@ def about(scans: Path, roll: dict) -> dict:
         mine = [n for n in edits if corrected(edits[n])]
         strips_[folder.name] = {"on": label({**doc, "stay": {}}, 0), "corrected": len(mine), "other": sorted(int(n) for n in mine if start and label(doc, n) != start["key"])}
     last = roll.get("start-undo")
-    return {"id": roll["id"], "name": roll["name"], "start": {**{k: start[k] for k in ("key", "method", "version", "frames", "made")}, "called": METHODS[start["method"]].name if start["method"] in METHODS else start["method"]} if start else None,
+    return {"id": roll["id"], "name": roll["name"], "start": {**{k: start[k] for k in ("key", "method", "version", "frames", "made")}, "strips": start.get("strips") or [], "called": METHODS[start["method"]].name if start["method"] in METHODS else start["method"]} if start else None,
             "strips": strips_, "far": far({f.name: base_of(f) for f in folders}), "undo": last.get("what") if isinstance(last, dict) else None}
 
 
 def route(handler, method: str, parts: list, query: dict, scans: Path) -> None:
-    """GET /api/rolls/start?id=: `about`. POST {"id", "frames": [[strip, n], ...], "every", "method"}: measures and gives; .../use {"id", "strip",
+    """GET /api/rolls/start?id= or ?strip=: `about`, {"id": null} for a strip in no roll. POST {"id", "frames": [[strip, n], ...], "every", "method"}: measures and gives; .../use {"id", "strip",
     "frame"}; .../every {"id"}: the start there is for all frames, corrected ones too; .../undo {"id"}. Each answers `about` after it."""
     import rolls
     body = handler.body() if method == "POST" else query
     find = lambda: rolls._roll(rolls.listed(scans), body.get("id"))  # noqa: E731
-    roll = find()
     if method == "GET" and not parts:
-        return handler.json(about(scans, roll))
+        if "strip" in query and not any(query["strip"] in r["strips"] for r in rolls.listed(scans)):
+            return handler.json({"id": None})
+        return handler.json(about(scans, next(r for r in rolls.listed(scans) if query["strip"] in r["strips"]) if "strip" in query else find()))
+    roll = find()
     if method != "POST" or parts not in ([], ["use"], ["every"], ["undo"]):
         return handler.json({"error": "not found"}, 404)
     try:
