@@ -30,6 +30,7 @@ FAR = 0.12  # density by which the base of a strip lies off the middle one of it
 NUMBERS = ("auto", "low", "high", "balance", "exposure")
 DEFAULT_METHOD = "measured"
 _acting = threading.RLock()  # one change of a start at a time
+_measuring = threading.Lock()  # the frames of one strip at a time: a start given to seven strips opens all of them anew at once
 _writing = threading.RLock()  # held only while the two files of a strip are written: never while another lock is waited for
 
 
@@ -145,13 +146,24 @@ class Start:
         if not key:
             return
         head = {k: self.doc["starts"][key]["numbers"][k] for k in NUMBERS}
-        f = self._kept(scan).get(f"{key}-{n}")
-        if not f:
-            f = develop.measure([picture()], head, False, auto=True)["frames"][0]
-            self.new = True
-        self.cached[f"{key}-{n}"] = f
+        f = self._kept(scan).get(f"{key}-{n}") or self._measure(key, n, picture)
         self.of[n] = {**head, "frames": [None] * (n - 1) + [f]}
         scan.stats[n] = (f["black"], f["white"], f["pivot"])
+
+    def _measure(self, key: str, n: int, picture) -> dict:
+        head = {k: self.doc["starts"][key]["numbers"][k] for k in NUMBERS}
+        self.cached[f"{key}-{n}"] = f = develop.measure([picture()], head, False, auto=True)["frames"][0]
+        self.new = True
+        return f
+
+    def ahead(self, scan, pictures: dict) -> None:
+        """The frames the cache does not know yet, measured on threads (0.6 s each): {frame: a function that gives its picture}."""
+        import openscan
+        todo = [(self.label(scan, n), n) for n in pictures]
+        todo = [(key, n) for key, n in todo if key and f"{key}-{n}" not in self._kept(scan)]
+        if todo:
+            with _measuring, openscan.ThreadPoolExecutor(openscan.workers(8.0 * 24e6)) as pool:
+                list(pool.map(lambda kn: self._measure(*kn, pictures[kn[1]]), todo))
 
     def _kept(self, scan) -> dict:
         with self.lock:

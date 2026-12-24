@@ -15,6 +15,7 @@ import test_rolls
 import desk
 import joins
 import openscan
+import parcel
 import rolls
 import rollstart
 import server
@@ -183,6 +184,17 @@ class Files(test_rolls.Bed):
         same = {"a": [44000, 19000, 17000], "b": [42000, 18500, 16600], "c": [43000, 19500, 17300]}
         self.assertEqual(rollstart.far(same), {})
         self.assertEqual(list(rollstart.far({**same, "d": [33500, 15755, 8770]})), ["d"])
+
+
+class Notes(unittest.TestCase):
+    def test_the_darkroom_notes_name_the_start_of_a_frame(self):
+        frame = {"number": 1, "label": 1, "name": "x", "infrared": True, "corrections": [], "dust": 0, "by_hand": 0, "numbers": {"black": 0.1}}
+        strip = {"name": "a", "label": "a", "film": "colour negative", "dpi": 3600, "scanner": "135i", "mirror": False, "method": "Measured", "code": "c", "numbers": {"exposure": 2.0}}
+        said = lambda **more: parcel.notes({"name": "R"}, [{**strip, "frames": [{**frame, **more}]}], "now")  # noqa: E731
+        given = {k: start("K1")[k] for k in ("key", "method", "version", "numbers")}
+        self.assertIn("Start of the roll, K1: measured, version 1", said(roll_start=given))
+        self.assertIn("start: of the roll (K1), black 0.1", said(roll_start=given))
+        self.assertNotIn("roll", said().split("Strip 1")[1])
 
 
 class Shown(several.Several):

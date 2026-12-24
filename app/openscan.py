@@ -410,9 +410,13 @@ class Scan(Exports):
 
     def offer(self, n: int, preview) -> None:
         """Frame `n` can be shown from here on."""
-        self.start.offer(self, n, lambda: preview if measure_binning(self.dpi) == 3 else self.with_pass(
-            lambda samples, data: negative.window(data, *self.windows[n - 1], self.dpi, self.mirror, self.gains)))
+        self.start.offer(self, n, self._measured_on(n, preview))
         self.density.offer(n, preview)
+
+    def _measured_on(self, n: int, preview):
+        """-> the picture the numbers of frame `n` are measured on, as strip_numbers has it, made when it is called."""
+        return lambda: preview if measure_binning(self.dpi) == 3 else self.with_pass(
+            lambda samples, data: negative.window(data, *self.windows[n - 1], self.dpi, self.mirror, self.gains))
 
     # ---- one of several strips open (app/desk.py; local addition) ----
     def _written(self) -> tuple:
@@ -826,6 +830,7 @@ class Scan(Exports):
             passes = self._frame_passes()
             # the same as self.fill per frame, from the samples of the pass itself (as the meter of a preview reads them)
             self.fills = self.with_pass(lambda samples, data: {n: self._frame_fill(data, n, passes) for n in sorted(previews)})
+            self.start.ahead(self, {n: self._measured_on(n, p) for n, p in previews.items()})
             for n in sorted(previews):  # every frame can be shown from here; its density is made when it is asked for
                 self.offer(n, previews[n])
             self.shown = True
