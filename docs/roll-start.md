@@ -12,6 +12,8 @@ roll is chosen: one start for all its strips, measured from the frames ticked in
 - A frame that was corrected (any slider, filter, range or curve; not a turn, a cut or the place looked at) stays on the start it was corrected on. The frames of
   one strip can so start from different ones: `Scan.numbers_of(n)` instead of `Scan.numbers`. Everything that develops a frame asks for that.
 - Filters (CMY) belong to the start they were set on. They are put by when the frame gets another one and come back with the old one.
+- Measured or Standard takes the whole strip off the start of the roll. Roll brings back what was: also which of the two the frames were on that never had
+  the roll's start (`back`, with `own`). Filters set meanwhile on Standard or Measured stay with that one.
 - A strip that joins the roll takes its start when it joins, but for the corrected frames.
 - Without `roll-start.json` nothing is different, to the byte.
 
