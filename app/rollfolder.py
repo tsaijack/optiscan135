@@ -35,6 +35,7 @@ import dust  # noqa: E402  (app/dust.py)
 import exports  # noqa: E402  (app/exports.py)
 import framelist  # noqa: E402  (app/framelist.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
+import mouldwork  # noqa: E402  (app/mouldwork.py)
 import rolls  # noqa: E402  (app/rolls.py)
 import scanner  # noqa: E402  (app/scanner.py)
 from clearing import RECORD, No, record  # noqa: E402
@@ -181,6 +182,7 @@ def key(scan, n: int, s: dict | None = None) -> str:
     entry = dust.marks_of(scan).entry(n)
     marks = [[m.get("kind"), m.get("r"), m.get("points")] for m in entry.get("marks") or []]
     way = [entry["infrared"].get("level"), entry["infrared"].get("grow")] if marks and isinstance(entry.get("infrared"), dict) else []
+    way += mouldwork.way(dust.marks_of(scan), n)  # [] with the switch off: the keys of before stay true
     gains = None if scan.gains is None else zlib.crc32(scan.gains.tobytes())
     what = [bool(scan.mirror), [int(v) for v in scan.windows[n - 1]], scan.dpi, scan.width, numbers, scan.numbers_of(n)["frames"][n - 1],
             {k: v for k, v in s.items() if k != "patch"}, scan._written(), gains, marks, way]

@@ -1,0 +1,400 @@
+"""Mould threads lifted instead of painted over (optiscan/mould.py, app/mouldwork.py, the switch of the Dust page). Local addition
+(Film-scanner, 2026-12-25), not upstream. On a made-up piece of film at 3600 dpi with threads and specks in the colours and the infrared."""
+
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dust  # noqa: E402
+import mouldwork  # noqa: E402
+import openscan  # noqa: E402
+import rollfolder  # noqa: E402
+import test_dustexport as bed  # noqa: E402
+import test_irmarks as made  # noqa: E402
+from optiscan import frames, mould  # noqa: E402
+from optiscan.picture import develop, irmarks  # noqa: E402
+
+POWER = 1.3  # what the threads do to the colours against the infrared
+HAND = {"kind": "dust", "r": 6.0, "points": [[700.0, 700.0]]}
+_film = None
+
+
+def threads(shape, count, seed=3):
+    """The infrared the threads leave (log, 0: clean): curved lines some three pixels wide that hold back 7 to 20 %."""
+    import cv2
+    rng, out = np.random.default_rng(seed), np.zeros(shape, np.float32)
+    for _ in range(count):
+        y, x, a = rng.uniform(40, shape[0] - 40), rng.uniform(40, shape[1] - 40), rng.uniform(0, 2 * np.pi)
+        points = []
+        for _ in range(40):
+            points.append((x, y))
+            a += rng.normal(0, 0.12)
+            x, y = x + 6 * np.cos(a), y + 6 * np.sin(a)
+        one = np.zeros(shape, np.float32)
+        cv2.polylines(one, [np.round(np.array(points) * 16).astype(np.int32)], False, 1.0, 2, cv2.LINE_AA, 4)
+        out = np.maximum(out, one * rng.uniform(0.10, 0.28))
+    return -cv2.GaussianBlur(out, (0, 0), 0.8)
+
+
+def film():
+    """(the pass, the infrared, the pass without its threads, the threads), made once."""
+    global _film
+    if _film is None:
+        data, ir, _ = made.film(noise=0.006, specks=60)
+        l0, l1, p0, p1 = made.WINDOW
+        wave = np.exp(0.25 * np.sin(np.arange(p0, p1) / 90))[None, :, None]
+        clean = data.astype(np.float32)
+        clean[:, p0:p1] *= wave
+        thread, dirty, seen = threads((l1 - l0, p1 - p0), 150), clean.copy(), ir.astype(np.float32)
+        for c, d in enumerate(made.SHIFT):
+            dirty[l0 + d:l1 + d, p0:p1, c] *= np.exp(POWER * thread)
+        seen[l0:l1, p0:p1] *= np.exp(thread)
+        _film = tuple(np.round(a).astype("<u2") for a in (dirty, seen, clean)) + (thread,)
+    return _film
+
+
+def window(data):
+    l0, l1, p0, p1 = made.WINDOW
+    return np.stack([data[l0 + d:l1 + d, p0:p1, c] for c, d in enumerate(made.SHIFT)], -1)
+
+
+@unittest.skipUnless(mould.usable() and irmarks.usable(3600, made.WIDTH), "needs cv2")
+class Lifting(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        data, ir, clean, cls.thread = film()
+        cls.look = irmarks.look(data, ir, made.WINDOW, 3600, made.SHIFT, )
+        cls.look["sharp"], cls.even = mould.seen(data, ir, made.WINDOW, 3600, made.SHIFT, cls.look["place"])
+        cls.dirty, cls.clean = window(data), window(clean)
+        cls.k = mould.strength(cls.dirty, cls.look["sharp"])
+        cls.lift, cls.paint = mould.find(cls.dirty, cls.look["sharp"], cls.look["picture"], cls.k)
+
+    def test_laid_again_the_infrared_is_what_it_was_when_it_was_read(self):
+        np.testing.assert_allclose(self.even, self.look["picture"], atol=1e-4)
+
+    def test_the_strength_is_measured(self):
+        self.assertAlmostEqual(self.k, POWER, delta=0.2)
+
+    def test_the_threads_go_and_what_was_under_them_is_there(self):
+        on = (self.thread < -0.08) & ~self.paint
+        self.assertGreater(on.sum(), 5000)
+
+        def off(a):
+            return np.log(a.astype(np.float32) / self.clean).mean(-1)[on].mean()
+        before, after = off(self.dirty), off(mould.restored(self.dirty, self.lift, 1.0))
+        self.assertLess(before, -0.12)
+        self.assertLess(abs(after), 0.2 * abs(before))
+        self.assertLess(off(mould.restored(self.dirty, self.lift, 0.5)), 0.7 * after + 0.3 * before)
+
+    def test_the_specks_are_for_the_model_and_the_threads_are_not(self):
+        self.assertLess(self.paint[(self.thread < -0.05)].mean(), 0.25)
+        _, _, at = made.film(noise=0.006, specks=60)
+        found = [self.paint[y - made.WINDOW[0] - 1:y - made.WINDOW[0] + 2, x - made.WINDOW[2] - 1:x - made.WINDOW[2] + 2].all() for y, x in at]
+        self.assertGreater(np.mean(found), 0.9)
+
+    def test_clean_film_is_left_and_has_no_strength(self):
+        import cv2
+        far = cv2.dilate((self.thread < -0.005).astype(np.uint8), np.ones((21, 21))) == 0
+        far &= cv2.dilate(self.paint.astype(np.uint8), np.ones((21, 21))) == 0
+        self.assertLess(self.lift[far].mean(), 0.002)
+        rng = np.random.default_rng(1)
+        t = rng.normal(1, 0.006, self.thread.shape).astype(np.float32)
+        self.assertIsNone(mould.strength(self.clean, t))
+
+
+@unittest.skipUnless(mould.usable() and irmarks.usable(3600, made.WIDTH), "needs cv2")
+class InTheRepair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.folder = Path(cls.tmp.name) / "scans" / "film"
+        cls.folder.mkdir(parents=True)
+        data, ir, _, _ = film()
+        data.tofile(cls.folder / "pass.raw")
+        ir.tofile(cls.folder / "infrared.raw")
+        (cls.folder / "scan.json").write_text(json.dumps({"dpi": 3600, "exposure": 1, "mirror": False, "sensor_speed": 1, "model": "135i"}))
+        (cls.folder / "cut.json").write_text(json.dumps({"windows": [list(made.WINDOW)]}))
+        for target, name, value in ((dust, "_open", None), (openscan, "AUTO_TURN", False), (openscan, "BACKGROUND", False),
+                                    (dust, "lama", mock.Mock(side_effect=AssertionError("the model was asked for")))):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            cls.addClassCleanup(p.stop)
+        cls.scan = openscan.Scan(cls.folder, False)
+        cls.scan.load()
+        assert cls.scan.error is None, cls.scan.error
+        cls.m = dust.marks_of(cls.scan)
+        cls.m.fill = lambda tile, hidden: np.where(hidden[..., None], np.float32(0.2), tile)
+        cls.found = mouldwork.look(cls.m, 1)
+        cls.base = cls.m.words(1).copy()
+
+    def setUp(self):
+        self.scan.edits.clear()
+        self.scan.mirror = False
+        self.m.data["frames"].clear()
+        for p in self.m.out.glob("patch-*"):
+            p.unlink()
+
+    def put(self, on=True, strength=100, spared=(), marks=(HAND,)):
+        self.m.put(1, {"marks": list(marks), "mould": {"on": on, "strength": strength}, "spared": list(spared)})
+
+    def patch(self):
+        return self.m.patch(1, self.m.settings(1), lambda: self.m.words(1))
+
+    def repaired(self):
+        out, p = self.base.copy(), self.patch()
+        out[p["rows"], p["cols"]] = p["words"]
+        with np.load(self.m.out / "patch-1.npz") as kept:
+            painted = np.zeros(out.shape[:2], bool)
+            painted[kept["rows"], kept["cols"]] = kept["painted"] if "painted" in kept else True
+        return out, painted
+
+    def test_with_the_switch_off_nothing_is_other_than_it_was(self):
+        self.m.put(1, {"marks": [HAND]})
+        key, of = self.m.patch_key(1, self.m.settings(1)), rollfolder.key(self.scan, 1)
+        self.put(on=False)
+        self.assertNotIn("mould", self.m.entry(1))  # a switch nobody touched is not written
+        self.assertNotIn("spared", self.m.entry(1))
+        self.assertEqual((self.m.patch_key(1, self.m.settings(1)), rollfolder.key(self.scan, 1)), (key, of))
+        self.assertEqual(self.m.infrared_way(1), [])
+        self.patch()
+        with np.load(self.m.out / "patch-1.npz") as kept:
+            self.assertNotIn("painted", kept)
+
+    def test_a_frame_repaired_before_stays_so_until_the_switch_is_moved(self):
+        self.m.put(1, {"marks": [HAND]})
+        self.m.repair(1)
+        states = [self.m.repair_state(1)]
+        for how in ({"on": False}, {}, {"strength": 60}):
+            self.put(**how)
+            states.append(self.m.repair_state(1))
+        self.m.repair(1)
+        states.append(self.m.repair_state(1))
+        self.put(strength=70)
+        states.append(self.m.repair_state(1))
+        self.put(on=False)
+        states.append(self.m.repair_state(1))
+        self.assertEqual(states, ["current", "current", "changed", "changed", "current", "changed", "changed"])
+
+    def test_switched_on_and_off_again_it_is_still_repaired_also_with_a_mark_at_minus_zero(self):
+        self.m.put(1, {"marks": [HAND]})
+        self.m.entry(1)["marks"][0]["points"] = [[700.0, -0.0], [700.0, 9.0]]  # as the infrared finds one at the edge; the page sends it back as 0
+        self.m.repair(1)
+        for on, state in ((True, "changed"), (False, "current")):
+            self.put(on, marks=[{**HAND, "points": [[700, 0], [700, 9]]}])
+            self.assertEqual(self.m.repair_state(1), state)
+
+    def test_nothing_of_it_is_in_the_key_a_developed_frame_is_kept_under(self):
+        self.assertEqual(list((ROOT / "optiscan" / "picture").glob("*mould*")), [])  # develop.code() reads that folder
+        for path in (ROOT / "optiscan" / "picture").glob("*.py"):
+            self.assertNotIn("mould.py", path.read_text(encoding="utf-8"), path.name)
+
+    def test_the_repair_lifts_the_threads_and_paints_the_rest(self):
+        self.put()
+        out, painted = self.repaired()
+        paint = np.ascontiguousarray(mouldwork._turned(self.m, 1, self.found["paint"]))
+        self.assertTrue(painted[paint].all())
+        self.assertTrue(painted[700, 700] or not dust.defects(self.base.astype(np.float32) / 65535, [HAND])[700, 700])
+        self.assertLess(painted.mean(), 0.1)
+        lifted = np.ascontiguousarray(mouldwork._turned(self.m, 1, self.found["lift"])) * mouldwork.STEP
+        thread = (lifted > 0.1) & ~painted
+        self.assertGreater(thread.sum(), 3000)
+        self.assertLess(out[thread].mean(), 0.97 * self.base[thread].mean())  # a thread is light in the positive
+        np.testing.assert_array_equal(out[(lifted == 0) & ~painted], self.base[(lifted == 0) & ~painted])
+
+    def test_the_export_lays_in_the_same(self):
+        self.put()
+        out, _ = self.repaired()
+        words = self.base.copy()
+        self.assertTrue(self.m.mend(1, self.m.settings(1), words, None, lambda: self.fail("made again")))
+        np.testing.assert_array_equal(words, out)
+
+    def test_strength_and_spared_places_make_another_repair(self):
+        keys = set()
+        for how in ({}, {"strength": 50}, {"spared": [{"r": 9, "points": [[500, 500]]}]}, {"spared": [{"r": 9, "points": [[500, 500]], "all": True}]}):
+            self.put(**how)
+            keys.add(self.m.patch_key(1, self.m.settings(1))[1])
+        self.assertEqual(len(keys), 4)
+        self.put(strength=0)
+        out, painted = self.repaired()
+        np.testing.assert_array_equal(out[~painted], self.base[~painted])
+
+    def test_erased_once_nothing_is_painted_twice_nothing_is_changed(self):
+        paint = np.ascontiguousarray(mouldwork._turned(self.m, 1, self.found["paint"]))
+        ys, xs = np.nonzero(paint[100:-100, 100:-100])
+        y, x = int(ys[0]) + 100, int(xs[0]) + 100
+        yy, xx = np.mgrid[:paint.shape[0], :paint.shape[1]]
+        here = np.hypot(yy - y, xx - x) < 25
+        stroke = {"r": 30, "points": [[x + 0.5, y + 0.5]]}
+        self.put(spared=[stroke])
+        out, painted = self.repaired()
+        self.assertFalse(painted[here].any())
+        self.assertFalse(np.array_equal(out[here], self.base[here]))  # what light is given back stays given
+        self.put(spared=[stroke, {**stroke, "all": True}])
+        out, painted = self.repaired()
+        np.testing.assert_array_equal(out[here], self.base[here])
+
+    def test_a_mark_made_by_hand_is_painted_over_a_spared_place(self):
+        yy, xx = np.mgrid[:self.base.shape[0], :self.base.shape[1]]
+        ys, xs = np.nonzero(np.ascontiguousarray(mouldwork._turned(self.m, 1, self.found["paint"]))[200:-200, 200:-200])
+        at = [float(xs[0]) + 200.5, float(ys[0]) + 200.5]
+        self.put(marks=[{"kind": "dust", "r": 12, "points": [at]}], spared=[{"r": 40, "points": [at], "all": True}])
+        _, painted = self.repaired()
+        self.assertTrue(painted[np.hypot(yy - at[1], xx - at[0]) < 30].any())
+
+    def test_too_few_threads_is_the_repair_as_ever(self):
+        few = {**self.found, "strength": None, "lift": None, "paint": None}
+        self.m.put(1, {"marks": [HAND]})
+        self.patch()
+        with np.load(self.m.out / "patch-1.npz") as kept:
+            want = {k: kept[k] for k in ("rows", "cols", "words")}
+        self.put()
+        with mock.patch.object(mouldwork, "look", return_value=few), mock.patch.object(mouldwork, "kept", return_value=few):
+            self.assertTrue(mouldwork.about(self.m, 1)["few"])
+            got = self.patch()
+        for k, v in want.items():
+            np.testing.assert_array_equal(got[k], v)
+
+    def test_every_turn_and_side_lies_as_the_frame_does(self):
+        rng = np.random.default_rng(0)
+        l0, l1, p0, p1 = made.WINDOW
+        a = rng.integers(0, 255, (l1 - l0, p1 - p0), dtype=np.uint8)
+        for turn in (0, 90, 180, 270):
+            for mirror in (False, True):
+                with mock.patch.object(self.m, "geometry", return_value={"mirror": mirror, "rotation": turn}):
+                    there = mouldwork._turned(self.m, 1, a)
+                    np.testing.assert_array_equal(there, develop.orient(a.T, mirror, turn))
+                    np.testing.assert_array_equal(mouldwork._back(self.m, 1, there), a)
+
+    def test_the_quick_picture_is_the_part_of_the_repair_it_stands_for(self):
+        import io
+        from PIL import Image
+        for turn in (0, 90):
+            self.scan.edits["1"] = {"rotation": turn}
+            self.put()
+            words, _ = mouldwork.laid(self.m, 1, self.m.settings(1), self.m.words(1))
+            part = np.asarray(Image.open(io.BytesIO(mouldwork.picture(self.m, 1, 100, 1, (240, 120, 640, 420))))).astype(int)
+            self.assertEqual(part.shape, (300, 400, 3))
+            self.assertLess(np.abs(part - (words[120:420, 240:640] >> 8).astype(int)).mean(), 4)
+            small = Image.open(io.BytesIO(mouldwork.picture(self.m, 1, 50, 4, (0, 0, 9999, 9999))))
+            self.assertEqual(small.size, tuple(v // 4 for v in self.m.geometry(1)["size"]))
+
+    def test_only_the_lifted_pixels_are_developed_again_and_come_out_as_with_the_whole_frame(self):
+        for turn in (0, 270):
+            self.scan.edits["1"] = {"rotation": turn}
+            s = self.m.settings(1)
+            lift = mouldwork._share(self.found, 100, None)
+            some, whole = mouldwork._places_only(self.m, 1, s, lift, self.m.words(1)), mouldwork._whole(self.m, 1, s, lift)
+            self.assertLess(np.abs(some.astype(int) - whole).max(), 80)  # of 65535: the samples are not rounded in between
+            clean = np.ascontiguousarray(mouldwork._turned(self.m, 1, lift, s)) == 0
+            np.testing.assert_array_equal(some[clean], self.m.words(1)[clean])
+
+    def test_the_spared_places_turn_with_the_frame(self):
+        self.put(spared=[{"r": 9, "points": [[500, 300]]}])
+        self.scan.edits["1"] = {"rotation": 90}
+        self.m.fit(1)
+        w = self.m.geometry(1)["size"][0]
+        self.assertEqual(self.m.entry(1)["spared"][0]["points"], [[w - 300, 500]])
+        self.assertEqual(self.m.kept(1)["mould"], {"on": True, "strength": 100})
+
+    def test_cut_anew_the_switch_and_the_spared_places_go_along(self):
+        self.put(strength=80, spared=[{"r": 9, "points": [[500, 300]], "all": True}])
+        old = self.scan.windows
+        l0, l1, p0, p1 = made.WINDOW
+        self.scan.windows = [(l0 + 100, l1, p0, p1)]
+        try:
+            self.m.rehome()
+            e = self.m.entry(1)
+            self.assertEqual((e["window"][0], e["mould"]), (l0 + 100, {"on": True, "strength": 80}))
+            self.assertEqual(e["spared"], [{"r": 9, "all": True, "points": [[400, 300]]}])
+        finally:
+            self.scan.windows = old
+
+    def test_use_for_all_leaves_what_was_set_and_what_was_not_read(self):
+        self.put()
+        with mock.patch.object(self.m, "count", 5), mock.patch.object(self.m, "infrared_read", lambda n, s=None: n != 4):
+            self.m.data["frames"].update({"2": {"marks": []}, "3": {"mould": {"on": False, "strength": 70}}, "4": {"marks": []}})
+            self.assertEqual(mouldwork.for_all(self.m, 1, True), [2])
+            self.assertEqual(mouldwork.for_all(self.m, None, True), [])
+            self.assertEqual(self.m.data["frames"]["2"]["mould"], {"on": True, "strength": 100})
+            self.assertEqual(self.m.data["frames"]["3"]["mould"], {"on": False, "strength": 70})
+
+    def test_the_requests_of_the_page(self):
+        def ask(method, *parts, body=None):
+            h = bed.Handler(body)
+            dust.route(h, method, list(parts), self.scan)
+            return h.sent
+        self.put(on=False)
+        kept = ask("GET", "marks", "1")[1]
+        self.assertEqual((kept["mould_can"], kept["mould"], kept["spared"]), (True, {"on": False, "strength": 100}, []))
+        self.assertEqual(ask("GET", "mould", "1")[1], {"ready": True, "few": False, "measured": round(self.found["strength"], 2)})
+        self.assertEqual(ask("GET", "mould-places", "1.png")[0], 200)
+        self.assertEqual(ask("GET", "mould-picture", "1.100.2.0.0.400.400.jpg")[0], 200)
+        self.assertEqual(ask("GET", "mould-picture", "1.100.jpg")[0], 404)
+        h = bed.Handler()
+        for sent, frames in (({"on": True, "every": False}, []), ({"on": True, "every": True}, [1])):  # another strip of the roll: its frame 1 too
+            self.m.data["frames"]["1"].pop("mould", None)
+            h.body = mock.Mock(side_effect=[sent, AssertionError("read twice: the real one would wait for ever")])
+            with mock.patch.object(self.m, "infrared_read", lambda n, s=None: True):
+                dust.route(h, "POST", ["mould-all", "1"], self.scan)
+            self.assertEqual(h.sent, (200, {"frames": frames}))
+        for name in ("bw", "positive"):  # silver is dark in infrared, and slides were not tried
+            with mock.patch.object(type(self.scan), name, True):
+                self.assertFalse(ask("GET", "marks", "1")[1]["mould_can"])
+                self.assertEqual(ask("GET", "mould", "1")[0], 404)
+
+    def test_what_was_found_is_kept_for_its_pass_and_its_cut(self):
+        self.m.shared.pop("mould", None)
+        with mock.patch.object(mould, "seen", side_effect=AssertionError("looked for again")):
+            got = mouldwork.look(self.m, 1)
+        np.testing.assert_array_equal(got["lift"], self.found["lift"])
+        self.m.shared.pop("mould", None)
+        with mock.patch.object(mould, "VERSION", mould.VERSION + 1):
+            self.assertIsNone(mouldwork.kept(self.m, 1))
+
+
+class Page(unittest.TestCase):
+    def test_the_switch_is_there_and_off_the_page_is_as_before(self):
+        page, part = ((ROOT / "app" / "static" / name).read_text(encoding="utf-8") for name in ("dust.html", "mould.js"))
+        for name in ("mould", "mould-on", "mould-all", "mould-all-row", "mould-row", "mould-strength", "mould-share", "mould-auto", "mould-note"):
+            self.assertEqual(page.count(f'id="{name}"'), 1, name)
+            if name != "mould-all-row":
+                self.assertIn(f"$('{name}')", part)
+        self.assertIn('<div id="mould" hidden>', page)
+        self.assertIn('min="0" max="150"', page)
+        self.assertEqual(mouldwork.MOST, 150)
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_on_the_page_shows_it_and_erase_spares_a_place_first_from_the_model_then_altogether(self):
+        import test_dust_check as page
+        before = """const plain_ = fetch, sent_ = []; let ready_ = false;
+          globalThis.fetch = async (u, o) => { calls_.push(u); if (o?.method == 'PUT') sent_.push(JSON.parse(o.body));
+            const say = v => ({ ok: true, json: async () => v });
+            if (u.endsWith('/marks/1')) return say({ marks: [{ ...mark_, ir: true, d: 9 }], checked: [], review: [], repaired: null, infrared_read: true, mould: { on: true, strength: 100 }, spared: [], mould_can: true });
+            if (u.includes('infrared-places')) return say({ least: 3, level: 7, noise: 1, grow: 4, most_grow: 12, shown: [.7, 1], marks: [], place: {} });
+            if (/mould\\/1/.test(u)) { if (o?.method == 'POST') ready_ = true; return say(o ? { started: 1 } : { ready: ready_, few: false, measured: 1.2 }); }
+            return plain_(u, o); };
+          const make_ = document.createElement, flat_ = { drawImage() {}, putImageData() {}, getImageData: () => ({ data: new Uint8ClampedArray(16) }) };
+          document.createElement = () => Object.assign(make_(), { getContext: () => flat_ }); """
+        does = """await rest_(1200); told_.push(calls_.some(u => u.includes('mould/1?')), mould.works(), $('mould').hidden);
+          drawn_.length = 0; draw(); told_.push(drawn_.some(s => s?.includes('mould-picture/1.100.')));
+          const click = async (x, y) => { const e = { pointerId: 1, button: 0, clientX: x, clientY: y }; $('c').onpointerdown(e); $('c').onpointerup(); await rest_(60); };
+          press_('e'); await click(400, 300); await click(400, 300); await click(100, 300);
+          told_.push(sent_.map(b => b.spared.map(s => s.all === true)), sent_[2].marks.length, sent_[2].mould);
+          press_('z'); await rest_(60); told_.push(sent_.at(-1).spared.length);
+          $('mould-on').onclick(); await rest_(60); told_.push(sent_.at(-1).mould.on, mould.works());"""
+        got = page.Repaired().run_page(does, before)
+        self.assertEqual(got, [True, True, False, True, [[False], [False, True], [False, True, False]], 1, {"on": True, "strength": 100}, 2, False, False])
+
+
+if __name__ == "__main__":
+    unittest.main()
