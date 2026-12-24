@@ -72,17 +72,14 @@ class Lifting(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         data, ir, clean, cls.thread = film()
-        cls.look = irmarks.look(data, ir, made.WINDOW, 3600, made.SHIFT, sharp=mould.SHARP)
-        cls.plain = irmarks.look(data, ir, made.WINDOW, 3600, made.SHIFT)
+        cls.look = irmarks.look(data, ir, made.WINDOW, 3600, made.SHIFT, )
+        cls.look["sharp"], cls.even = irmarks.again(data, ir, made.WINDOW, 3600, made.SHIFT, cls.look["place"], cls.look["bent"], (mould.SHARP, mould.EVEN))
         cls.dirty, cls.clean = window(data), window(clean)
         cls.k = mould.strength(cls.dirty, cls.look["sharp"])
         cls.lift, cls.paint = mould.find(cls.dirty, cls.look["sharp"], cls.look["picture"], cls.k)
 
-    def test_the_sharper_infrared_changes_nothing_of_the_marks(self):
-        self.assertNotIn("sharp", self.plain)
-        for k in ("picture", "depth"):
-            np.testing.assert_array_equal(self.plain[k], self.look[k])
-        self.assertEqual(self.plain["places"], self.look["places"])
+    def test_laid_again_the_infrared_is_what_it_was_when_it_was_read(self):
+        np.testing.assert_allclose(self.even, self.look["picture"], atol=1e-4)
 
     def test_the_strength_is_measured(self):
         self.assertAlmostEqual(self.k, POWER, delta=0.2)
@@ -180,7 +177,7 @@ class InTheRepair(unittest.TestCase):
         self.assertTrue(painted[paint].all())
         self.assertTrue(painted[700, 700] or not dust.defects(self.base.astype(np.float32) / 65535, [HAND])[700, 700])
         self.assertLess(painted.mean(), 0.1)
-        lifted = np.ascontiguousarray(mouldwork._turned(self.m, 1, self.found["lift"].max(-1))) * mouldwork.STEP
+        lifted = np.ascontiguousarray(mouldwork._turned(self.m, 1, self.found["lift"])) * mouldwork.STEP
         thread = (lifted > 0.1) & ~painted
         self.assertGreater(thread.sum(), 3000)
         self.assertLess(out[thread].mean(), 0.97 * self.base[thread].mean())  # a thread is light in the positive
@@ -256,12 +253,22 @@ class InTheRepair(unittest.TestCase):
         for turn in (0, 90):
             self.scan.edits["1"] = {"rotation": turn}
             self.put()
-            words, _ = mouldwork.laid(self.m, 1, self.m.settings(1))
+            words, _ = mouldwork.laid(self.m, 1, self.m.settings(1), self.m.words(1))
             part = np.asarray(Image.open(io.BytesIO(mouldwork.picture(self.m, 1, 100, 1, (240, 120, 640, 420))))).astype(int)
             self.assertEqual(part.shape, (300, 400, 3))
             self.assertLess(np.abs(part - (words[120:420, 240:640] >> 8).astype(int)).mean(), 4)
             small = Image.open(io.BytesIO(mouldwork.picture(self.m, 1, 50, 4, (0, 0, 9999, 9999))))
             self.assertEqual(small.size, tuple(v // 4 for v in self.m.geometry(1)["size"]))
+
+    def test_only_the_lifted_pixels_are_developed_again_and_come_out_as_with_the_whole_frame(self):
+        for turn in (0, 270):
+            self.scan.edits["1"] = {"rotation": turn}
+            s = self.m.settings(1)
+            lift = mouldwork._share(self.found, 100, None)
+            some, whole = mouldwork._places_only(self.m, 1, s, lift, self.m.words(1)), mouldwork._whole(self.m, 1, s, lift)
+            self.assertLess(np.abs(some.astype(int) - whole).max(), 80)  # of 65535: the samples are not rounded in between
+            clean = np.ascontiguousarray(mouldwork._turned(self.m, 1, lift, s)) == 0
+            np.testing.assert_array_equal(some[clean], self.m.words(1)[clean])
 
     def test_the_spared_places_turn_with_the_frame(self):
         self.put(spared=[{"r": 9, "points": [[500, 300]]}])
@@ -288,7 +295,8 @@ class InTheRepair(unittest.TestCase):
         self.put()
         with mock.patch.object(self.m, "count", 5), mock.patch.object(self.m, "infrared_read", lambda n, s=None: n != 4):
             self.m.data["frames"].update({"2": {"marks": []}, "3": {"mould": {"on": False, "strength": 70}}, "4": {"marks": []}})
-            self.assertEqual(mouldwork.for_all(self.m, 1), [2])
+            self.assertEqual(mouldwork.for_all(self.m, 1, True), [2])
+            self.assertEqual(mouldwork.for_all(self.m, None, True), [])
             self.assertEqual(self.m.data["frames"]["2"]["mould"], {"on": True, "strength": 100})
             self.assertEqual(self.m.data["frames"]["3"]["mould"], {"on": False, "strength": 70})
 
@@ -311,7 +319,7 @@ class InTheRepair(unittest.TestCase):
 
     def test_what_was_found_is_kept_for_its_pass_and_its_cut(self):
         self.m.shared.pop("mould", None)
-        with mock.patch.object(irmarks, "look", side_effect=AssertionError("looked for again")):
+        with mock.patch.object(irmarks, "again", side_effect=AssertionError("looked for again")):
             got = mouldwork.look(self.m, 1)
         np.testing.assert_array_equal(got["lift"], self.found["lift"])
         self.m.shared.pop("mould", None)

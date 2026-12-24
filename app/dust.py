@@ -997,7 +997,7 @@ class Marks:
             got = self.scan.with_pass(lambda _, data: irmarks.look(data, ir, window, dpi, frames.shift(dpi)))
             del ir
             picture = Image.fromarray(np.ascontiguousarray(irmarks.shown(got.pop("picture")).T))  # rows across the film, as the frame is developed
-            depth = np.ascontiguousarray(got.pop("depth").T)
+            depth, bent = np.ascontiguousarray(got.pop("depth").T), got.pop("bent")
             height, width = develop.frame_size(window, dpi, self.scan.width)
             if picture.size != (width, height):
                 picture = picture.resize((width, height), Image.BOX)
@@ -1008,7 +1008,7 @@ class Marks:
             with atomic.writing(path) as f:
                 Image.fromarray(np.ascontiguousarray(develop.orient(np.asarray(picture), now["mirror"], now["rotation"]))).save(f, "JPEG", quality=93)
             with atomic.writing(path.with_suffix(".npz")) as f:
-                np.savez_compressed(f, depth=np.ascontiguousarray(develop.orient(depth, now["mirror"], now["rotation"])))
+                np.savez_compressed(f, depth=np.ascontiguousarray(develop.orient(depth, now["mirror"], now["rotation"])), bent=np.zeros((0, 4), np.float32) if bent is None else bent)  # for mouldwork.py
             kept = {"key": key, "grow": irmarks.GROW, "most_grow": irmarks.MOST_GROW, "shown": list(irmarks.SHOWN), "marks": infrared_marks(got.pop("places"), window, dpi, self.scan.width, now["mirror"], now["rotation"]), **got}
             atomic.write(about, json.dumps(kept))
             return kept
@@ -1341,7 +1341,7 @@ class Marks:
             halt and halt()
             step and step("mending")
             while True:
-                laid = mouldwork.laid(self, n, s, step, halt)  # its threads taken out, and what is left for the model
+                laid = mouldwork.laid(self, n, s, words, step, halt)  # its threads taken out, and what is left for the model
                 step and laid and step("mending")
                 also = laid[1] if laid else self.infrared_mask(n, s)
                 with self.lock:

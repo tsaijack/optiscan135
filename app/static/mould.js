@@ -14,8 +14,8 @@ export function mouldPart(page) {
   function change(next, strokes = spared) { page.remember(); set = next; spared = strokes; trial = null; page.note(''); page.save(); show(); page.draw(); }
   function show() { $('mould').hidden = !can; $('mould-on').classList.toggle('on', set.on); $('mould-all-row').hidden = $('mould-row').hidden = !on();
     for (const id of ['ir-level', 'ir-grow']) $(id).closest('.row').hidden = works();
-    $('ir-about').hidden = works(); $('mould-strength').value = strength(); $('mould-share').textContent = strength() + ' %'; $('mould-auto').classList.toggle('on', strength() == 100);
-    $('mould-note').textContent = !on() ? '' : finding ? 'Looking for the threads… (some 20 seconds, once for a frame)' : !about ? '' : about.few ? FEW
+    $('ir-about').hidden = works(); $('mould-strength').value = strength(); $('mould-all').textContent = window.optiscanMany?.active ? 'Use for the whole roll' : 'Use for all frames'; $('mould-share').textContent = strength() + ' %'; $('mould-auto').classList.toggle('on', strength() == 100);
+    $('mould-note').textContent = !on() ? '' : finding ? 'Looking for the threads… (a few seconds, once for a frame)' : !about ? '' : about.few ? FEW
       : `100 % is what was measured in this frame (${about.measured}). Red: painted by Repair. Erase a red place to have it lifted only; erase it once more to leave the film as it is.`; }
 
   // ---- the threads are looked for when the switch is on and they were not yet ----
@@ -72,7 +72,13 @@ export function mouldPart(page) {
   $('mould-strength').oninput = () => { trial = +$('mould-strength').value; show(); soon(60); };
   $('mould-strength').onchange = () => { const to = +$('mould-strength').value; if (to != set.strength) change({ ...set, strength: to }); else { trial = null; show(); } };
   $('mould-auto').onclick = () => { if (set.strength != 100) change({ ...set, strength: 100 }); };
-  $('mould-all').onclick = async () => { await page.settled(); const a = await fetch(API + 'mould-all/' + page.frame() + page.ofScan(), { method: 'POST' }).then(r => r.json()).catch(() => ({ error: 'The editor did not answer.' }));
-    page.note(a.error || (a.frames.length ? `Switched on for ${a.frames.length} more frame${a.frames.length > 1 ? 's' : ''}, each with its own strength; Repair all takes them.` : 'Nothing to switch: the other frames were not read yet, or you set them yourself.')); page.told(); page.draw(); };
+  // The other frames of the strip, and with a roll chosen those of its other strips.
+  const strips = () => window.optiscanMany?.active ? window.optiscanMany.strips() : [optiscanStrip.id];
+  $('mould-all').onclick = async () => { await page.settled(); let n = 0; const wrong = [];
+    for (const [i, strip] of strips().entries()) { const own = strip == optiscanStrip.id;
+      const a = await fetch(own ? API + 'mould-all/' + page.frame() + page.ofScan() : optiscanStrip.url(API + 'mould-all/1', strip), { method: 'POST', body: JSON.stringify({ on: true, every: !own }) }).then(r => r.json()).catch(() => ({ error: 'The editor did not answer' }));
+      if (a.frames) n += a.frames.length; else wrong.push(`Strip ${i + 1}: ${a.error}.`); }
+    page.note([n ? `Switched on for ${n} more frame${n > 1 ? 's' : ''}, each with its own strength: Repair takes them.` : 'Nothing more to switch: the other frames were not read yet, or you set them yourself.', ...wrong].join(' '));
+    page.told(); window.optiscanRollWork?.signs(); page.draw(); };
   return { take, back, now: () => [set, spared], body: () => ({ mould: set, spared }), on, works, find, saved, picture, marks, lifted, stroke, spare, show };
 }

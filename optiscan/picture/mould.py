@@ -25,18 +25,17 @@ import numpy as np
 
 VERSION = 1
 SHARP, EVEN = 0.7, 1.5   # how far the infrared is evened out: for the threads, and for the places of the model (as irmarks.SMOOTH)
-ANGLES, REACH, LEAST = 12, 2, 0.012  # directions looked in; px around a thread; the faintest thread of the infrared (log)
+REACH, LEAST, ROUGH = 2, 0.012, 0.0012  # px around a thread; the faintest thread of the infrared (log); the bend from which one is looked for
 PASSES = 2               # a thread looks flatter than it is: what the first look leaves the second one takes
 RAMP = (0.02, 0.05)      # below this share the infrared is its own noise: nothing by it alone, then little by little
 THICK, OPAQUE, SPOT = (3, 0.12), 0.30, 0.05  # for the model: wider than 2 x 3 px at 12 %; 30 %; a spot of 5 % (log)
-SIDE, EDGE = 512, 48     # the tiles worked on threads, and what is read around each
+DENSE = (0.22, 0.40)     # the share of threads in the film around from which, and at which, the model gets less
+SIDE, EDGE = 512, 32     # the tiles worked on threads, and what is read around each
 FEWEST = 400             # px of thread a piece of the frame must have to be measured, and
 PIECES = 2               # so many such pieces the frame
 BOUNDS = (1.0, 2.0)      # of the strength
 WORKERS = max(2, min(10, (os.cpu_count() or 4) - 1))  # threads: more were hardly any faster
 MOST = 1.2               # the most light given back (log): more is the model's work
-
-_kernels: dict = {}
 
 
 def _cv2():
@@ -51,117 +50,123 @@ def usable() -> bool:
     return _cv2() is not None
 
 
-def _kernel(i: int, across: float, along: float) -> np.ndarray:
-    """The mean along a short piece of line in direction `i` of ANGLES."""
-    if (i, across, along) not in _kernels:
-        y, x = np.mgrid[-8:9, -8:9].astype(np.float32)
-        a = np.pi * i / ANGLES
-        u, v = x * np.cos(a) + y * np.sin(a), -x * np.sin(a) + y * np.cos(a)
-        g = np.exp(-0.5 * ((u / along) ** 2 + (v / across) ** 2))
-        _kernels[i, across, along] = g / g.sum()
-    return _kernels[i, across, along]
+def _ways(cv2, x) -> tuple:
+    """(how much darker a line through every pixel is than what is beside it, roughly; the direction across it as two pictures)."""
+    g = cv2.GaussianBlur(x, (0, 0), 1.3)
+    k = np.array([1, -2, 1], np.float32)
+    xx, yy = cv2.filter2D(g, -1, k[None]), cv2.filter2D(g, -1, k[:, None])
+    xy = cv2.filter2D(g, -1, np.array([[1, 0, -1], [0, 0, 0], [-1, 0, 1]], np.float32) / 4)
+    xx, yy, xy = (cv2.GaussianBlur(v, (0, 0), 1.5) for v in (xx, yy, xy))
+    half = (xx - yy) / 2
+    root = np.sqrt(half * half + xy * xy) + 1e-9
+    c = half / root  # the cosine of twice the angle
+    nx, ny = np.sqrt((1 + c) / 2), np.sqrt((1 - c) / 2)
+    return (xx + yy) / 2 + root, nx, np.where(xy < 0, -ny, ny)
 
 
-def _aside(i: int, d: float) -> tuple[int, int]:
-    """`d` pixels to the side of a line in direction `i`: (lines, pixels)."""
-    a = np.pi * i / ANGLES
-    return int(round(d * np.cos(a))), int(round(-d * np.sin(a)))
+def _drawn(cv2, v, x, y) -> np.ndarray:
+    """`v` at the places (x, y), as many as there are."""
+    n = len(x)
+    pad = -n % 1024
+    x, y = (np.concatenate([a, np.zeros(pad, np.float32)]).reshape(-1, 1024) for a in (x, y))
+    return cv2.remap(v, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).ravel()[:n]
 
 
-def _three(cv2, m, i: int, d: float, across: float, along: float) -> tuple:
-    """(the line through every pixel, the film `d` pixels to its one side, to its other); the sides are one picture, moved."""
-    dy, dx = _aside(i, d)
-    beside = cv2.filter2D(m, -1, _kernel(i, 1.0, along))
-    return cv2.filter2D(m, -1, _kernel(i, across, along)), np.roll(beside, (-dy, -dx), (0, 1)), np.roll(beside, (dy, dx), (0, 1))
+def _beside(cv2, m, ys, xs, nx, ny, d=4, along=2.5, across=0.55) -> tuple:
+    """At the pixels (ys, xs): (the line through them, the film `d` pixels to its one side, to its other), each the mean along a short piece."""
+    x, y = xs.astype(np.float32), ys.astype(np.float32)
+    fine, soft = cv2.GaussianBlur(m, (0, 0), across), cv2.GaussianBlur(m, (0, 0), 1.0)
+    out = []
+    for v, off, steps in ((fine, 0, (-4.5, -3, -1.5, 0, 1.5, 3, 4.5)), (soft, d, (-4, -2, 0, 2, 4)), (soft, -d, (-4, -2, 0, 2, 4))):
+        w = np.exp(-0.5 * (np.array(steps) / along) ** 2)
+        total = np.zeros(len(x), np.float32)
+        for t, share in zip(steps, w / w.sum()):
+            total += np.float32(share) * _drawn(cv2, v, x + off * nx - t * ny, y + off * ny + t * nx)
+        out.append(total)
+    return tuple(out)
 
 
-def _sides(cv2, m, way, on, across=0.7, along=2.5, d=4) -> list:
-    """`_three` in the direction `way` of every pixel, where `on`."""
-    out = [np.zeros(m.shape, np.float32) for _ in range(3)]
-    for i in np.unique(way[on]):
-        here = on & (way == i)
-        for v, w in zip(out, _three(cv2, m, int(i), d, across, along)):
-            v[here] = w[here]
-    return out
+def _threads(cv2, x) -> tuple:
+    """The threads of the infrared `x` (log): (where one is within REACH pixels, how strong it is there, the direction across it)."""
+    rough, nx, ny = _ways(cv2, x)
+    ys, xs = np.nonzero(rough > ROUGH)
+    best = np.zeros(x.shape, np.float32)
+    if len(ys):
+        mid, one, two = _beside(cv2, x, ys, xs, nx[ys, xs], ny[ys, xs])
+        best[ys, xs] = np.maximum(np.minimum(one, two) - mid, 0)
+    top = cv2.dilate(best, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * REACH + 1,) * 2))
+    return top > LEAST, top, nx, ny, best
 
 
-def _lines(cv2, x) -> tuple:
-    """The threads of the infrared `x` (log): (how much darker than the film on both sides, the direction)."""
-    best, way = np.full(x.shape, -9, np.float32), np.zeros(x.shape, np.uint8)
-    for i in range(ANGLES):
-        mid, one, two = _three(cv2, x, i, 4, 0.7, 2.5)
-        r = cv2.subtract(cv2.min(one, two), mid)
-        more = cv2.compare(r, best, cv2.CMP_GT)
-        cv2.copyTo(r, more, best)
-        way[more > 0] = i
-    return best, way
-
-
-def _near(cv2, best, way) -> tuple:
-    """(where a thread is within REACH pixels, how strong it is there, its direction)."""
-    top, to = best.copy(), way.copy()
-    for dy in range(-REACH, REACH + 1):
-        for dx in range(-REACH, REACH + 1):
-            if 0 < dy * dy + dx * dx <= REACH * REACH + 1:
-                b = np.roll(best, (dy, dx), (0, 1))
-                more = b > top
-                top[more], to[more] = b[more], np.roll(way, (dy, dx), (0, 1))[more]
-    return top > LEAST, top, to
+RING = None
 
 
 def _spots(cv2, x) -> np.ndarray:
     """How much darker than the film 5 pixels away in EVERY direction (log)."""
-    beside, least = cv2.GaussianBlur(x, (0, 0), 1.1), np.full(x.shape, 9, np.float32)
-    for i in range(ANGLES):
-        dy, dx = _aside(i, 5)
-        least = cv2.min(least, cv2.min(np.roll(beside, (-dy, -dx), (0, 1)), np.roll(beside, (dy, dx), (0, 1))))
-    return least - cv2.GaussianBlur(x, (0, 0), 1.2)
+    global RING
+    if RING is None:
+        y, z = np.mgrid[-5:6, -5:6]
+        RING = (np.abs(np.hypot(y, z) - 5) < 0.5).astype(np.uint8)
+    return cv2.erode(cv2.GaussianBlur(x, (0, 0), 1.1), RING) - cv2.GaussianBlur(x, (0, 0), 1.2)
 
 
-def _by_infrared(cv2, colour, t, k: float) -> np.ndarray:
-    """The light to give back by the infrared alone (log, three colours), no pixel clearer than the clearest film within 4 pixels."""
+def _by_infrared(cv2, m, t, k: float) -> np.ndarray:
+    """The light to give back by the infrared alone (log), no pixel clearer than the clearest film within 4 pixels. `m`: the log of the colours' common light."""
     share = np.clip((1 - t - RAMP[0]) / (RAMP[1] - RAMP[0]), 0, 1)
     lift = -k * np.log(np.clip(t, 0.1, 1.0)) * share * share * (3 - 2 * share)
     clear = (t > 0.97).astype(np.float32)
     near = cv2.GaussianBlur(clear, (0, 0), 1.2)
-    film = np.stack([np.where(near > 0.15, cv2.GaussianBlur(colour[..., c] * clear, (0, 0), 1.2) / np.maximum(near, 1e-3), 0) for c in range(3)], -1)
+    film = np.where(near > 0.15, cv2.GaussianBlur(m * clear, (0, 0), 1.2) / np.maximum(near, 1e-3), 0).astype(np.float32)
     top = cv2.dilate(film, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
-    most = np.log(np.maximum(top, colour) / colour)
-    return np.where(top > 0, np.minimum(lift[..., None], most), lift[..., None]).astype(np.float32)
+    return np.where(top > 0, np.minimum(lift, np.maximum(top - m, 0)), lift).astype(np.float32)
+
+
+def _light(colour) -> np.ndarray:
+    """The log of the light common to the three colours."""
+    c = np.maximum(colour, 1).astype(np.float32)
+    return np.log(c[..., 0] * c[..., 1] * c[..., 2]) / 3
 
 
 def _tile(cv2, colour, t, even, k: float, grain: tuple) -> tuple:
     """(the light to give back, what the model paints) of a tile."""
     def disc(r):
         return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
-    colour = np.maximum(colour.astype(np.float32), 1)
-    x = np.log(np.clip(t, 0.05, 1.2)).astype(np.float32)
-    on, strong, way = _near(cv2, *_lines(cv2, x))
-    lift = _by_infrared(cv2, colour, t, k)
-    had = lift.mean(-1)
-    now, more = np.log(colour).mean(-1) + had, np.zeros(t.shape, np.float32)
-    if on.any():
-        room = np.where(on, np.maximum(2 * k * strong - had, 0), 0)
-        for _ in range(PASSES):  # to the mean of both sides, but at an edge of the picture, where only one is lighter, not at all
-            mid, one, two = _sides(cv2, now + more, way, on)
-            more = np.clip(more + np.where(on, np.clip(np.minimum((one + two) / 2 - mid, 1.6 * (np.minimum(one, two) - mid)) + 0.3 * grain[0], 0, None), 0), 0, room)
-    lift = lift + more[..., None]
     held = 1 - even
-    marked = (held >= THICK[1]).astype(np.uint8)
+    if t.min() > 1 - RAMP[0] and held.max() < THICK[1]:  # clean film
+        return np.zeros(t.shape, np.float32), np.zeros(t.shape, bool)
+    x, m = np.log(np.clip(t, 0.05, 1.2)).astype(np.float32), _light(colour)
+    on, strong, nx, ny, best = _threads(cv2, x)
+    lift = _by_infrared(cv2, m, t, k)
+    ys, xs = np.nonzero(on)
+    at = ys, xs
+    side = (nx[at], ny[at])
+    if len(ys):
+        room, more = np.maximum(2 * k * strong[at] - lift[at], 0), np.zeros(len(ys), np.float32)
+        now = m + lift
+        for _ in range(PASSES):  # to the mean of both sides, but at an edge of the picture, where only one is lighter, not at all
+            mid, one, two = _beside(cv2, now, ys, xs, *side)
+            add = np.clip(np.minimum((one + two) / 2 - mid, 1.6 * (np.minimum(one, two) - mid)) + 0.3 * grain[0], 0, room - more)
+            more += add
+            now[at] += add
+        lift[at] += more
+    # what is left for the model; where the web is dense it gets less: there it would have to invent what lies under it
+    dense = np.clip((cv2.blur((best > LEAST).astype(np.float32), (41, 41)) - DENSE[0]) / (DENSE[1] - DENSE[0]), 0, 1)
+    marked = (held >= THICK[1] + 0.13 * dense).astype(np.uint8)
     thick = cv2.dilate(cv2.morphologyEx(marked, cv2.MORPH_OPEN, disc(THICK[0])), disc(2)) & marked
-    paint = cv2.dilate(thick | (held >= OPAQUE).astype(np.uint8), disc(3)) | cv2.dilate((_spots(cv2, x) > SPOT).astype(np.uint8), disc(4))
-    look = on & (strong > 0.03)
+    paint = cv2.dilate(thick | (held >= OPAQUE).astype(np.uint8), disc(3)) | cv2.dilate((_spots(cv2, x) > SPOT + 0.20 * dense).astype(np.uint8), disc(4))
+    look = strong[at] > 0.03 if len(ys) else np.zeros(0, bool)
     if look.any():  # still too light, or lifted too much
-        mid, one, two = _sides(cv2, now + more, way, look, 0.9, 1.5)
+        ys, xs = ys[look], xs[look]
+        mid, one, two = _beside(cv2, m + lift, ys, xs, side[0][look], side[1][look], along=1.5, across=0.8)
         off = max(0.12, 5 * grain[1])
-        left = (np.minimum(one, two) - mid > off) | ((mid - np.maximum(one, two) > off) & (cv2.dilate(lift.mean(-1), np.ones((3, 3))) > off))
-        paint |= cv2.dilate((look & left).astype(np.uint8), disc(1))
-    return np.minimum(lift, MOST).astype(np.float32), paint > 0
+        left = np.zeros(t.shape, np.uint8)
+        left[ys, xs] = (np.minimum(one, two) - mid > off) | ((mid - np.maximum(one, two) > off) & (cv2.dilate(lift, np.ones((3, 3)))[ys, xs] > off))
+        paint |= cv2.dilate(left, disc(1))
+    return np.minimum(lift, MOST), paint > 0
 
 
-def _across(cv2, v, ys, xs, way, offs) -> np.ndarray:
-    a = np.pi * way[ys, xs] / ANGLES
-    x, y = xs[:, None] - np.sin(a)[:, None] * offs, ys[:, None] + np.cos(a)[:, None] * offs
+def _across(cv2, v, ys, xs, nx, ny, offs) -> np.ndarray:
+    x, y = xs[:, None] + nx[ys, xs][:, None] * offs, ys[:, None] + ny[ys, xs][:, None] * offs
     return np.concatenate([cv2.remap(v, x[i:i + 30000].astype(np.float32), y[i:i + 30000].astype(np.float32), cv2.INTER_LINEAR,
                                      borderMode=cv2.BORDER_REPLICATE) for i in range(0, len(xs), 30000)])
 
@@ -169,10 +174,9 @@ def _across(cv2, v, ys, xs, way, offs) -> np.ndarray:
 def _piece_strength(cv2, colour, t) -> tuple | None:
     """(strength, px of thread) of a piece: the light the colours miss across its threads against what the infrared misses."""
     x = np.log(np.clip(t, 0.05, 1.2)).astype(np.float32)
-    best, way = _lines(cv2, x)
-    a = np.pi * way / ANGLES
+    _, _, nx, ny, best = _threads(cv2, x)
     gy, gx = np.mgrid[:t.shape[0], :t.shape[1]].astype(np.float32)
-    nx, ny = -np.sin(a).astype(np.float32), np.cos(a).astype(np.float32)
+    nx, ny = nx.astype(np.float32), ny.astype(np.float32)
     beside = [cv2.remap(best, gx + o * nx, gy + o * ny, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) for o in (-1, 1)]
     on = (best > 0.05) & (best < 0.3) & (best >= beside[0]) & (best >= beside[1])
     on[:20] = on[-20:] = False
@@ -182,8 +186,8 @@ def _piece_strength(cv2, colour, t) -> tuple | None:
         return None
     offs = np.arange(-8, 8.01, 0.5)
     near, far = np.abs(offs) <= 3, np.abs(offs) >= 5
-    m = np.log(np.maximum(colour.astype(np.float32), 1)).mean(-1)
-    lost = [np.median(v - v[:, far].mean(1, keepdims=True), 0)[near].sum() for v in (_across(cv2, w, ys, xs, way, offs) for w in (m, x))]
+    m = _light(colour)
+    lost = [np.median(v - v[:, far].mean(1, keepdims=True), 0)[near].sum() for v in (_across(cv2, w, ys, xs, nx, ny, offs) for w in (m, x))]
     return (float(lost[0] / lost[1]), len(ys)) if lost[1] < 0 else None
 
 
@@ -204,7 +208,7 @@ def strength(colour, t, threads: int = WORKERS) -> float | None:
 
 
 def find(colour, t, even, k: float, threads: int = WORKERS, halt=None) -> tuple:
-    """(the light to give back at 100 %: log, lines x pixels x 3; what the model paints: bool) of a frame. `colour`: its samples,
+    """(the light to give back at 100 %: log, lines x pixels, for the three colours alike; what the model paints: bool) of a frame. `colour`: its samples,
     `t` and `even`: the light the infrared lets through, evened out by SHARP and by EVEN pixels, 1.0 clean film."""
     cv2 = _cv2()
     h, w = t.shape
@@ -218,17 +222,18 @@ def find(colour, t, even, k: float, threads: int = WORKERS, halt=None) -> tuple:
         return a[y:y + SIDE + 2 * EDGE, x:x + SIDE + 2 * EDGE]
 
     def noise(at):  # of the clean film, for the two ways a line is looked at
-        on, _, way = _near(cv2, *_lines(cv2, np.log(np.clip(of(t, *at), 0.05, 1.2)).astype(np.float32)))
-        off = ~on
-        if off.sum() < 20000:
+        on, _, nx, ny, _ = _threads(cv2, np.log(np.clip(of(t, *at), 0.05, 1.2)).astype(np.float32))
+        ys, xs = np.nonzero(~on)
+        if len(ys) < 20000:
             return np.nan, np.nan
-        m, out = np.log(np.maximum(of(colour, *at).astype(np.float32), 1)).mean(-1), []
-        for across, along in ((0.7, 2.5), (0.9, 1.5)):
-            mid, one, two = _sides(cv2, m, way, off, across, along)
-            r = (np.minimum(one, two) - mid)[off]
-            out.append(1.4826 * float(np.median(np.abs(r - (np.median(r) if across == 0.9 else 0)))))
+        ys, xs = ys[::len(ys) // 20000], xs[::len(xs) // 20000]
+        m, out = _light(of(colour, *at)), []
+        for along, across in ((2.5, 0.55), (1.5, 0.8)):
+            mid, one, two = _beside(cv2, m, ys, xs, nx[ys, xs], ny[ys, xs], along=along, across=across)
+            r = np.minimum(one, two) - mid
+            out.append(1.4826 * float(np.median(np.abs(r - (np.median(r) if along == 1.5 else 0)))))
         return out
-    lift, paint = np.zeros((h, w, 3), np.float32), np.zeros((h, w), bool)
+    lift, paint = np.zeros((h, w), np.float32), np.zeros((h, w), bool)
 
     def work(at):
         halt and halt()
@@ -246,4 +251,4 @@ def find(colour, t, even, k: float, threads: int = WORKERS, halt=None) -> tuple:
 
 def restored(colour, lift, share: float) -> np.ndarray:
     """The samples with `share` (1.0: all) of `lift` given back, as the pass has them (16 bit)."""
-    return np.round(np.clip(colour.astype(np.float32) * np.exp(np.float32(share) * lift), 1, 65535)).astype("<u2")
+    return np.round(np.clip(colour.astype(np.float32) * np.exp(np.float32(share) * lift)[..., None], 1, 65535)).astype("<u2")

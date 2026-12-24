@@ -29,6 +29,7 @@ from optiscan.picture import develop, infrared, irmarks, mould  # noqa: E402
 MOST = 150        # percent: at 125 the first dark threads were seen, at 150 they are plain
 STEP = 0.005      # of the light kept (log), in one byte
 SHOWN = 0.03      # the light given back from which the page tints a place (log)
+ROWS = 128        # lines worked on at a time
 STEPS = 6         # the most pixels drawn together in a quick picture
 
 
@@ -77,10 +78,37 @@ def _key(m, n: int, s: dict) -> str:
     return hashlib.sha1(json.dumps([mould.VERSION, irmarks.VERSION, m.geometry(n, s)["window"], files]).encode()).hexdigest()
 
 
-def _colours(m, n: int) -> np.ndarray:
+def _colours(m, n: int, data) -> np.ndarray:
     """The samples of the frame, lines x pixels x 3, brought to the same line."""
     a, b, p, q = (int(v) for v in m.scan.windows[n - 1])
-    return m.scan.with_pass(lambda _, data: np.stack([np.array(data[a + d:b + d, p:q, c]) for c, d in enumerate(frames.shift(m.scan.dpi))], -1))
+    return np.stack([np.asarray(data[a + d:b + d, p:q, c]) for c, d in enumerate(frames.shift(m.scan.dpi))], -1)
+
+
+def _pack(a: np.ndarray) -> np.ndarray:
+    import cv2
+    return cv2.imencode(".png", a, [cv2.IMWRITE_PNG_COMPRESSION, 1])[1]
+
+
+def _unpack(a: np.ndarray) -> np.ndarray:
+    import cv2
+    return cv2.imdecode(a, cv2.IMREAD_UNCHANGED)
+
+
+def _seen(m, n: int, s: dict, data, ir) -> list:
+    """The infrared of the frame laid on its colours, evened out in the two ways of mould.py. Where it lies was found when the infrared was read
+    (dust.Marks.infrared_look) and is taken from there; a frame read before that was kept is looked at once more."""
+    window, dpi = m.scan.windows[n - 1], m.scan.dpi
+    shift, how = frames.shift(dpi), None
+    try:
+        about = m.infrared_look(n, s)
+        with np.load(m.out / f"infrared-{n}.npz") as f:
+            how = about["place"], f["bent"] if len(f["bent"]) else None
+    except (OSError, KeyError, ValueError):
+        pass
+    if how is None:
+        got = irmarks.look(data, ir, window, dpi, shift)
+        how = got["place"], got["bent"]
+    return irmarks.again(data, ir, window, dpi, shift, *how, (mould.SHARP, mould.EVEN))
 
 
 def kept(m, n: int, s: dict | None = None) -> dict | None:
@@ -94,15 +122,15 @@ def kept(m, n: int, s: dict | None = None) -> dict | None:
             if str(f["key"]) != key:
                 return None
             k = float(f["strength"])
-            got = {"key": key, "strength": k or None, "lift": f["lift"] if k else None, "paint": f["paint"] if k else None}
+            got = {"key": key, "strength": k or None, "lift": _unpack(f["lift"]) if k else None, "paint": _unpack(f["paint"]) > 0 if k else None}
     except Exception:  # none yet, or damaged: looked for anew
         return None
-    m.shared["mould"] = got  # one frame: some 65 MB
+    m.shared["mould"] = got  # one frame: some 33 MB
     return got
 
 
 def look(m, n: int, s: dict | None = None, halt=None) -> dict:
-    """`kept`, found now when it is not there: some 20 seconds."""
+    """`kept`, found now when it is not there: a few seconds."""
     s = m.settings(n) if s is None else s
     with m.making(n):
         got = kept(m, n, s)
@@ -111,19 +139,19 @@ def look(m, n: int, s: dict | None = None, halt=None) -> dict:
         ir = m.infrared_map()
         if ir is None:
             raise ValueError("this scan has no infrared picture")
-        key, window, dpi = _key(m, n, s), m.scan.windows[n - 1], m.scan.dpi
-        seen = m.scan.with_pass(lambda _, data: irmarks.look(data, ir, window, dpi, frames.shift(dpi), sharp=mould.SHARP))
-        del ir
-        halt and halt()
-        colour = _colours(m, n)
-        k = mould.strength(colour, seen["sharp"])
-        got = {"key": key, "strength": k, "lift": None, "paint": None}
-        if k:
-            lift, paint = mould.find(colour, seen["sharp"], seen["picture"], k, halt=halt)
-            got.update(lift=np.minimum(np.round(lift / STEP), 255).astype(np.uint8), paint=paint)
+        key = _key(m, n, s)
+
+        def work(_, data):
+            sharp, even = _seen(m, n, s, data, ir)
+            halt and halt()
+            colour = _colours(m, n, data)
+            k = mould.strength(colour, sharp)
+            return (k, *(mould.find(colour, sharp, even, k, halt=halt) if k else (None, None)))
+        k, lift, paint = m.scan.with_pass(work)
+        got = {"key": key, "strength": k, "lift": np.minimum(np.round(lift / STEP), 255).astype(np.uint8) if k else None, "paint": paint}
         m.out.mkdir(exist_ok=True)
         with atomic.writing(m.out / f"mould-{n}.npz") as f:
-            np.savez_compressed(f, key=np.array(key), strength=np.array(k or 0.0), **({"lift": got["lift"], "paint": got["paint"]} if k else {}))
+            np.savez(f, key=np.array(key), strength=np.array(k or 0.0), **({"lift": _pack(got["lift"]), "paint": _pack(paint.astype(np.uint8) * 255)} if k else {}))
         m.shared["mould"] = got
         return got
 
@@ -186,8 +214,39 @@ def _gains(m, n: int):
     return None if m.scan.gains is None else np.array(m.scan.gains[p:q])
 
 
-def laid(m, n: int, s: dict, step=None, halt=None) -> tuple | None:
-    """Frame n developed with the light given back as the person set it, 16 bit, and what the model paints in it. None: the switch is off, or
+def _whole(m, n: int, s: dict, lift) -> np.ndarray:
+    """The frame developed with `lift` given back, all of it: the sharpening and the grain of Edit look at what is around a pixel."""
+    grain = m.scan.grain_level(n, s) if m.scan.needs_grain(s) else None
+    return _developed(m, n, s, mould.restored(m.scan.with_pass(lambda _, data: _colours(m, n, data)), lift, 1.0), _gains(m, n), grain)
+
+
+def _places_only(m, n: int, s: dict, lift, words) -> np.ndarray:
+    """The same from the frame as it is developed already (`words`): only the pixels that get light back are developed again, each by itself."""
+    scan, numbers = m.scan, m.scan.numbers_of(n)
+    out = np.array(words)
+    there = _back(m, n, out, s)  # `out` itself, as lines x pixels
+    gains = _gains(m, n)
+    picture = scan.with_pass(lambda _, data: _colours(m, n, data))
+
+    def rows(a):
+        ys, xs = np.nonzero(lift[a:a + ROWS])
+        if not len(ys):
+            return
+        v = picture[a + ys, xs].astype(np.float32)
+        if gains is not None:
+            g = gains[xs]
+            good = ~np.isnan(g).any(-1)  # a pixel of the sensor that is drawn from its neighbours has nothing of its own to lift
+            ys, xs, v = ys[good], xs[good], v[good] * g[good]
+        v *= np.exp(lift[a + ys, xs])[:, None]
+        v = develop.render_wide(develop.density(v[:, None], numbers, n), numbers, n, s)
+        there[a + ys, xs] = np.round(develop.burn(v, None)[:, 0] * 65535).astype("<u2")
+    for _ in develop.in_order(rows, range(0, len(lift), ROWS)):
+        pass
+    return out
+
+
+def laid(m, n: int, s: dict, words, step=None, halt=None) -> tuple | None:
+    """Frame n (`words`: as it is developed) with the light given back as the person set it, 16 bit, and what the model paints in it. None: the switch is off, or
     there are too few threads in the frame, and it is repaired as ever."""
     if not on(m, n):
         return None
@@ -197,9 +256,9 @@ def laid(m, n: int, s: dict, step=None, halt=None) -> tuple | None:
         return None
     step and step("developing")
     paintless, bare = _spared(m, n, s)
-    grain = m.scan.grain_level(n, s) if m.scan.needs_grain(s) else None
+    lift = _share(found, setting(m, n)["strength"], bare)
     with m.room(halt=halt):
-        words = _developed(m, n, s, mould.restored(_colours(m, n), _share(found, setting(m, n)["strength"], bare), 1.0), _gains(m, n), grain)
+        words = _whole(m, n, s, lift) if develop.detail.active(s) else _places_only(m, n, s, lift, words)
     paint = found["paint"] if paintless is None else found["paint"] & ~paintless
     return words, np.ascontiguousarray(_turned(m, n, paint, s))
 
@@ -245,7 +304,7 @@ def places(m, n: int) -> bytes | None:
     if not found or not found["strength"]:
         return None
     paintless, bare = _spared(m, n)
-    lifted = found["lift"].max(-1) * STEP * (setting(m, n)["strength"] / 100) > SHOWN
+    lifted = found["lift"] * STEP * (setting(m, n)["strength"] / 100) > SHOWN
     if bare is not None:
         lifted &= ~bare
     index = lifted.astype(np.uint8)
@@ -257,9 +316,10 @@ def places(m, n: int) -> bytes | None:
     return body.getvalue()
 
 
-def for_all(m, n: int) -> list:
-    """The switch of frame n for every other frame of the scan whose infrared was read and where it was never touched. Returns their numbers."""
-    state, done = setting(m, n)["on"], []
+def for_all(m, n: int | None, state: bool) -> list:
+    """The switch as frame n has it for every other frame of the scan (None: every frame) whose infrared was read and where it was never
+    touched. Returns their numbers."""
+    done = []
     with m.lock:
         for k in range(1, m.count + 1):
             entry = m.data["frames"].get(str(k))
@@ -282,7 +342,7 @@ def route(h, m, n: int, method: str, what: str, rest: list) -> bool:
     elif what == "mould" and method == "POST":
         h.json({"started": n}) if m.start("mould", n) else h.json({"error": "a repair or a search is running"}, 409)
     elif what == "mould-all" and method == "POST":
-        h.json({"frames": for_all(m, n)})
+        h.json({"frames": for_all(m, None if (h.body() or {}).get("every") else n, (h.body() or {}).get("on") is True)})
     elif what == "mould-places" and method == "GET":
         body = places(m, n)
         h.send(body, "image/png") if body else h.json({"error": "nothing was looked for yet"}, 404)
