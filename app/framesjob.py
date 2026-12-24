@@ -23,7 +23,7 @@ from joins import (INFRARED_PART, across_window, anew, cut_windows, forward_prev
                    join_frames, join_infrared, join_passes, join_preview, made_at, model_of, own_fills, preview_place,
                    scale_for, station_model, straight_passes, table_level, told)
 from livepicture import (ALIGN_REACH, ALIGN_ROWS, FINE, FINE_PIXELS, FINE_WIDTH, STRIP_PIXELS, STRIP_WIDTH, film_columns,  # noqa: E402
-                         fine_step, strip_step, thin)
+                         fine_step, shown_until, strip_step, thin)
 
 PLAN_SCALE = frames.DPI // meter.PRESCAN_DPI  # lines of a whole pass at 3600 per line of the preview
 
@@ -152,6 +152,7 @@ class FramesView:
         with s._lock:
             s._line_bytes = self.line_bytes
             s._rows, s._fine, s._pending, s._lines, s._back = [], [], bytearray(), 0, None
+            s._until, s._behind = None, {}
             s._only = None
             s._revision, s._changes = 0, {"coarse": [], "fine": []}
             s._pass = {"got": 0, "total": sum(p["lines"] for p in self.passes), "of_rows": -(-job.whole // job.k), "frames_total": len(self.chosen),
@@ -174,6 +175,7 @@ class FramesView:
         s._flush_held()
         with s._lock:
             s._back, s._only, s._align, s._base, s._shift_lines = None, None, None, [], 0
+            s._until, s._behind = None, {}
 
     def begin(self, number: int) -> None:
         """A new pass: the rows of the strip up to a new frame stay empty."""
@@ -188,6 +190,8 @@ class FramesView:
             # a crossing at 300 dpi in a scan at 3600: its lines (not shown) as lines of the scan, for where it is
             span = p["lines"] * (job.dpi // p["dpi"]) if p.get("dpi", job.dpi) < job.dpi else p["lines"]
             s._back = (p["at_line"], span) if p.get("reverse") else None  # a backward pass: its lines come from the far end
+            until, fk = shown_until(self.passes, p), max(1, job.k // FINE)  # fk: lines between rows of the fine picture (_reduce)
+            s._until = None if until is None else (p["frame"], -(-until // job.k), -(-until // fk))
             # A later pass of a frame is made for the colours that can take its exposure (the plan's "limits":
             # red runs full first): only those are shown, brought to the light of the frame's first pass, the
             # others dark. They are full in it and made red stripes of the picture (the author, 2026-12-12).
@@ -198,7 +202,6 @@ class FramesView:
             if p["pass_of_frame"] == 1:
                 s._base = list(s._fine)  # rows are replaced, never changed in place: the list is enough
             if p["pass_of_frame"] > 0 and not p.get("crossing"):
-                fk = max(1, job.k // FINE)  # lines between rows of the fine picture (_reduce)
                 s._align = {"held": [], "rows": 0, "kf": fk, "need": max(8, min(ALIGN_ROWS, span // fk // 3)),
                             "reach": -(-ALIGN_REACH * job.dpi // frames.DPI // fk),
                             "colour": next((c for c in (1, 2, 0) if s._only is None or s._only[0][c]), 1)}
