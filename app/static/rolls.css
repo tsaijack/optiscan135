@@ -38,6 +38,8 @@
 .film-frame img { position: absolute; max-width: none; transform: translate(-50%, -50%) rotate(-90deg); pointer-events: none; }
 #app.bw .film-frame img { filter: none; }
 .film-says { align-self: center; padding: 0 6px; font-size: 12px; color: var(--dim2); overflow-wrap: anywhere; }
+.film-kind { position: absolute; left: 12px; bottom: 14px; padding: 0 6px; border-radius: 3px; background: #000b; color: #fff; font-size: 11px; line-height: 16px; pointer-events: none; }
+.film-kind.preview { background: #f2c14e; color: #221a00; }
 .film-strip.on .film { outline: 2px solid var(--accent); }
 .film-strip.works:not(.on) .film { outline: 1px dashed var(--accent); }
 .film-strip.missing .film { background-color: #2a2420; }
