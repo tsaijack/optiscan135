@@ -95,7 +95,8 @@ const places = () => (active() ? list.row.map((p, i) => ({ number: i + 1, label:
 if (asked.length) {
   window.optiscanMany = { row: own, beyond, go, places, strips, get ready() { return ready; } };
   if (inDust) {
-    for (const [id, where] of [["mates-before", "beforebegin"], ["mates-after", "afterend"]]) box.insertAdjacentHTML(where, `<div id="${id}" class="mates"></div>`);
+    box.insertAdjacentHTML("beforebegin", '<div id="mates-before" class="mates"></div>');
+    box.insertAdjacentHTML("afterend", '<div id="mates-after" class="mates"></div>');
     for (const id of ["repair-all", "ir-read-all"]) $(id).title += ". Of the strip of this frame only: the other strips by themselves";
   } else {
     new MutationObserver((changes) => { if (changes.some((c) => [...c.addedNodes, ...c.removedNodes].some((e) => e.classList?.contains("card") || e.classList?.contains("win")))) number(); })
