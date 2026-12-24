@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 KEEP = 9  # strips held open: a roll of 7, the preview of the next and its scan. One at work is held beyond that
+MOST = 24  # and for a longer roll as many as it has, and those two, up to this: one at rest takes about 50 MB
 AWAKE = 2  # of those, how many keep the pictures of their frames in memory whatever happens: the ones asked for last
 REST = 20.0  # seconds nobody asked for a strip after which its pictures are let go (Scan.rest); they are read back from its cache
 NOTHING = "-"  # what a page says that shows no strip (after New strip)
@@ -43,6 +44,7 @@ class Desk:
         self.lock = threading.RLock()  # held while strips are put here or looked up, never while one is read or made
         self.scans: dict = {}  # folder -> scan, the one asked for longest ago first
         self.asked: dict = {}  # folder -> when it was asked for last (time.monotonic)
+        self.wanted = 0  # how many the roll a page shows takes (room)
 
     def look(self) -> None:
         """The strip opened last is among those held, however it was opened."""
@@ -50,12 +52,16 @@ class Desk:
         if scan is not None and self.scans.get(scan.dir) is not scan:
             self.hold(scan)
 
+    def room(self, strips: int) -> None:
+        """A page shows the frames of this many strips together (framelist.route): none of them has to go for another."""
+        self.wanted = min(strips + 2, MOST)
+
     def hold(self, scan) -> None:
-        """`scan` is the one open of its folder from now on. Strips beyond KEEP that nothing works on are let go."""
+        """`scan` is the one open of its folder from now on. Strips beyond KEEP, or what the roll takes, that nothing works on are let go."""
         with self.lock:
             self.scans.pop(scan.dir, None)
             self.scans[scan.dir], self.asked[scan.dir] = scan, time.monotonic()
-            over = len(self.scans) - KEEP
+            over = len(self.scans) - max(KEEP, self.wanted)
             for d in [d for d, s in self.scans.items() if s is not scan and s is not self.current()] if over > 0 else []:
                 if over > 0 and not busy(self.scans[d]):
                     self.forget(d)

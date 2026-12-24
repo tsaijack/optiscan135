@@ -20,17 +20,29 @@ Local addition (Film-scanner, 2026-12-24), not upstream. Tried with the simulate
 - **Frames of several strips in one row**: `app/framelist.py` (`GET /api/frames?strips=a,b,c`) and `static/framelist.js`. A frame is its strip and
   its number there; the number in the row, 1 to 42, is only for showing, since it moves when a strip before it is cut anew.
 
-## Several strips on the page
+## A roll in the windows
 
-`?strips=a,b,c` in the address of the page (each name percent-encoded) shows the frames of these strips together, numbered 1 to 42
-(`static/manystrips.js`). Without it nothing of this is there. The page still works on one strip at a time, that of the frame
-chosen: a click on a frame of another strip, or an arrow key past the last frame, saves everything, waits for a cut on its way and
-brings that strip in place (`optiscanStrip.swap`). So every function of the windows stays as upstream wrote it, and none can reach
-another strip. Export takes the whole row and sends a request for each strip, one after another.
+A roll chosen on the Rolls page is worked on whole: Cut, Edit, Dust and Export show the frames of all its strips in one row, numbered through. A
+strip chosen there is worked on alone, as before, and without a roll nothing of this is on the page. `rolls.js` (`row`) says which strips
+(`setRow` of `static/manystrips.js`), also when the roll changes while its row is shown: a strip joins it, leaves it or is
+deleted, or the roll is undone. The strip whose frame is worked on is never exchanged by that; one that is taken out of the roll goes on alone.
 
-Not over the whole row, but for the strip of the frame chosen: **Copy to all frames**, **Repair all**, **Read all frames**, the kind of
-film, **Start colours**, Auto crop. Dust shows its signs (repaired, infrared read) for that strip only. Files are named by the
-number on the strip, not the number in the row. An export over several strips goes on from strip to strip only while the page is open.
+- **One strip at a time underneath.** The page works on the strip of the frame chosen. A click on a frame of another strip, or an arrow key past
+  the last frame, saves everything, waits for a cut on its way and brings that strip in place (`optiscanStrip.swap`). So every
+  function of the windows stays as upstream wrote it, and none can reach another strip.
+- **The frame clicked last is the one shown.** Clicks made while a strip is on its way are kept (`swap`, `missed`); a strip that was passed over is not shown at all.
+- **Two strips for a moment.** While the next one comes, the frames in the page are still those of the one before: `optiscanShows()` (main.js) is
+  the strip of the frames there, `optiscanStrip.id` the one that comes. Pictures, numbers and boxes go by the first, and a request for a
+  frame says its strip itself. Code that asks for a frame by its number alone gets that of the wrong strip here.
+- **No number that is not sure.** After a strip whose frames nobody knows yet (never opened) the numbers are shown as "…" until it is open.
+- **Repair the roll, Read the roll** (Dust): `app/rollwork.py` does one strip after the other as the buttons do for one strip, in the program, so it goes on
+  whichever strip is looked at and when the page is loaded anew; not when the program ends. `GET /api/rolls/work` says how far it is. Stop ends it, also the
+  Stop of the strip in work.
+- **Export** sends a request for each strip, one after another, from the page; Stop ends it after the frame in work (`POST /api/export/stop`). A page loaded anew goes
+  on with the strips left (`sessionStorage`), a page that is closed does not. Files are named by the number on the strip, not the number in the row.
+- **Copy to the whole roll** (`static/rollcopy.js`) is beside "Copy to all frames", which stays of the one strip. It asks first and can be taken back.
+- Of the strip of the frame chosen only: the kind of film, **Start colours**, Auto crop.
+- For a roll of more than `KEEP` - 2 strips the program holds as many as it has (`Desk.room`), up to `MOST`. Tried with a small `KEEP`, not with so long a roll.
 
 ## Memory and time
 

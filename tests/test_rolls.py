@@ -255,9 +255,9 @@ class Page(unittest.TestCase):
         self.assertIn("await window.optiscanEnter?.(tab);\n  if (mine === asked && !optiscanStrip.turn(tab, now)) show(tab);", tabs)
         open_ = js[js.index("async function openStrip("):]
         open_ = open_[:open_.index("\n}\n")]
-        self.assertIn("await optiscanStrip.swap(name, frame)", open_)  # it saves first, and stays when that fails (test_several_strips.py)
+        self.assertIn("await optiscanStrip.swap(name, frame, aside)", open_)  # it saves first, and stays when that fails (test_several_strips.py)
         self.assertNotIn("/api/open", open_)
-        self.assertIn("if (!ok && rows.has(open)) choose({ strip: open });", open_)  # the bar names the strip that is worked on, not the one refused
+        self.assertIn("else if (rows.has(open)) choose({ strip: open });", open_)  # the bar names the strip that is worked on, not the one refused
 
     def test_a_finished_scan_takes_nobody_away_and_waits_for_the_scan_window(self):
         self.assertIn('window.optiscanAway = () => rolls.length > 0 && !app.classList.contains("tab-scan");', self.text("rolls.js"))  # without a roll all is as it was
@@ -265,9 +265,10 @@ class Page(unittest.TestCase):
         self.assertIn("waiting = fresh && !!window.optiscanAway?.();\n  const opening = fresh && !waiting;", js)
         self.assertIn("if (waiting && optiscanStrip.made(", js)  # while a strip is edited the bar at the top tells of it (strip.js)
 
-    def test_there_is_one_place_for_the_whole_roll(self):
+    def test_there_is_one_place_that_says_what_the_windows_work_on(self):
         js = self.text("rolls.js")
-        self.assertEqual((js.count("THE WHOLE ROLL GOES HERE"), js.count("function worksOn()")), (1, 1))
+        self.assertEqual((js.count("setRow("), js.count("function worksOn()")), (1, 1))
+        self.assertIn("setRow(roll ? roll.strips : [], roll?.name);", js)  # a strip alone, or no roll: no row (manystrips.js)
 
     def test_the_large_views_are_those_of_cut_and_scan(self):
         self.assertIn('app.matches(".tab-cut, .tab-rolls.rolls-frame")', self.text("cutview.js"))

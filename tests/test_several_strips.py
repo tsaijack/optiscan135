@@ -398,12 +398,12 @@ globalThis.fetch = async (u, init) => {
 class Page(unittest.TestCase):
     A, B, P = ({"id": OLD, "preview": False, "label": "old"}, {"id": NEW, "preview": False, "label": "new"}, {"id": "p", "preview": True, "label": "p"})
 
-    def run_page(self, does, kept=None, answers=(), path="/", search=""):
+    def run_page(self, does, kept=None, answers=(), path="/", search="", slow_open=0):
         """strip.js in node, then `does`; {"calls", "reloads", "kept", "said"}. An answer: [method, path, status, document, again?]."""
         store = [[k if k == "optiscan-tab" else "optiscan-strip" + k, v if isinstance(v, str) else json.dumps(v)] for k, v in (kept or {}).items()]
         with tempfile.TemporaryDirectory() as t:
             js = Path(t) / "page.js"
-            js.write_text(PAGE + (STATIC / "strip.js").read_text(encoding="utf-8") + "\n(async () => { const said = [];\n" + does
+            js.write_text(PAGE.replace("const i = answers", f'if ({slow_open} && u === "/api/open") await new Promise((r) => setTimeout(r, {slow_open}));\n  const i = answers') + (STATIC / "strip.js").read_text(encoding="utf-8") + "\n(async () => { const said = [];\n" + does
                           + "\nawait new Promise((r) => setTimeout(r, 60));\nconsole.log(JSON.stringify({ calls, reloads: reloads.length, kept: Object.fromEntries(store), said })); process.exit(0); })();", encoding="utf-8")
             r = subprocess.run(["node", str(js), json.dumps(store), json.dumps([list(a) for a in answers]), path, search], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -484,6 +484,47 @@ class Page(unittest.TestCase):
         got = self.run_page(f'{listen} said.push(await optiscanStrip.swap("{NEW}", 2), told);', {"": self.A, "optiscan-tab": "edit"}, [["POST", "/api/open", 404, {"error": "no pass.raw in that scan"}]])
         self.assertEqual((got["said"], json.loads(got["kept"]["optiscan-strip"])["id"]), ([False, [["optiscan:opening", None], ["optiscan:opened", {"frame": 4}]]], OLD))
 
+    LISTEN = ("const told = []; const heard = {}; globalThis.dispatchEvent = (e) => { told.push([e.type, e.detail ?? null]); for (const f of [...(heard[e.type] || [])]) f(e); };"
+              "globalThis.CustomEvent = class { constructor(type, o) { this.type = type; this.detail = o?.detail; } }; globalThis.addEventListener = (n, f) => (heard[n] ||= []).push(f); globalThis.removeEventListener = (n, f) => { heard[n] = (heard[n] || []).filter((g) => g !== f); };"
+              "const clicked = []; globalThis.document.querySelector = (q) => ({ dataset: { n: '4' }, click: () => clicked.push(q) }); const until = (ms) => new Promise((r) => setTimeout(r, ms));")
+    C = {"id": "20261222-190000", "preview": False, "label": "third"}
+
+    def test_the_frame_clicked_last_is_the_one_shown(self):
+        """A click on a third frame while the strip of the second is on its way: at every moment of the way."""
+        b, c = [["POST", "/api/open", 200, s] for s in (self.B, self.C)]
+        ask = f'const first = optiscanStrip.swap("{NEW}", 2); WAIT; const second = optiscanStrip.swap("{self.C["id"]}", 5); said.push(await first, await second, optiscanStrip.busy, told.slice()); dispatchEvent(new CustomEvent("optiscan:frame", {{ detail: {{ frame: 5 }} }})); said.push(optiscanStrip.busy);'
+        shown = [["optiscan:opening", None], ["optiscan:opened", {"frame": 5}]]
+        for wait, slow, opens, told in (("0", "", 1, shown),  # nothing was sent yet: the strip between is not opened at all
+                                        ("await until(20)", "globalThis.optiscanSave = async () => { await until(40); return true; };", 1, shown),  # while the change is being saved
+                                        ("await until(15)", "", 2, shown)):  # while the program opens the strip between: it is not shown
+            js = self.LISTEN + slow + ask.replace("WAIT", wait)
+            got = self.run_page(js, {"": self.A, "-edit": self.A, "optiscan-tab": "edit"}, [b, c] if opens == 2 else [c], slow_open=30 if opens == 2 else 0)
+            self.assertEqual(got["said"], [None, True, True, told, False], wait)  # it is over once the frame is in the page
+            self.assertEqual(sum(x[1] == "/api/open" for x in got["calls"]), opens)
+            self.assertEqual([json.loads(got["kept"][k])["id"] for k in ("optiscan-strip", "optiscan-strip-edit")], [self.C["id"]] * 2)
+
+    def test_a_click_back_on_the_first_strip_counts_too(self):
+        opened = [["POST", "/api/open", 200, self.B], ["POST", "/api/open", 200, self.A]]
+        got = self.run_page(self.LISTEN + f'const first = optiscanStrip.swap("{NEW}", 2); await until(20); said.push(await optiscanStrip.swap("{OLD}", 3), await first, told.at(-1));',
+                            {"": self.A, "-edit": self.A, "optiscan-tab": "edit"}, opened, slow_open=30)
+        self.assertEqual((got["said"], json.loads(got["kept"]["optiscan-strip"])["id"]), ([True, None, ["optiscan:opened", {"frame": 3}]], OLD))
+
+    def test_the_dust_page_is_loaded_once_for_the_strip_shown_at_the_end(self):
+        opened = [["POST", "/api/open", 200, self.B], ["POST", "/api/open", 200, self.C]]
+        js = self.LISTEN + f'await optiscanStrip.swap("{NEW}", 2); await optiscanStrip.swap("{self.C["id"]}", 5); dispatchEvent(new CustomEvent("optiscan:frame", {{ detail: {{ frame: 5, saved: true }} }})); said.push(clicked.length); dispatchEvent(new CustomEvent("optiscan:frame", {{ detail: {{ frame: 5 }} }})); said.push(clicked.length);'
+        got = self.run_page(js + 'await optiscanStrip.swap("x", 1); sessionStorage.setItem("optiscan-tab", "edit"); dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: 1 } })); said.push(clicked.length);', {"": self.A, "optiscan-tab": "dust"}, [*opened, ["POST", "/api/open", 200, self.B]])
+        self.assertEqual(got["said"], [0, 1, 1])  # not by a save, and nobody is taken back to Dust who has left it
+
+    def test_the_next_strip_in_the_scanner_is_found_again_after_the_roll_was_worked_on(self):
+        for aside, kept in (("true", "p"), ("false", None)):  # with a strip alone chosen all is as it was
+            got = self.run_page(self.LISTEN + f'said.push(await optiscanStrip.swap("{OLD}", 1, {aside}));', {"": self.P, "optiscan-tab": "scan"}, [["POST", "/api/open", 200, self.A]])
+            self.assertEqual((got["said"], (json.loads(got["kept"].get("optiscan-strip-scanner", "null")) or {}).get("id")), ([True], kept))
+
+    def test_no_frame_of_another_strip_is_given_for_one_that_is_gone(self):
+        js = self.LISTEN + 'const r = await fetch("/api/frame/3/density?level=2"); said.push(r.status, told, optiscanStrip.id ?? null); await fetch("/api/scan"); said.push(optiscanStrip.id);'
+        got = self.run_page(js, {"": self.A}, [["GET", "/api/frame", 409, {"closed": OLD}, True], ["POST", "/api/open", 404, {}, True], ["GET", "/api/scan", 200, self.B]])
+        self.assertEqual(got["said"], [409, [["optiscan:opened", {"frame": 1}]], None, NEW])  # the page reads all of the strip there is instead
+
     def test_a_strip_held_beside_leaves_the_page_with_its_own(self):
         got = self.run_page(f'said.push(await optiscanStrip.hold("{NEW}"), optiscanStrip.id);', {"": self.A}, [["POST", "/api/open", 200, self.B], ["GET", "/api/scan", 200, {"ready": True}]])
         self.assertEqual((got["said"], json.loads(got["calls"][0][2])), ([True, OLD], {"name": NEW, "beside": True}))
@@ -504,16 +545,17 @@ class Row(Several):
     @unittest.skipIf(shutil.which("node") is None, "node is not installed")
     def test_the_page_has_the_same_row(self):
         strips = [("a", 6), ("b", 0), ("c,\u00e9 1", 3), ("d", None), ("e", 6)]
-        js = f"""import {{ frameList, stripsAsked }} from {json.dumps((STATIC / 'framelist.js').as_uri())};
+        js = f"""import {{ frameList }} from {json.dumps((STATIC / 'framelist.js').as_uri())};
             const strips = {json.dumps([{"id": s, "frames": None if n is None else [k + 2 for k in range(n)]} for s, n in strips])}, l = frameList(strips);
             console.log(JSON.stringify([l.row.map((p) => [p.strip, p.number]), l.row.map((p) => l.of(p.strip, p.number)), l.of("b", 1), l.at(0), l.at(16), l.at(7).label,
-              stripsAsked("?x=1&strips=" + strips.map((s) => encodeURIComponent(s.id)).join(",") + ",a&check"), stripsAsked("?check"), stripsAsked("")]));"""
+              [1, 9, 10, 15].map(l.text), frameList(strips.filter((s) => s.frames)).text(15)]));"""
         r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
-        row, back, none, before, after, label, asked, no, empty = json.loads(r.stdout)
+        row, back, none, before, after, label, text, all_known = json.loads(r.stdout)
         self.assertEqual([tuple(p) for p in row], framelist.row(strips))
         self.assertEqual(back, list(range(1, 16)))
-        self.assertEqual((none, before, after, label, asked, no, empty), (0, None, None, 2, [s for s, _ in strips], [], []))
+        self.assertEqual((none, before, after, label), (0, None, None, 2))
+        self.assertEqual((text, all_known), (["1", "9", "\u2026", "\u2026"], "15"))  # no number is told that may be another one once strip d is open
 
     def test_the_frames_are_told_before_a_strip_is_open(self):
         self.make(NEW)
@@ -589,11 +631,11 @@ class Sources(unittest.TestCase):
 
     def test_without_several_strips_asked_for_nothing_is_added(self):
         many = (STATIC / "manystrips.js").read_text(encoding="utf-8")
-        self.assertIn("if (asked.length) {\n  window.optiscanMany =", many)
-        self.assertIn("!asked.length ? Promise.resolve()", many)
-        for name in ("main.js", "export.js", "dust.html"):  # and the windows ask for it with a way out
+        self.assertIn("if (asked.length) { window.optiscanMany = many; watch(); } else delete window.optiscanMany;", many)
+        self.assertIn("if (start.strips?.length) {", many)
+        for name in ("main.js", "export.js", "dust.html", "rollwork.js", "rollcopy.js"):  # and the windows ask for it with a way out
             for use in re.findall(r"optiscanMany.", (STATIC / name).read_text(encoding="utf-8")):
-                self.assertIn(use[-1], "? ", name)
+                self.assertIn(use[-1], "? )", name)
 
     def test_an_export_of_the_edit_window_is_of_the_strip_shown_there(self):
         js = (STATIC / "export.js").read_text(encoding="utf-8")
