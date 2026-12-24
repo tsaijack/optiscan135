@@ -813,6 +813,10 @@ class HygieneTests(unittest.TestCase):
                         missing.append((name, i))
         self.assertEqual(sorted(set(missing)), [])
 
+    def test_the_canvas_of_edit_follows_its_own_size(self):
+        """Loaded anew with Edit in front, the canvas grew after its size was read (705 lines for 942) and the picture stayed squashed."""
+        self.assertRegex(SCRIPTS["main.js"], r"new ResizeObserver\(.*sized\(\).*\)\.observe\(canvas\)")
+
     def test_what_the_cut_table_keeps_between_starts_is_kept_by_the_server(self):
         """The application serves the page from another port at every start and the browser keeps localStorage per
         address (prefs.js), so the Trim of Auto crop and the mark of the last Auto crop go through prefs.js."""

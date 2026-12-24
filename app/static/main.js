@@ -554,14 +554,18 @@ function buildControls() {
   buildCanvasInput();
   buildKeys();
   window.addEventListener("blur", () => { held = null; setBefore(false); });
-  window.addEventListener("resize", () => {  // tabs.js sends it too, when a window of the editor is shown
+  const sized = () => {
     resize();
     if (hidden()) { state.scene = ""; return; }  // shown again: no fade from the picture of before
     updateNavigator();
     detailView.request();
     if (state.scan?.ready && !textures.get(state.frame)?.tex) bring(state.frame).catch((e) => { $("message").textContent = String(e); });
     else requestRedraw();
-  });
+  };
+  window.addEventListener("resize", sized);  // tabs.js sends it too, when a window of the editor is shown
+  // When the page is loaded anew with Edit in front, the canvas grows after the first look at its size, and no window changed: the picture
+  // stayed squashed until one did. Local addition.
+  new ResizeObserver(() => { if (canvas.clientWidth && canvas.clientHeight && renderer) sized(); }).observe(canvas);
 }
 
 // The keys, each an action the settings window lists and the person can move to another key or switch off.
