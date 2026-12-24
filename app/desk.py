@@ -62,8 +62,9 @@ class Desk:
                     over -= 1
             self.tidy()
 
-    def find(self, on: str):
-        """The strip the page calls `on` (Scan.id); Closed when it is not open."""
+    def find(self, on: str, wanted: bool = True):
+        """The strip the page calls `on` (Scan.id); Closed when it is not open. `wanted`: False for a question that is asked of
+        every strip of a roll again and again, and needs none of its pictures: it may go to rest all the same."""
         with self.lock:
             self.look()
             found = next((s for s in self.scans.values() if s.id == on), None)
@@ -72,8 +73,9 @@ class Desk:
                 found = named[0] if len(named) == 1 else None
             if found is None:
                 raise Closed(on)
-            self.scans[found.dir] = self.scans.pop(found.dir)  # asked for last
-            self.asked[found.dir] = time.monotonic()
+            if wanted:
+                self.scans[found.dir] = self.scans.pop(found.dir)  # asked for last
+                self.asked[found.dir] = time.monotonic()
             self.tidy()
             return found
 

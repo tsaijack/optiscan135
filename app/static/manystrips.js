@@ -9,6 +9,7 @@ import { frameList, stripsAsked } from "./framelist.js";
 
 const inDust = location.pathname.endsWith("dust.html"), page = inDust ? parent : window;
 const asked = stripsAsked(page.location.search), $ = (id) => document.getElementById(id);
+const ROW = "optiscan-row";  // sessionStorage: the strips asked for last
 const stamp = {};  // strip -> the version of its small pictures: another one once it was edited
 let list = frameList([]), box = $(inDust ? "cards" : "filmstrip");
 
@@ -106,7 +107,10 @@ if (asked.length) {
 const ready = !asked.length ? Promise.resolve() : (async () => {
   await read();
   draw();
-  if (!inDust && list.length && !active() && (sessionStorage.getItem("optiscan-tab") || "scan") !== "scan") await go(list.at(1));
+  if (!inDust && sessionStorage.getItem(ROW) !== asked.join()) {  // these strips were only just asked for: their first frame. Not when a page is loaded anew that shows another strip by now
+    sessionStorage.setItem(ROW, asked.join());
+    if (list.length && !active() && (sessionStorage.getItem("optiscan-tab") || "scan") !== "scan") await go(list.at(1));
+  }
   const unknown = list.strips.some((s) => !s.frames);
   for (const s of list.strips) {  // one after another: opening takes memory and the processor
     if (s.missing) continue;

@@ -786,8 +786,10 @@ function buildCanvasInput() {
 
 // ---------- strip and filmstrip ----------
 // The number on the film of frame n of the scan (its window): a scan of frames 2, 3 and 5 shows 2, 3, 5, not 1, 2, 3.
-const label = (n) => window.optiscanMany?.row(+n) ?? state.scan?.frames?.find((f) => f.number === +n)?.label ?? n;
+const onStrip = (n) => state.scan?.frames?.find((f) => f.number === +n)?.label ?? n;
+const label = (n) => window.optiscanMany?.row(+n) ?? onStrip(n);  // of several strips in one row: the number there (manystrips.js)
 window.optiscanLabel = label;
+window.optiscanLabelOnStrip = onStrip;  // for the Scan window, whose frames are those of one holder
 // `from`: the frames before this one have their cards (a scan still being opened gives its frames one after another).
 // The picture of the strip and the boxes on it come when the scan is whole: the strip is made of all its frames.
 function buildStrips(from = 0) {

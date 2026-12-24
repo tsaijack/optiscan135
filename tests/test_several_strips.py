@@ -324,6 +324,9 @@ class Held(Several):
             with old.export_lock:
                 server.Handler.desk.tidy()
             rest.assert_not_called()
+            self.ask("GET", f"/api/dust/states?scan={OLD}")  # the signs of a whole roll are asked for after every save
+            rest.assert_called_once()
+            self.ask("GET", f"/api/frame/1/thumb.jpg?scan={OLD}")
             server.Handler.desk.tidy()
             rest.assert_called_once()
 
