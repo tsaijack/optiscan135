@@ -36,6 +36,7 @@ import desktop  # noqa: E402  (app/desktop.py)
 import dust  # noqa: E402  (app/dust.py)
 import handover  # noqa: E402  (app/handover.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
+import rolls  # noqa: E402  (app/rolls.py)
 import scanner  # noqa: E402  (app/scanner.py)
 import simulated  # noqa: E402  (app/simulated.py)
 import strips  # noqa: E402  (app/strips.py)
@@ -186,6 +187,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.scanner_route(method, parts[2:], query)
         if parts[1:2] == ["strips"]:  # the strips scanned before, and a holder that swung (app/strips.py)
             return strips.route(self, method, parts[2:], query, self.scan, scanner.SCANS, lambda: scan_list(scanner.SCANS)[0], self.recut)
+        if parts[1:2] == ["rolls"]:  # which strips belong together (app/rolls.py)
+            return rolls.route(self, method, parts[2:], query, scanner.SCANS, lambda: scan_list(scanner.SCANS)[0])
         if parts[1:] == ["raw", "crop.jpg"] and method == "GET":
             return self.raw_crop(query)
         if parts[1:2] == ["dust"]:
@@ -222,6 +225,7 @@ class Handler(BaseHTTPRequestHandler):
         status, doc = delete_project(self.scan.dir if self.scan is not None else None, self.body().get("confirm"), scanner.SCANS,
                                      Handler.station.snapshot().get("busy"))
         if status == 200:
+            rolls.forget(scanner.SCANS, doc["deleted"])
             Handler.scan = Handler.early = None
             Handler.station.new_strip()
         return self.json(doc, status)
@@ -963,6 +967,7 @@ def editor(station, port: int = 0) -> Server:
     moves.select = moves.DEFAULT  # fast holder moves in eighth steps, as the commands make them
     moves.percent = moves.FAST_PERCENT  # and at the commands' top speed (before 2026-12-11 the app's were at the vendor's 80 %)
     station.on_lines_in = lines_in
+    station.on_job_done = rolls.Joining(station)  # a finished scan joins its roll
     station.awake = desktop.Awake().keep
     station.note = support.note  # every message of the station into the log file
     Handler.station = station

@@ -120,6 +120,7 @@ def _to_bin(handler, folder: Path, reopen) -> bool:
     """One folder into the Recycle Bin: whether it was the strip open, which is closed first (Windows moves no folder with a
     file open in it) and opened again when it could not go. recycle.Refused says why it did not."""
     import dust
+    import rolls
     scan = handler.scan if handler.scan is not None and handler.scan.dir == folder else None
     if scan is not None and scan.ready:
         scan.settled()
@@ -135,6 +136,7 @@ def _to_bin(handler, folder: Path, reopen) -> bool:
                 reopen(scan)
         raise
     handler.station.forget(folder)
+    rolls.forget(folder.parent, folder.name)
     return scan is not None
 
 
