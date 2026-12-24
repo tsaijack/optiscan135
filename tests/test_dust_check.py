@@ -93,6 +93,11 @@ class Repaired(unittest.TestCase):
         got = self.run_page("told_.push(!!picture, redraw_()[0]); await rest_(500); told_.push(!!picture, redraw_()[0]);", "slow_ = 400; store_['optiscan-dust-look'] = 'on';\n")
         self.assertEqual(got, [False, "repaired", True, "repaired"])
 
+    def test_a_repaired_frame_still_on_its_way_is_not_called_unrepaired(self):
+        got = self.run_page("told_.push($('badge').textContent); press_('w'); told_.push(mode, note); await rest_(400); told_.push($('badge').textContent, redraw_()[0]);",
+                            "Image.prototype.decode = async function () { if (/repaired/.test(this.src)) await new Promise(f => setTimeout(f, 300)); }; store_['optiscan-dust-look'] = 'on';\n")
+        self.assertEqual(got, ["Frame 1 · opening the repaired frame…", "repaired", "", "Frame 1 · AFTER the repair", "repaired"])
+
     def test_nothing_repaired_nothing_shown(self):
         got = self.run_page("press_('w'); told_.push(mode, note);", "location.hash = '#frame=2';\n")
         self.assertEqual(got, ["whole", "Nothing is repaired in this frame yet: press Repair."])

@@ -223,7 +223,8 @@ const same = (a, b) => a.every((v, i) => v == b[i]), piecewise = () => mode == '
 function piece() { const p = pieces(); return !piecewise() || !p.length ? null : p[Math.min(ti, p.length - 1)]; }
 function showPiece() { const b = piece(); if (b) fitBox(b, .97); else draw(); }
 function verdict(b) { const v = review.find(v => same(v.box, b)); return v ? v.verdict : null; }
-function setMode(m) { if ((m == 'check' || m == 'repaired') && !repaired) { note = 'Nothing is repaired in this frame yet: press Repair.'; draw(); return; }
+const coming = () => !repaired && (!!repairedInfo || !!info.repaired?.includes(frame));  // it is repaired, and the picture of that is on its way
+function setMode(m) { if (!repaired && (m == 'check' || m == 'repaired' && !coming())) { note = 'Nothing is repaired in this frame yet: press Repair.'; draw(); return; }
   const from = piecewise() ? mode : 'whole', there = from == mode; mode = m; note = ''; looked(m == 'repaired' ? 'on' : ''); if (m == 'repaired' && irView) setView(false); app.className = 'v-' + m;
   if (m == 'mark' && from == 'whole') { const p = pieces(), first = p.findIndex(b => !checked.some(k => same(k, b))); ti = first < 0 ? 0 : first; }
   if (m == 'check' && from == 'whole') { const p = pieces(), first = p.findIndex(b => marked(b) && !verdict(b)); ti = first < 0 ? Math.max(0, p.findIndex(marked)) : first; }
@@ -291,7 +292,7 @@ function draw() {
     g.strokeStyle = erasing() ? '#fff' : a ? '#4cd964' : `rgb(${COLOUR[kind]})`; g.stroke(); }
   const n = { dust: 0, scratch: 0 }; shownMarks().forEach(m => n[m.kind]++);
   const fresh = repairedInfo ? marks.length - repairedInfo.marks : marks.length;
-  $('badge').textContent = `Frame ${lab(frame)}` + (b ? ` · piece ${at} of ${p.length}` : '') + (inIr ? ' · INFRARED: dust is dark' : look && !repaired ? (marks.length ? ' · not repaired yet' : ' · nothing is marked: not repaired') : mode == 'check' || look ? (aDown ? ' · BEFORE the repair' : ' · AFTER the repair') + (b && !marked(b) ? ' · nothing was marked here' : '')
+  $('badge').textContent = `Frame ${lab(frame)}` + (b ? ` · piece ${at} of ${p.length}` : '') + (inIr ? ' · INFRARED: dust is dark' : look && !repaired ? coming() ? ' · opening the repaired frame…' : (marks.length ? ' · not repaired yet' : ' · nothing is marked: not repaired') : mode == 'check' || look ? (aDown ? ' · BEFORE the repair' : ' · AFTER the repair') + (b && !marked(b) ? ' · nothing was marked here' : '')
     : picture ? ' · as it is developed now' : failed ? '' : ' · a quick picture: the frame is being developed…');
   $('state').textContent = (note ? note + '   ' : '') + (picture || failed ? '' : 'Marking starts when the developed frame is there.   ') + `${n.dust} dust, ${n.scratch} ${n.scratch == 1 ? 'scratch' : 'scratches'} · ${Math.round(zoom / devicePixelRatio * 100)} %` + (saving ? ' · saving…' : '');
   const ir = shownMarks().filter(m => m.ir).length; aboutInfrared(inIr);
