@@ -106,7 +106,7 @@ const move = async (names, roll, before = null) => { marked.clear(); await chang
 
 // ---------- a strip opened, in place: the page stays as it is and takes the frames of it ----------
 async function openStrip(name, frame = 1, aside = false) {
-  if (open === name && !optiscanStrip.busy) return true;
+  if (open === name && !optiscanStrip.busy && window.optiscanShows?.() === name) return true;
   // strip.js: what was changed on the strip shown is with the server first, or that strip stays; then this one takes its place
   const ok = await optiscanStrip.swap(name, frame, aside);
   if (ok === null) return false;  // another was asked for since: that one is told of there

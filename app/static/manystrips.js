@@ -123,7 +123,7 @@ async function go(p) {
   $("strip-img").addEventListener("load", () => document.querySelector(".cut-box.on")?.scrollIntoView({ block: "center" }), { once: true });  // the cut table on the frame chosen
   return optiscanStrip.swap(p.strip, p.number);
 }
-/** A click on frame `n` of `strip`, whose frames are still in the page while another strip comes: true when it brings that one back. */
+/** A click on frame `n` of `strip`, whose frames the page has, while a strip is on its way, this one or another: true when it is asked for now. */
 function missed(strip, n) {
   if (!strip || !list.of(strip, n) || (!page.optiscanStrip.busy && page.optiscanStrip.id === strip)) return false;
   go({ strip, number: +n });

@@ -40,13 +40,14 @@ function show(tab) {
       const on = document.querySelector("#filmstrip .card.on");  // its data-n is the number of the frame in the scan; the text is the number on the film
       const stays = dust.contentWindow?.optiscanStrip?.id === optiscanStrip.id && await dust.contentWindow?.dustShown?.(on ? parseInt(on.dataset.n, 10) || 1 : 1).catch(() => false);
       if (now !== "dust") return;
-      if (stays) { dust.contentWindow.focus(); return; }
+      if (stays) { optiscanStrip.arrived(); dust.contentWindow.focus(); return; }
       await dust.contentWindow?.optiscanSettled?.();  // a mark made this moment is with the server before its page goes
       if (now !== "dust") return;
       dust.src = `dust.html?${Date.now()}&scan=${encodeURIComponent(optiscanStrip.id || "")}#frame=${on ? parseInt(on.dataset.n, 10) || 1 : 1}`;
-      dust.onload = () => { if (now === "dust") dust.contentWindow.focus(); };
+      dust.onload = () => { optiscanStrip.arrived(); if (now === "dust") dust.contentWindow.focus(); };
     });
   } else {
+    optiscanStrip.arrived();
     window.focus();
     stripPicture();
     window.dispatchEvent(new Event("resize"));  // the picture area was hidden: it is measured again

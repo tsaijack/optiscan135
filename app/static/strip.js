@@ -103,6 +103,8 @@
   // next one, in the scanner: the Scan window brings it back.
   const UNSAVED = "Not saved yet: the program did not take the last change. Try again.";
   let last = null, bringing = null, going = false;
+  let arriving = 0;  // 2: the strip is open and its frames are not in the page yet; 1: they are, and the Dust page is not there yet. Till then a click is asked of `swap`
+  const arrived = () => { if (arriving === 1) arriving = 0; };  // tabs.js: Dust is shown, or left
   function swap(id, frame, aside = false) {
     if (going) return Promise.resolve(false);
     const mineOne = last = { id, frame, aside };
@@ -133,10 +135,13 @@
         const come = (e) => {  // its first frame is shown: the Dust page is loaded for it
           if (e.detail?.saved) return;
           window.removeEventListener("optiscan:frame", come);
-          if (to === last && tab() === "dust") document.querySelector('#tabs [data-tab="dust"]').click();
+          if (to !== last) return;
+          arriving = tab() === "dust" ? 1 : 0;
+          if (arriving) document.querySelector('#tabs [data-tab="dust"]').click();
         };
         window.addEventListener("optiscan:frame", come);
         apart = false;
+        arriving = 2;
         was = to.frame;
         tell("optiscan:opened", { frame: to.frame });
       } while (to !== last);
@@ -237,5 +242,5 @@
     return !!r?.ok;
   }
 
-  window.optiscanStrip = { swap, hold, url, turn, made, missed, settle, get id() { return mine?.id; }, get why() { return why; }, get busy() { return !!bringing; }, get settling() { return bringing; } };
+  window.optiscanStrip = { swap, hold, url, turn, made, missed, settle, get id() { return mine?.id; }, get why() { return why; }, arrived, get busy() { return !!bringing || arriving > 0; }, get settling() { return bringing; } };
 })();

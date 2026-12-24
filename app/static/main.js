@@ -326,7 +326,7 @@ function loadFrame(n, on = state.scan?.id) {  // on: the strip, whichever comes 
 }
 
 // A click on a frame. While another strip is on its way into the page the click is kept, and that frame is shown then (manystrips.js).
-const pick = (n) => (between ? window.optiscanMany?.missed(state.scan?.id, n) : show(n));
+const pick = (n) => ((between || optiscanStrip.busy) && window.optiscanMany?.missed(state.scan?.id, n)) || (between ? undefined : show(n));
 window.optiscanShows = () => state.scan?.id;  // the strip whose frames the page has now; optiscanStrip.id is ahead of it while another one comes
 async function show(n) {
   if (between) return;
@@ -933,7 +933,8 @@ async function takeTurn(n, mine) {
 // The line at the top that says the page is at work: while a scan is read into the page, and when the page loads anew.
 const busy = (text) => { $("busy").textContent = text; $("busy").hidden = !text; };
 window.addEventListener("optiscan:opened", (e) => { busy("Loading the scan…"); openScan(e.detail?.frame).catch((e) => { console.error(e); location.reload(); }).finally(() => busy("")); });
-window.addEventListener("optiscan:opening", () => { busy("Loading the scan…"); apart(true); });  // the server is about to open another one
+// The server is about to open another one. An opening still at work ends here: it would show its strip, and take corrections for it, that go with the next.
+window.addEventListener("optiscan:opening", () => { opening += 1; busy("Loading the scan…"); apart(true); });
 window.addEventListener("beforeunload", () => busy("Loading…"));
 window.addEventListener("optiscan:row", () => { if (state.scan?.ready && !between) updateUi(); });  // the frames have other numbers (manystrips.js)
 
