@@ -85,6 +85,8 @@ changed and takes the others from there, value for value.
 GET outline/N.G.json is where the repair of frame N replaced something, as lines around it that keep G pixels away
 (`outline`; local addition): the page draws them over the repaired frame, and they never lie on a replaced pixel.
 
+"Restore mould threads" (local addition): app/mouldwork.py, "mould" and "spared" of a record.
+
 "Repair all" (POST repair; local addition) is one job for the folder: every frame in its order, its infrared read
 first where that was never done ("read" of its batch says where), and what is repaired as it is marked now passed over (`repair_all`). `job` then
 has "batch" (BATCH) beside what it says of the frame it is at. "Stop" (POST stop; local addition) ends the repair of
@@ -109,6 +111,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import mend  # local addition
+import mouldwork  # local addition
 import scanner
 from optiscan import atomic, frames, tiff
 from optiscan.picture import develop, infrared, irmarks, negative
@@ -384,7 +387,7 @@ def has_depth(m: dict) -> bool:
 
 def marked_in(entry: dict) -> bool:
     """Whether a record holds anything a person did."""
-    return bool(entry.get("marks") or entry.get("checked") or entry.get("review"))
+    return bool(entry.get("marks") or entry.get("checked") or entry.get("review") or entry.get("spared"))
 
 
 def inside(window, outer) -> bool:
@@ -407,7 +410,7 @@ def kept_of(entry: dict) -> dict:
     looking its marks were found. Local addition."""
     found = entry.get("infrared") if isinstance(entry.get("infrared"), dict) else {}
     own = {k: found[k] for k in ("level", "grow") if found.get(k) is not None}
-    return {**({"infrared": {"window": None, **own}} if own else {}), "infrared_version": entry.get("infrared_version", 0)}
+    return {**({"infrared": {"window": None, **own}} if own else {}), **({"mould": entry["mould"]} if "mould" in entry else {}), "infrared_version": entry.get("infrared_version", 0)}
 
 
 def parted(points: list, within) -> tuple[list, list]:
@@ -606,6 +609,11 @@ class Marks:
                     entry["infrared_version"] = min(entry.get("infrared_version", own["infrared_version"]), own["infrared_version"])
                 if "infrared" in own:
                     entry.setdefault("infrared", own["infrared"])
+                if "mould" in own:
+                    entry.setdefault("mould", own["mould"])
+                spared = [{**m, "points": [[round(a, 1) for a in point(x, y)] for x, y in run]} for m in e.get("spared", []) for run in parted(m["points"], within)[0]]
+                if spared:
+                    entry["spared"] = entry.get("spared", []) + spared
                 for b in [b for b in checked if within(b[0], b[1]) and within(b[2] - 1, b[3] - 1)]:
                     (xa, ya), (xb, yb) = point(b[0], b[1]), point(b[2], b[3])
                     entry.setdefault("checked", []).append([round(min(xa, xb)), round(min(ya, yb)), round(max(xa, xb)), round(max(ya, yb))])
@@ -725,7 +733,7 @@ class Marks:
             with np.load(files[2]) as kept:
                 if str(kept["key"]) != sign(old):
                     return  # a patch of other marks
-                patch = {k: kept[k] for k in ("rows", "cols", "words")}
+                patch = {k: kept[k] for k in ("rows", "cols", "words", "painted") if k in kept}
             path = c / f"patch-{n}.npz"
             with atomic.writing(path) as f:
                 np.savez(f, key=np.array(sign(key)), **patch)
@@ -774,8 +782,8 @@ class Marks:
         return self.data["frames"].get(str(n), {})
 
     def marked(self, n: int) -> bool:
-        """Whether anything is marked in frame n for a repair. Reads no file."""
-        return bool(self.entry(n).get("marks"))
+        """Whether anything is marked in frame n for a repair, or its mould is to be taken out. Reads no pass."""
+        return bool(self.entry(n).get("marks")) or mouldwork.on(self, n)
 
     def fit(self, n: int, s: dict | None = None) -> None:
         """Brings the record of frame n to the frame as it is developed now. Turned or seen from the other side of
@@ -807,7 +815,7 @@ class Marks:
                     (xa, ya), (xb, yb) = point(b[0], b[1]), point(b[2], b[3])
                     return [round(min(xa, xb)), round(min(ya, yb)), round(max(xa, xb)), round(max(ya, yb))]
 
-                for m in entry.get("marks", []):
+                for m in entry.get("marks", []) + entry.get("spared", []):
                     m["points"] = [[round(v, 1) for v in point(x, y)] for x, y in m["points"]]
                 if "checked" in entry:
                     entry["checked"] = [box(b) for b in entry["checked"]]
@@ -880,13 +888,14 @@ class Marks:
             note = {}
         note["infrared_read"] = self.infrared_read(n, s)  # nothing is read here: the person asks for it
         if "misfit" in note:
-            return {"marks": [], "checked": [], "review": [], "repaired": None, **note}
+            return {"marks": [], "checked": [], "review": [], "repaired": None, "mould_can": mouldwork.able(self), **note}
         if self.infrared_waits(n):
             note["infrared_bw"] = True
         e = self.entry(n)
         return {"marks": e.get("marks", []), "checked": e.get("checked", []), "review": e.get("review", []),
                 "repaired": e.get("repaired") if self.is_repaired(n, s) else None, "infrared_level": self.infrared_level(n),
-                "infrared_grow": self.infrared_grow(n), "infrared_old": self.infrared_old(n), **note}
+                "infrared_grow": self.infrared_grow(n), "infrared_old": self.infrared_old(n),
+                "mould": mouldwork.setting(self, n), "spared": e.get("spared", []), "mould_can": mouldwork.able(self), **note}
 
     # ---- dust from the infrared picture of a 135i scan ----
     def infrared_map(self):
@@ -941,8 +950,8 @@ class Marks:
         """What the repair of frame n hangs on beside its marks, for the key of the patch: [] unless it goes by the pixels
         of the infrared."""
         if not irmarks.usable(self.scan.dpi, self.scan.width) or not any(has_depth(m) for m in self.entry(n).get("marks", [])) or not self.has_infrared():
-            return []
-        return [["infrared", irmarks.VERSION, self.infrared_level(n), self.infrared_grow(n)]]
+            return mouldwork.way(self, n)
+        return [["infrared", irmarks.VERSION, self.infrared_level(n), self.infrared_grow(n)], *mouldwork.way(self, n)]
 
     def infrared_mask(self, n: int, s: dict | None = None) -> np.ndarray | None:
         """The pixels of frame n, as it is developed now, that the repair replaces for the infrared marks that are left in
@@ -1142,6 +1151,7 @@ class Marks:
                 entry["checked"] = checked
             if "review" in body:
                 entry["review"] = review
+            mouldwork.put(entry, body)
             self.save()
 
     # ---- the negative of a frame, turned as the frame is now ----
@@ -1180,7 +1190,7 @@ class Marks:
     def stop(self) -> bool:
         """Stop: the running repair of the page, or its reading of the infrared, ends at its next question (`halt`). False when there is none to stop."""
         with self.lock:
-            asked = self.job["running"] and self.job["what"] in ("repair", "read")
+            asked = self.job["running"] and self.job["what"] in ("repair", "read", "mould")
             if asked:
                 self.job["stopping"] = True
             return asked
@@ -1202,6 +1212,9 @@ class Marks:
             elif what == "read":
                 self.step("infrared")
                 self.infrared_once(n, asked=True)
+            elif what == "mould":
+                self.step("mould")
+                mouldwork.look(self, n, halt=self.halt)
             else:
                 self.infrared_redo(n)
         except Stopped:
@@ -1229,7 +1242,7 @@ class Marks:
         try:
             self.fit(n, s)
             marks, key = self.patch_key(n, s)
-            if not marks:
+            if not self.marked(n):
                 return None
             with np.load(self.out / f"patch-{n}.npz") as kept:
                 if str(kept["key"]) == key:
@@ -1248,9 +1261,12 @@ class Marks:
         try:
             with np.load(self.out / f"patch-{n}.npz") as kept:
                 rows, cols = kept["rows"], kept["cols"]
+                count, painted = len(rows), kept["painted"] if "painted" in kept else None
+            if painted is not None:  # where light was given back is no place of the repair to draw a line around: the page tints it
+                rows, cols = rows[painted], cols[painted]
         except Exception:
             return None
-        if len(rows) != done.get("pixels"):
+        if count != done.get("pixels"):
             return None
         w, h = self.geometry(n, s)["size"]
         return outline(rows, cols, (h, w), gap)
@@ -1308,7 +1324,7 @@ class Marks:
             halt and halt()
             self.fit(n, s)
             marks, key = self.patch_key(n, s)
-            if not marks:
+            if not self.marked(n):
                 return None
             path = self.out / f"patch-{n}.npz"
             try:
@@ -1321,20 +1337,23 @@ class Marks:
             fill, keep = self.fill or lama(), None
             if self.fill is None if self.remember is None else self.remember:
                 fill, keep = self.remembered(n, fill)
-            picture = frame().astype(np.float32)
-            picture /= 65535
+            words = frame()
             halt and halt()
             step and step("mending")
             while True:
-                also = self.infrared_mask(n, s)
+                laid = mouldwork.laid(self, n, s, step, halt)  # its threads taken out, and what is left for the model
+                step and laid and step("mending")
+                also = laid[1] if laid else self.infrared_mask(n, s)
                 with self.lock:
                     marks_by_hand = [m for m in self.entry(n).get("marks", []) if not has_depth(m)]
                 now, sign = self.patch_key(n, s)
-                if not now:
+                if not self.marked(n):
                     return None
                 if sign == key:
                     break
                 marks, key = now, sign  # marked on meanwhile: the patch is of the marks it is made from, and its key says which
+            picture = (laid[0] if laid else words).astype(np.float32)
+            picture /= 65535
             if halt:
                 told = progress
 
@@ -1351,12 +1370,13 @@ class Marks:
                 keep and keep(True)
                 raise
             keep and keep()
-            rows, cols = np.nonzero(mask)
+            rows, cols = np.nonzero(mask | (laid[0] != words).any(axis=-1) if laid else mask)
+            painted = {"painted": mask[rows, cols]} if laid else {}
             words = np.round(np.clip(picture[rows, cols], 0, 1) * 65535).astype("<u2")
             del picture
             self.out.mkdir(exist_ok=True)
             with atomic.writing(path) as f:
-                np.savez(f, key=np.array(key), rows=rows.astype(np.int32), cols=cols.astype(np.int32), words=words)
+                np.savez(f, key=np.array(key), rows=rows.astype(np.int32), cols=cols.astype(np.int32), words=words, **painted)
             return {"rows": rows, "cols": cols, "words": words, "marks": len(marks), "made": True}
 
     def mend(self, n: int, s: dict, words: np.ndarray, space: str | None, frame, progress=None) -> bool:
@@ -1416,7 +1436,7 @@ class Marks:
             same()
             entry = self.data["frames"].setdefault(str(n), {})
             entry["repaired"] = {"marks": p["marks"], "pixels": int(len(p["rows"])), "frame": self.scan.frame_key(n, s),
-                                 **({"grow": self.infrared_grow(n)} if self.infrared_way(n) else {})}
+                                 **({"mould": mouldwork.setting(self, n)["strength"]} if mouldwork.on(self, n) else {"grow": self.infrared_grow(n)} if self.infrared_way(n) else {})}
             entry["review"] = [v for v in entry.get("review", []) if v["verdict"] == "good"]  # what was bad is to be looked at again
             self.save()
 
@@ -1588,6 +1608,8 @@ def route(h, method: str, parts: list, scan) -> None:
             return h.json({"error": "no such outline"}, 404)
         lines = m.repaired_outline(n, int(gap))
         return h.json({"lines": lines}) if lines is not None else h.json({"error": "not repaired yet"}, 404)
+    if mouldwork.route(h, m, n, method, what, parts[1].split(".")[1:]):  # local addition
+        return None
     if what in ("infrared-places", "infrared-picture", "infrared-mask") and method == "GET":  # local addition: irmarks.py
         if not m.has_infrared() or not irmarks.usable(scan.dpi, scan.width):
             return h.json({"error": "no infrared picture to look at"}, 404)
@@ -1630,7 +1652,7 @@ def route(h, method: str, parts: list, scan) -> None:
             m.fit(n)
         except Misfit as e:
             return h.json({"error": str(e)}, 409)
-        if not m.entry(n).get("marks"):
+        if not m.marked(n):
             return h.json({"error": "nothing is marked in this frame"}, 400)
         if not m.start("repair", n):
             return h.json({"error": "a repair or a search is running"}, 409)

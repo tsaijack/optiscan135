@@ -266,6 +266,12 @@ and their mean probability is at least `SURE`.
 - `infrared.raw` of a scan stays when frames are added to it without infrared. The lines of those frames are 65535, clear
   film: no marks come from them.
 
+- **Restore mould threads** (local addition, `docs/mould.md`): a switch for a frame, off to begin with. On, the light that thin threads hold
+  back is given back at once in the window, and Repair paints only what is red. Strength 100 % is what was measured in the frame. Threshold
+  and Width are put away meanwhile: the infrared marks stay in the record and are not used. Erase on a place: lifted only; once more in the
+  same place: left as it is. A mark made by hand is painted as ever. In Check and Repaired the lifted threads are tinted blue, and the yellow
+  lines are around what was painted. "Use for all frames" leaves the frames that were set by hand and those whose infrared was not read.
+
 ## What the browser keeps
 
 The addresses of the small pictures (`thumb.jpg`, `strip.jpg`) carry `v`, which changes with what the picture is made

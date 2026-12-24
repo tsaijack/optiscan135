@@ -235,12 +235,13 @@ def _even(cv2, t, inside, n: int = 31, wide: int = 127) -> np.ndarray:
     return out
 
 
-def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False) -> dict:
+def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False, sharp: float | None = None) -> dict:
     """The infrared of one frame window of a scan (`data`: the pass, `ir`: infrared.raw, both as window_mask takes them):
     {"picture": the light let through, 1.0 clean film (lines x pixels of the window), "places": infrared.shapes with "d",
     "depth": per pixel ten times the "d" of the place it belongs to, 0 outside, "noise", "level", "least": percent,
     "place": see `place`}. `keep`: with "laid" too, the infrared of the window as it lies on the colour picture, one line for
-    every 1/1800 inch, before it is evened out and before the light of the dyes is taken off: 1.0 is clean film (irjpeg.py keeps it)."""
+    every 1/1800 inch, before it is evened out and before the light of the dyes is taken off: 1.0 is clean film (irjpeg.py keeps it).
+    `sharp`: with "sharp" too, "picture" evened out by so many pixels in place of SMOOTH (mould.py)."""
     cv2 = _cv2()
     l0, l1, p0, p1 = (int(v) for v in window)
     la, lb = max(0, l0 - MARGIN), min(len(data) - max(shift), len(ir), l1 + MARGIN)
@@ -276,12 +277,17 @@ def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False) -> 
     del grey
     area = _laid(cv2, area.astype(np.uint8), where, size, REACH, nearest=True, bent=bent).astype(bool)
     del raw
+    fine = cv2.GaussianBlur(t, (0, 0), sigmaX=sharp, sigmaY=max(0.6, sharp * dpi / 3600)) if sharp else None
     t = cv2.GaussianBlur(t, (0, 0), sigmaX=SMOOTH, sigmaY=max(0.6, SMOOTH * dpi / 3600))
     ones = np.ones(size[1], np.float32)
     stride = infrared._fit_stride(size)
-    coef = infrared._picture_fit(infrared._ratio(t[::stride, ::stride], ones[::stride], area[::stride, ::stride]),
-                                 np.stack([c[::stride, ::stride] for c in colours], axis=-1).reshape(-1, 3), area[::stride, ::stride])
-    t = _even(cv2, infrared._transmission(t, ones, area, colours, coef, 0, 0), area)
+
+    def cleared(t):
+        coef = infrared._picture_fit(infrared._ratio(t[::stride, ::stride], ones[::stride], area[::stride, ::stride]),
+                                     np.stack([c[::stride, ::stride] for c in colours], axis=-1).reshape(-1, 3), area[::stride, ::stride])
+        return _even(cv2, infrared._transmission(t, ones, area, colours, coef, 0, 0), area)
+    t = cleared(t)
+    fine = cleared(fine) if sharp else None
     del colours
     clean = t[::3, ::3][area[::3, ::3]]
     noise = 148.26 * float(np.median(np.abs(clean - np.median(clean)))) if len(clean) else 0.0
@@ -290,6 +296,8 @@ def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False) -> 
     cut = slice(l0 - la, l0 - la + max(0, l1 - l0)), slice(p0 - pa, p0 - pa + max(0, p1 - p0))
     if keep:
         out["laid"] = _kept(cv2, whole, where, size, REACH, bent, cut, max(1, dpi // 1800))
+    if sharp:
+        out["sharp"] = fine[cut]
     t = t[cut]
     places, depth = _places(cv2, t, low, rest)
     return {**out, "picture": t, "places": places, "depth": depth}

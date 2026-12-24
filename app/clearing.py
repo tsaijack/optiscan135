@@ -7,6 +7,7 @@ What `clear` takes, and what it is made from again:
     app-cache/preview-N-*.npy, meta-*.json   the frames as the editor shows them: from pass.raw, when the strip is opened
     dust-marks/frame-N.npy, .jpg, .json      the frames developed for the Dust tab: from pass.raw and edit.json, there
     dust-marks/repaired-N.tif                the repaired frame as a TIFF: from the same and patch-N.npz, by Repair
+    dust-marks/mould-N.npz                   where its mould threads were found (mouldwork.py): from the pass and the infrared, by Repair
     dust-marks/fills-N.npz                   what the model gave for each piece, kept to save time: from the model, by Repair
 
 Everything else stays. Of the files the program made, these: patch-N.npz (the repair itself: the export lays it in, and the
@@ -175,7 +176,7 @@ def remakeable(folder: Path) -> dict:
         parts[VIEWS] = [*some(cache, r"meta-.+\.json"), *views]
     for n in sorted({int(p.name[6:-4]) for p in some(dust, r"frame-\d+\.npy")}):
         parts[DEVELOPED] += [p for p in (dust / f"frame-{n}.json", dust / f"frame-{n}.jpg", dust / f"frame-{n}.npy") if p.is_file()]
-    parts[REPAIRED] = [p for p in some(dust, r"repaired-\d+\.tif", r"fills-\d+\.npz") if (dust / f"patch-{re.search(r'[0-9]+', p.name)[0]}.npz").is_file()]
+    parts[REPAIRED] = [p for p in some(dust, r"repaired-\d+\.tif", r"fills-\d+\.npz", r"mould-\d+\.npz") if (dust / f"patch-{re.search(r'[0-9]+', p.name)[0]}.npz").is_file()]
     return parts
 
 

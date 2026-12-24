@@ -23,7 +23,7 @@ DUMMIES = r"""
 const store_ = {}, drawn_ = [];
 globalThis.onkeydown = globalThis.onkeyup = globalThis.onresize = null;
 const node = (kids = 0) => { const on = new Set(), e = { style: {}, dataset: {}, className: '', textContent: '', title: '', hidden: false, disabled: false, value: 0, children: [], attrs: {}, on,
-  classList: { toggle(n, v) { v ? on.add(n) : on.delete(n); }, add: n => on.add(n), remove: n => on.delete(n), contains: n => on.has(n) }, blur() {}, after() {}, append() {}, addEventListener() {}, setPointerCapture() {},
+  classList: { toggle(n, v) { v ? on.add(n) : on.delete(n); }, add: n => on.add(n), remove: n => on.delete(n), contains: n => on.has(n) }, blur() {}, after() {}, append() {}, addEventListener() {}, setPointerCapture() {}, closest: () => e,
   getAttribute: k => e.attrs[k], appendChild(k) { e.children.push(k); }, querySelector: q => ({ i: e.children[2], b: e.children[3] })[q], querySelectorAll: () => [],
   getBoundingClientRect: () => ({ width: 800, height: 600, left: 0, top: 0 }), getContext: () => pen,
   get firstChild() { return e.children[0]; }, get lastChild() { return e.children[e.children.length - 1]; } };
@@ -64,6 +64,7 @@ class Repaired(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             js = Path(t) / "page.mjs"
             js.write_text(text, encoding="utf-8")
+            shutil.copy(STATIC / "mould.js", t)  # what the page takes in
             r = subprocess.run(["node", str(js)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
