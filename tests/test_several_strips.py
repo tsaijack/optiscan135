@@ -247,7 +247,12 @@ class Held(Several):
             with gone.export_lock:
                 self.assertEqual(self.ask("POST", f"/api/strips/delete?scan={NEW}", {"confirm": OLD})[0], 409)
             status, said = self.ask("POST", f"/api/strips/delete?scan={NEW}", {"confirm": OLD})
-        self.assertEqual((status, said.get("open")), (200, False), said)
+            self.assertEqual((status, said.get("open")), (200, False), said)
+            self.make(OLD)  # and the one the page shows, when another was opened last: the page is told
+            self.open_strip(OLD)
+            self.open_strip(NEW)
+            self.assertIs(self.ask("POST", f"/api/strips/delete?scan={OLD}", {"confirm": OLD})[1].get("open"), True)
+        self.assertEqual(server.Handler.scan.id, NEW)
         self.assertTrue(gone.dropped)
         self.assertEqual(self.mark(OLD)[0], 409)
         self.assertFalse((self.scans / OLD).exists())  # and no late save makes the folder anew

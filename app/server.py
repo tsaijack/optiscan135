@@ -231,7 +231,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.page(url.path)
         if parts[1:2] == ["scanner"]:
             return self.scanner_route(method, parts[2:], query)
-        if parts[1] not in NO_STRIP and tuple(parts[1:3]) not in NO_STRIP_TOO and query.get("source") != "live":
+        if tuple(parts[1:3]) in NO_STRIP_TOO:  # what it is about its body names; the strip the page shows is told apart from the others
+            with contextlib.suppress(desk.Closed):
+                self.scan = Handler.strip(self, "GET", query)
+        elif parts[1] not in NO_STRIP and query.get("source") != "live":
             try:
                 self.scan = Handler.strip(self, method, query)
             except desk.Closed as e:  # static/strip.js opens the strip again and asks once more
