@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, frames  # noqa: E402
 import clearing  # noqa: E402  (app/clearing.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
+import rollwork  # noqa: E402  (app/rollwork.py)
 import scanner  # noqa: E402  (app/scanner.py)
 import strips  # noqa: E402  (app/strips.py)
 from clearing import No  # noqa: E402
@@ -296,6 +297,8 @@ def route(handler, method: str, parts: list, query: dict, scans: Path, entries) 
     are open the one it names). GET frame.jpg?name=&n=&size=: a frame of a strip, 404 where its cache
     has none (the strip whole, small: /api/strips/picture.jpg). POST new, change, move, order, undo: the rolls after it."""
     scans = scans.resolve()
+    if parts[:1] == ["work"]:  # the dust of a whole roll
+        return rollwork.route(handler, method, parts[1:])
     try:
         if method == "GET" and not parts:
             return handler.json(everything(scans, entries(), handler.scan.dir.name if handler.scan is not None and handler.scan.dir.parent == scans else None))

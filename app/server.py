@@ -391,6 +391,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.export_preview(scan, query)
         if parts[1:] == ["export"] and method == "POST":
             return self.export(scan)
+        if parts[1:] == ["export", "stop"] and method == "POST":  # after the frame in work; local addition
+            return self.json({"stopping": scan.export_stop()})
         return self.json({"error": "not found"}, 404)
 
     def frame_route(self, method: str, scan: Scan, n: int, what: str, query: dict):

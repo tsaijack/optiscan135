@@ -1009,7 +1009,8 @@ class Marks:
         return np.ascontiguousarray(develop.orient(picture, self.scan.mirror, self.geometry(n)["rotation"]))
 
     # ---- the jobs: one at a time, the page polls `job` ----
-    def start(self, what: str, n: int, batch: dict | None = None) -> bool:
+    def start(self, what: str, n: int, batch: dict | None = None, wait: bool = False) -> bool:
+        """False when one runs already. `wait`: the caller's own thread does it (app/rollwork.py)."""
         with self.lock:
             if self.job["running"]:
                 return False
@@ -1017,19 +1018,22 @@ class Marks:
                              **ENDED, "batch": batch})
             if what == "repair":
                 self.shared["crops"] = {}  # those of the repair before were for the page to show until that repair was there
-        threading.Thread(target=self._run, args=(what, n), daemon=True).start()
+        if wait:
+            self._run(what, n)
+        else:
+            threading.Thread(target=self._run, args=(what, n), daemon=True).start()
         return True
 
     def start_repair(self, n: int) -> bool:
         return self.start("repair", n)
 
-    def start_all(self) -> bool:
+    def start_all(self, wait: bool = False) -> bool:
         """"Repair all" of the page (`repair_all`)."""
-        return self.start("repair", 0, dict(BATCH))
+        return self.start("repair", 0, dict(BATCH), wait)
 
-    def start_read(self, n: int | None = None) -> bool:
+    def start_read(self, n: int | None = None, wait: bool = False) -> bool:
         """"Read this frame", or with no number "Read all frames" (`read_all`)."""
-        return self.start("read", n or 0, None if n else dict(BATCH))
+        return self.start("read", n or 0, None if n else dict(BATCH), wait)
 
     def stop(self) -> bool:
         """Stop: the running repair of the page, or its reading of the infrared, ends at its next question (`halt`). False when there is none to stop."""
