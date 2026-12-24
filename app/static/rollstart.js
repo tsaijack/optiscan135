@@ -7,7 +7,8 @@ const many = () => (window.optiscanMany?.active ? window.optiscanMany : null), s
 const TITLE = "The same start for every strip of the roll, measured from the frames you tick. Frames you have corrected keep theirs";
 const seg = document.querySelector("#film-line .seg"), roll = make("button", { textContent: "Roll", title: TITLE, hidden: true });
 seg.append(roll);
-const box = make("div", { id: "roll-start", hidden: true });
+const box = make("div", { hidden: true });
+box.id = "roll-start";
 $("film-line").after(box);
 
 let now = null, asked = 0;  // what the server says of the roll of the strip shown (rollstart.about)
