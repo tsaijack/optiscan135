@@ -3,6 +3,7 @@ come with it, the way back, and that without it nothing is different. Local addi
 
 import hashlib
 import json
+import shutil
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -262,6 +263,14 @@ class Shown(several.Several):
         self.assertEqual(self.pictures(B), plain[B])
         self.post("/use", strip=B)
         self.assertEqual({name: self.pictures(name) for name in (A, B)}, on)
+
+    def test_a_strip_read_for_the_first_time_looks_as_one_read_from_its_cache(self):
+        self.post(frames=self.frames())
+        on = self.pictures(B)
+        server.Handler.scan, server.Handler.desk = None, desk.Desk(lambda: server.Handler.scan)
+        shutil.rmtree(self.scans / B / "app-cache")
+        self.bring(B)
+        self.assertEqual(self.pictures(B), on)
 
     def test_looking_changes_no_file(self):
         self.post(frames=self.frames())

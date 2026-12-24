@@ -927,6 +927,8 @@ class Scan(Exports):
         """Takes what the cache says of the pass: all of it, or (one of UNREADABLE raised) nothing."""
         windows, numbers = [tuple(w) for w in meta["windows"]], meta["numbers"]
         stats = {n: (f["black"], f["white"], f["pivot"]) for n, f in enumerate(numbers["frames"], 1)}
+        for n, given in self.start.of.items():  # those of the start of its roll stay (rollstart.Start.offer)
+            stats[n] = tuple(given["frames"][n - 1][k] for k in ("black", "white", "pivot"))
         if len(stats) != len(windows) or any(len(w) != 4 for w in windows):
             raise ValueError("the frames and their numbers do not go together")
         self.dpi, self.exposure = meta["dpi"], numbers["exposure"]
