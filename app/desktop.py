@@ -155,7 +155,9 @@ def show_file(path: Path) -> None:
     if MAC:
         subprocess.run(["open", "-R", str(path)], check=False)
     elif WINDOWS:
-        subprocess.run(["explorer", f"/select,{path}"], check=False)
+        # one text, not a list: of a list Python puts "/select,C:\My scans" in quotes as a whole when there is a space in it, and
+        # Explorer, which reads its command line in its own way, then opens Documents
+        subprocess.run(f'explorer /select,"{path}"', check=False)
     else:
         _start(str(Path(path).parent))
 

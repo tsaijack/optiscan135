@@ -119,7 +119,14 @@ class ShowFolderTests(unittest.TestCase):
                 mock.patch.object(desktop.os, "startfile", create=True) as start:
             desktop.show_folder(Path("C:/Scans"))
         start.assert_not_called()
-        self.assertEqual(run.call_args[0][0], ["explorer", f"/select,{Path('C:/Scans')}"])
+        self.assertEqual(run.call_args[0][0], 'explorer /select,"%s"' % Path("C:/Scans"))
+
+    def test_windows_finds_a_name_with_spaces_and_commas(self):
+        """The quotes stand round the path alone, not round /select too, where Explorer takes no notice of them."""
+        for name in ("C:/My scans/Roll 1, summer", "C:/Fotos/\u7d50\u5a5a 2026"):
+            with mock.patch.multiple(desktop, MAC=False, WINDOWS=True), mock.patch.object(desktop.subprocess, "run") as run:
+                desktop.show_file(Path(name))
+            self.assertEqual(run.call_args[0][0], f'explorer /select,"{Path(name)}"')
 
 
 class PlacesTests(unittest.TestCase):
