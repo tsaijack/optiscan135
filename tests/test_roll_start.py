@@ -103,6 +103,118 @@ class Files(test_rolls.Bed):
         rollstart.leave(self.scans / "b")
         self.assertEqual(self.cmy("b", 1), [0, 7, 0])
 
+    # ---- Roll, Standard, Measured and Roll again ----
+    def press(self, name, what):
+        """The buttons of Start colours, as server.film_line and /api/rolls/start/use do it."""
+        if what == "Roll":
+            rollstart.use(self.scans, self.now(), name)
+        else:
+            rollstart.leave(self.scans / name)
+            openscan.Scan(self.scans / name, False).set_own_line(what == "Measured")
+
+    def state(self, name):
+        """Per frame: its start, with "" told apart into Measured and Standard, and its filters."""
+        own = "Measured" if openscan.Scan(self.scans / name, False).own else "Standard"
+        return [(key or own, [float(v) for v in self.cmy(name, n) or [0, 0, 0]]) for n, key in enumerate(self.labels(name), 1)]
+
+    def correct(self, name, n, cmy):
+        scan = openscan.Scan(self.scans / name, False)
+        scan.put_settings(n, {**scan.settings(n), "cmy": cmy})
+
+    def with_roll(self):
+        """Frame 1 of "a" corrected on Measured before the roll had a start, frame 2 on the start of the roll."""
+        self.edit("a", {})
+        self.correct("a", 1, [0, 20, 40])
+        self.give("K1")
+        self.correct("a", 2, [0, 0, 30])
+        had = self.state("a")
+        self.assertEqual([k for k, _ in had], ["Measured", "K1", "K1", "K1"])
+        return had
+
+    def test_roll_brings_every_frame_back_whatever_was_pressed_in_between(self):
+        had = self.with_roll()
+        for between in (["Standard"], ["Measured"], ["Standard", "Measured"], ["Measured", "Standard"], ["Standard", "Measured", "Standard"], ["Standard"]):
+            for what in between:
+                self.press("a", what)
+                self.assertEqual({k for k, _ in self.state("a")}, {what})
+            self.press("a", "Roll")
+            self.assertEqual(self.state("a"), had, between)
+
+    def test_what_is_corrected_on_standard_stays_with_standard(self):
+        had = self.with_roll()
+        self.press("a", "Standard")
+        for n in (1, 2, 3):
+            self.correct("a", n, [0, n, 0])
+        standard = self.state("a")
+        self.press("a", "Measured")
+        self.assertEqual(self.state("a")[0], ("Measured", [0, 20, 40]))
+        self.press("a", "Roll")
+        self.assertEqual(self.state("a"), had)
+        self.press("a", "Standard")
+        self.assertEqual(self.state("a"), standard)
+
+    def test_a_strip_that_was_on_standard_before_the_roll_goes_back_to_it(self):
+        self.edit("a", {})
+        self.press("a", "Standard")
+        self.correct("a", 1, [0, 5, 0])
+        self.give("K1")
+        had = self.state("a")
+        self.assertEqual([k for k, _ in had], ["Standard", "K1", "K1", "K1"])
+        for what in ("Measured", "Roll", "Standard", "Roll", "Measured", "Standard", "Roll"):
+            self.press("a", what)
+            if what == "Roll":
+                self.assertEqual(self.state("a"), had)
+
+    def test_the_undo_of_roll_after_standard_is_standard_again(self):
+        had = self.with_roll()
+        self.press("a", "Standard")
+        self.correct("a", 2, [0, 9, 0])
+        standard = self.state("a")
+        self.press("a", "Roll")
+        rollstart.undo(self.scans, self.now())
+        self.assertEqual(self.state("a"), standard)
+        self.press("a", "Roll")
+        self.assertEqual(self.state("a"), had)
+
+    def test_measured_again_while_a_strip_is_on_standard(self):
+        """The strip takes part as if Roll had been pressed first; the undo of an act before Standard changes no picture of it."""
+        had = self.with_roll()
+        self.press("a", "Standard")
+        standard = self.state("a")
+        self.give("K2")
+        self.assertEqual(self.state("a"), [had[0], had[1], ("K2", [0, 0, 0]), ("K2", [0, 0, 0])])
+        rollstart.undo(self.scans, self.now())
+        self.assertEqual(self.state("a"), standard)
+        self.press("a", "Roll")
+        self.give("K2")
+        self.press("a", "Standard")
+        rollstart.undo(self.scans, self.now())
+        self.assertEqual(self.state("a"), standard)
+        self.press("a", "Roll")
+        self.assertEqual(self.state("a"), had)
+
+    def test_a_stop_between_the_files_on_the_way_back_to_roll_loses_nothing(self):
+        had = self.with_roll()
+        self.press("a", "Standard")
+        with mock.patch.object(rollstart, "_set", side_effect=OSError("the power went")), self.assertRaises(OSError):
+            self.press("a", "Roll")
+        self.assertEqual(self.state("a"), had)  # openscan.Scan ends it (mend)
+
+    def test_random_buttons_and_corrections_keep_every_start_with_its_own_filters(self):
+        rng, had = np.random.default_rng(3), self.with_roll()
+        with_roll, at = [key for key, _ in had], "Roll"
+        filters = {(key, n): cmy for n, (key, cmy) in enumerate(had, 1)}  # what was set on each start
+        for step in range(80):
+            starts = with_roll if at == "Roll" else [at] * 4
+            if rng.integers(0, 2):
+                n = int(rng.integers(1, 5))
+                filters[starts[n - 1], n] = [0.0, float(rng.integers(1, 9)), 0.0]
+                self.correct("a", n, filters[starts[n - 1], n])
+            self.assertEqual(self.state("a"), [(key, filters.get((key, n), [0.0, 0.0, 0.0])) for n, key in enumerate(starts, 1)], (step, at))
+            to = str(rng.choice([b for b in ("Roll", "Measured", "Standard") if b != at]))
+            self.press("a", to)
+            at = to
+
     def test_one_corrected_frame_takes_it_and_goes_back(self):
         self.give("K1")
         rollstart.use(self.scans, self.now(), "a", 1)
@@ -275,6 +387,23 @@ class Shown(several.Several):
         self.assertEqual(self.pictures(B), plain[B])
         self.post("/use", strip=B)
         self.assertEqual({name: self.pictures(name) for name in (A, B)}, on)
+
+    def test_roll_standard_and_roll_again_also_when_the_program_starts_anew_in_between(self):
+        self.ask("PUT", f"/api/frame/1/settings?scan={A}", {**self.held(A).settings(1), "cmy": [0, 20, 0]})
+        self.post(frames=self.frames())
+        self.ready(A)
+        self.ask("PUT", f"/api/frame/2/settings?scan={A}", {**self.held(A).settings(2), "cmy": [0, 0, 30]})
+        on = self.pictures(A)
+        for between in ((False,), (False, True, False)):
+            for own in between:
+                self.ready(A)
+                self.assertEqual(self.ask("POST", f"/api/film-line?scan={A}", {"own": own}), (200, {"anew": True}))
+            self.assertNotEqual(self.pictures(A)[0], on[0])
+            self.ask("PUT", f"/api/frame/2/settings?scan={A}", {**self.held(A).settings(2), "cmy": [0, 9, 0]})
+            server.Handler.scan, server.Handler.desk = None, desk.Desk(lambda: server.Handler.scan)
+            self.bring(A), self.bring(B)
+            self.post("/use", strip=A)
+            self.assertEqual(self.pictures(A), on)
 
     def test_a_strip_read_for_the_first_time_looks_as_one_read_from_its_cache(self):
         self.post(frames=self.frames())

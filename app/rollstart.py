@@ -7,7 +7,8 @@ The roll (rolls/<id>.json) says which start its strips take:
 A strip keeps what its own frames are developed with (roll-start.json in its folder), so nothing that happens to the roll changes a picture:
     "roll": the key of the start of its frames ("": its own, as film-line.json has it), "stay": {frame: key} for those that start from another,
     "starts": {key: {"method", "version", "numbers"}}, "cmy": {key: {frame: the filters set on that start, put by}},
-    "back": what "roll" and "stay" were before the strip was put on Measured or Standard, "undo": the same before the last act on the roll.
+    "back": what "roll" and "stay" were before the strip was put on Measured or Standard, and "own": which of the two it was on (film-line.json),
+    "undo": the same before the last act on the roll.
 The filters (CMY) belong to the start they were set on, as with Scan.set_own_line: they go and come with it, and none is lost."""
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import jsonfile  # app/jsonfile.py; its import of optiscan needs the path the ed
 from optiscan import atomic
 from optiscan.picture import chain, develop, negative
 
-FILE, VERSION = "roll-start.json", 1
+FILE, LINE, VERSION = "roll-start.json", "film-line.json", 1  # LINE: openscan.OWN_FILE
 FAR = 0.12  # density by which the base of a strip lies off the middle one of its roll, in any colour, to be pointed out: perhaps another film
 NUMBERS = ("auto", "low", "high", "balance", "exposure")
 DEFAULT_METHOD = "measured"
@@ -106,6 +107,20 @@ def arranged(doc: dict, edits: dict, roll: str, stay: dict) -> tuple:
             cmy[n] = back
     new["cmy"] = {k: v for k, v in new["cmy"].items() if v}
     return new, cmy
+
+
+def on_own(doc: dict, edits: dict, own) -> tuple:
+    """(doc, {frame: filters}) with the strip's own start Measured (`own` True) or Standard, as Scan.set_own_line does it. doc["line"] is
+    film-line.json (`_change` puts it there). For a strip all on its own start: filters of a start of the roll must not get among them."""
+    line = doc["line"]
+    if own is None or own == line["own"]:  # None: noted before "own" was
+        return doc, {}
+    packs, before = {n: s["cmy"] for n, s in edits.items() if isinstance(s, dict) and any(s.get("cmy") or [])}, line.get("cmy") or {}
+    return {**doc, "line": {"own": own, "cmy": packs}}, {n: before.get(n, [0.0, 0.0, 0.0]) for n in set(packs) | set(before)}
+
+
+def _with(edits: dict, cmy: dict) -> dict:
+    return {**edits, **{n: {**(edits.get(n) or {}), "cmy": pack} for n, pack in cmy.items()}}
 
 
 def renumbered(doc: dict, place: dict) -> dict:
@@ -240,21 +255,26 @@ def _change(folder: Path, does) -> bool:
     lock = scan.lock if scan is not None else threading.Lock()
     with lock:
         doc, edits = read(folder), scan.edits if scan is not None else _edits(folder)
-        said = does(doc, edits)
+        line = jsonfile.read(folder / LINE)
+        if not isinstance(line.get("own"), bool):  # not kept yet: as Scan._own_line has it
+            line = {"own": not any(any(s.get("cmy") or []) for s in edits.values() if isinstance(s, dict))}
+        said = does({**doc, "line": line}, edits)
         if said is None:
             return False
         new, cmy = said
-        if {**new, "undo": None, "back": None} == {**doc, "undo": None, "back": None} and not cmy:  # no picture changes: noted, and that is all
+        new = dict(new)
+        now = new.pop("line")
+        if {**new, "undo": None, "back": None} == {**doc, "undo": None, "back": None} and not cmy and now == line:  # no picture changes: noted, and that is all
             if new != doc:
                 atomic.write(folder / FILE, json.dumps(new, indent=1))
                 if scan is not None:
                     scan.start = _same(scan.start, new)
             return False
         with _writing:
-            atomic.write(folder / FILE, json.dumps({**new, **({"set": cmy} if cmy else {})}, indent=1))
-            if cmy:
-                _set(folder, edits, cmy)
-                atomic.write(folder / FILE, json.dumps(new, indent=1))
+            if cmy or now != line:  # and which own start it is on: without a file that is told from the filters, which change here
+                atomic.write(folder / FILE, json.dumps({**new, "set": cmy, "line": now}, indent=1))
+                _set(folder, edits, cmy, now)
+            atomic.write(folder / FILE, json.dumps(new, indent=1))
     if scan is not None:
         anew(scan)
     return True
@@ -265,7 +285,9 @@ def _same(start: Start, doc: dict) -> Start:
     return start
 
 
-def _set(folder: Path, edits: dict, cmy: dict) -> None:
+def _set(folder: Path, edits: dict, cmy: dict, line: dict | None = None) -> None:
+    if line:
+        atomic.write(folder / LINE, json.dumps(line, indent=1))
     for n, pack in cmy.items():
         edits[n] = {**(edits.get(n) or {}), "cmy": pack}
     atomic.write(folder / "edit.json", json.dumps({"frames": edits}, indent=1))
@@ -273,26 +295,32 @@ def _set(folder: Path, edits: dict, cmy: dict) -> None:
 
 def mend(folder: Path) -> None:
     """The program stopped between the two files of a change: it is brought to its end before the strip is read."""
-    if not read(folder).get("set"):
+    if "set" not in read(folder):
         return
     with _writing:  # it may be at work just now: its end is waited for
         doc = read(folder)
-        if doc.get("set"):
-            _set(folder, _edits(folder), doc["set"])
-            atomic.write(folder / FILE, json.dumps({k: v for k, v in doc.items() if k != "set"}, indent=1))
+        if "set" in doc:
+            _set(folder, _edits(folder), doc["set"], doc.get("line"))
+            atomic.write(folder / FILE, json.dumps({k: v for k, v in doc.items() if k not in ("set", "line")}, indent=1))
+
+
+def _state(doc: dict) -> dict:
+    return {"roll": doc.get("roll") or "", "stay": dict(doc.get("stay") or {}), "own": doc["line"]["own"]}
 
 
 def _give(doc: dict, edits: dict, start: dict, act: str, every: bool = False, only=None) -> tuple:
     """The strip on the roll's `start`: the frames nobody has corrected; `every`: all; `only`: this frame alone. What was is kept for the undo `act`."""
     key = start["key"]
     doc = {**doc, "starts": {**doc.get("starts", {}), key: {k: start[k] for k in ("method", "version", "numbers")}}}
-    before, back, first = {"roll": doc.get("roll") or "", "stay": dict(doc.get("stay") or {})}, doc.get("back"), {}
+    before, back, first = _state(doc), doc.get("back"), {}
     if only is not None:
         new, cmy = arranged(doc, edits, before["roll"], {**before["stay"], str(only): key})
     else:
         if back:  # the strip was put on Measured or Standard: first as it was before that
-            doc, first = arranged(doc, edits, back["roll"], back["stay"])
-            edits = {**edits, **{n: {**(edits.get(n) or {}), "cmy": pack} for n, pack in first.items()}}
+            doc, first = on_own(doc, edits, back.get("own"))
+            edits = _with(edits, first)
+            doc, more = arranged(doc, edits, back["roll"], back["stay"])
+            edits, first = _with(edits, more), {**first, **more}
         stay = {} if every else {n: label(doc, n) for n in _touched(doc, edits) if corrected(edits.get(n))}
         new, cmy = arranged(doc, edits, key, stay)
     cmy = {**first, **cmy}
@@ -310,11 +338,14 @@ def _take_back(act: str):
         if undo.get("act") != act:
             return None
         if undo.get("left"):  # put on Measured or Standard since: no picture changes, and what Roll would bring back is what was before the act
-            return {**{k: v for k, v in doc.items() if k != "undo"}, "back": {k: undo[k] for k in ("roll", "stay")}}, {}
+            return {**{k: v for k, v in doc.items() if k != "undo"}, "back": {k: undo[k] for k in ("roll", "stay", "own") if k in undo}}, {}
         since = {n for n in _touched(doc, edits) if _mark(edits.get(n)) != undo["after"].get(n, _mark(None))}
         new, cmy = arranged(doc, edits, undo["roll"], {**undo["stay"], **{n: label(doc, n) for n in since}})
         new.pop("undo", None)
-        return ({**new, "back": undo["back"]} if undo.get("back") else new), cmy
+        if undo.get("back"):  # it was all on its own start then, on the other one perhaps
+            new, more = on_own(new, _with(edits, cmy), undo.get("own"))
+            new, cmy = {**new, "back": undo["back"]}, {**cmy, **more}
+        return new, cmy
     return does
 
 
@@ -324,7 +355,7 @@ def leave(folder: Path) -> bool:
         if not doc or not (doc.get("roll") or doc.get("stay")):
             return None
         new, cmy = arranged(doc, edits, "", {})
-        return {**new, "back": {"roll": doc.get("roll") or "", "stay": dict(doc.get("stay") or {})}, **({"undo": {**doc["undo"], "left": True}} if doc.get("undo") else {})}, cmy
+        return {**new, "back": _state(doc), **({"undo": {**doc["undo"], "left": True}} if doc.get("undo") else {})}, cmy
     with _acting:
         return _change(folder, does)
 
