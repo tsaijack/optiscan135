@@ -254,6 +254,12 @@ and their mean probability is at least `SURE`.
   fetched the developed frame again (12 MB, 2 s).
 - A repair goes on while another window is shown, and its bar is found again. Stop (in the place of Repair while it runs) ends
   it after the piece in work: the frame stays as it was, and the pieces already made are kept for the next Repair.
+- **Repaired** (W; local addition, 2026-12-24) is the fourth view of the frame, beside Whole, Mark and Check: the whole frame after its
+  repair, on the same canvas. Wheel zooms, drag moves; O ("Show repaired places") is the one switch for what is drawn over it; `\` or A
+  or the button Before, while held, is the frame before, as "Without corrections" in Edit. The arrow keys go to the next frame, over the
+  strips of a roll too, and the view stays (`sessionStorage`, `optiscan-dust-look`); a frame that is not repaired says so there. A
+  brush goes back to Whole at the same place. "Repair this frame" ends in it, or in Check when it was pressed in Mark or Check.
+  The repaired frame is shown without waiting for the one before the repair to be developed.
 - The marks go with the film when a frame is cut anew, also into two frames or one (`Marks.follow` in `app/dust.py`). Those
   outside every frame wait in marks.json and come back when a frame reaches them; the infrared picture is looked through only
   where it was not before.

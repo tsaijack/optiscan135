@@ -160,7 +160,7 @@ class Outline(bed.Bed):
 
     def test_the_page_draws_them_in_check_and_can_leave_them_out(self):
         page = text("dust.html")
-        self.assertIn("if (mode == 'check' && repaired && lined && !inIr) outline();", page)
+        self.assertIn("if ((mode == 'check' || look) && repaired && lined && !inIr) outline();", page)
         self.assertIn("let lined = true", page)
         self.assertEqual([int(v) for v in re.search(r"GAPS = \[(.*?)\]", page).group(1).split(",")], list(dust.OUTLINES))
 
