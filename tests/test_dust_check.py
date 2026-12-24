@@ -75,7 +75,7 @@ class Repaired(unittest.TestCase):
         self.assertEqual(got, [True, [30, 20, 1], ["whole", True], 2, True])
 
     def test_the_arrow_keys_go_through_the_frames_also_over_one_that_is_not_repaired(self):
-        got = self.run_page("""press_('w'); for (let i = 0; i < 4; i++) { press_('ArrowRight'); await rest_(60); told_.push([frame, mode, ...redraw_(), $('badge').textContent]); } told_.push(note); press_('ArrowLeft'); await rest_(60); told_.push([frame, mode, $('piece').textContent]);""")
+        got = self.run_page("""press_('w'); for (let i = 0; i < 4; i++) { press_('ArrowRight'); await rest_(600); told_.push([frame, mode, ...redraw_(), $('badge').textContent]); } told_.push(note); press_('ArrowLeft'); await rest_(60); told_.push([frame, mode, $('piece').textContent]);""")
         self.assertEqual([g[:3] for g in got[:4]], [[2, "repaired", "developed"], [3, "repaired", "repaired"], [4, "repaired", "developed"], [4, "repaired", "developed"]])
         self.assertIn("not repaired yet", got[0][4])
         self.assertIn("AFTER the repair", got[1][4])
@@ -90,13 +90,27 @@ class Repaired(unittest.TestCase):
             self.assertEqual(got, [at, want, "on" if want == "repaired" else ""])
 
     def test_the_repaired_frame_does_not_wait_for_the_one_before_it(self):
-        got = self.run_page("told_.push(!!picture, redraw_()[0]); await rest_(500); told_.push(!!picture, redraw_()[0]);", "slow_ = 400; store_['optiscan-dust-look'] = 'on';\n")
+        got = self.run_page("told_.push(!!picture, redraw_()[0]); await rest_(1100); told_.push(!!picture, redraw_()[0]);", "slow_ = 400; store_['optiscan-dust-look'] = 'on';\n")
         self.assertEqual(got, [False, "repaired", True, "repaired"])
 
     def test_a_repaired_frame_still_on_its_way_is_not_called_unrepaired(self):
         got = self.run_page("told_.push($('badge').textContent); press_('w'); told_.push(mode, note); await rest_(400); told_.push($('badge').textContent, redraw_()[0]);",
                             "Image.prototype.decode = async function () { if (/repaired/.test(this.src)) await new Promise(f => setTimeout(f, 300)); }; store_['optiscan-dust-look'] = 'on';\n")
         self.assertEqual(got, ["Frame 1 · opening the repaired frame…", "repaired", "", "Frame 1 · AFTER the repair", "repaired"])
+
+    def test_a_frame_that_is_only_passed_is_not_developed(self):
+        """What is before the repair is asked for once the frame is looked at, or at once when it is held; not for a frame gone past."""
+        asked = "const asked_ = () => Object.keys(tried_).sort(); told_.push(asked_());"
+        got = self.run_page(asked + "for (const n of [2, 3]) { press_('ArrowRight'); await rest_(80); } told_.push(asked_()); await rest_(700); told_.push(asked_(), frame, !!picture);",
+                            "const tried_ = {}; Image.prototype.decode = async function () { const n = /dust\\/frame\\/(\\d)/.exec(this.src); if (n) tried_[n[1]] = 1; }; store_['optiscan-dust-look'] = 'on';\n")
+        self.assertEqual(got, [[], [], ["3"], 3, True])
+        got = self.run_page("press_('\\\\', 'Backslash'); await rest_(100); told_.push(!!picture, redraw_()[0]);", "store_['optiscan-dust-look'] = 'on';\n")
+        self.assertEqual(got, [True, "developed"])
+
+    def test_a_repaired_picture_that_is_gone_is_not_waited_for(self):
+        got = self.run_page("await rest_(700); told_.push($('badge').textContent, !!picture);",
+                            "Image.prototype.decode = async function () { if (/repaired/.test(this.src)) throw new Error('404'); }; store_['optiscan-dust-look'] = 'on';\n")
+        self.assertEqual(got, ["Frame 1 · not repaired yet", True])
 
     def test_nothing_repaired_nothing_shown(self):
         got = self.run_page("press_('w'); told_.push(mode, note);", "location.hash = '#frame=2';\n")
