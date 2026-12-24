@@ -219,6 +219,7 @@ class Station(LivePicture):
         self._ejected = False  # after the eject: the holder pushed in again is loaded by itself, as the vendor's driver does
         self.awake, self._awake_now = None, False  # fn(bool): keeps the computer from going to sleep (desktop.Awake.keep), and what it was told last
         self.on_lines_in = None  # called with the folder of a pass when its last line is on the disk, before the holder is back
+        self.on_job_done = None  # called in the worker when a job is over, before the page is told so (app/rolls.py); local addition
         self._plan = None  # (key, plan) of the preview measured last
         # the step of the driver ("start", "load", "scan", "quit", "out") between its begin and its end: what fails then
         # leaves the holder on its way (_broken)
@@ -710,6 +711,8 @@ class Station(LivePicture):
             except Exception as e:
                 self._broken(e)
             finally:
+                if self.on_job_done:
+                    self.on_job_done()
                 self._keep_awake(self._waiting())
                 with self._lock:
                     self._busy, self._activity, self._moving = None, None, None

@@ -799,7 +799,7 @@ function buildStrips(from = 0) {
   if (!state.scan.partial) $("strip-img").src = optiscanStrip.url(`/api/strip.jpg?v=${version}`);  // tabs.js picks the picture of the window shown; v: another scan is another picture
   for (const f of state.scan.partial ? [] : state.scan.frames) {
     const w = f.window, el = document.createElement("div");
-    el.className = "win"; el.dataset.n = f.number; el.dataset.label = f.label ?? f.number; el.title = `Frame ${f.label ?? f.number}`;
+    el.className = f.number === state.frame ? "win on" : "win"; el.dataset.n = f.number; el.dataset.label = f.label ?? f.number; el.title = `Frame ${f.label ?? f.number}`;
     Object.assign(el.style, { left: `${(w.x / width) * 100}%`, top: `${(w.y / height) * 100}%`, width: `${(w.w / width) * 100}%`, height: `${(w.h / height) * 100}%` });
     el.innerHTML = `<span>${f.label ?? f.number}</span>`;
     el.onclick = () => show(f.number);

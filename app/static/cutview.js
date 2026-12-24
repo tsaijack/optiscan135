@@ -17,7 +17,7 @@ const app = $("app"), view = $("cut-view"), stage = $("cut-stage"), soft = $("cu
 const MARGIN = 12, TOP = 44;  // TOP: the room the zoom buttons take above the frame, whole or not: the first lines of a large frame stop below them
 let frame = 0, dpi = 0, cx = 0.5, cy = 0.5, full = [1, 1], stamp = Date.now(), timer = 0, drag = null, sharpUrl = "";
 
-const shown = () => app.classList.contains("tab-cut") && app.style.display !== "none";
+const shown = () => app.matches(".tab-cut, .tab-rolls.rolls-frame") && app.style.display !== "none";
 const chosen = () => +(document.querySelector("#strip-box .win.on")?.dataset.n || document.querySelector("#strip-box .win")?.dataset.n || 0);
 const clamp = (v, half) => (half >= 0.5 ? 0.5 : Math.min(1 - half, Math.max(half, v)));
 

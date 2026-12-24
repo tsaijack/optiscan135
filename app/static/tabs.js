@@ -10,7 +10,7 @@ const KEPT = "optiscan-tab";
 let now = "scan";
 
 // The picture of the pass: large and raw in Scan, large and positive on the cut table, the small strip in Edit.
-const PICTURE = { scan: "/api/strip.jpg?size=table&look=raw", cut: "/api/strip.jpg?size=table", edit: "/api/strip.jpg" };
+const PICTURE = { scan: "/api/strip.jpg?size=table&look=raw", cut: "/api/strip.jpg?size=table", edit: "/api/strip.jpg", rolls: "/api/strip.jpg?size=table&look=raw" };
 function stripPicture() {
   const src = strip.getAttribute("src") || "";
   if (!src.startsWith("/api/strip.jpg") || !PICTURE[now]) return;
@@ -31,7 +31,7 @@ function show(tab) {
   now = tab;
   for (const b of tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
   app.style.display = tab === "dust" ? "none" : "";
-  for (const t of ["scan", "cut", "edit", "export"]) app.classList.toggle(`tab-${t}`, tab === t);
+  for (const t of ["scan", "rolls", "cut", "edit", "export"]) app.classList.toggle(`tab-${t}`, tab === t);
   dust.hidden = tab !== "dust";
   if (tab === "dust") {
     // The page develops the frame from the saved corrections: one not sent yet, or still on its way, is waited for.
@@ -51,11 +51,19 @@ function show(tab) {
   }
 }
 
-for (const b of tabs.querySelectorAll("button")) b.onclick = () => optiscanStrip.turn(b.dataset.tab, now) || show(b.dataset.tab);
+// The strip chosen on the Rolls page (rolls.js) is opened before a window that works on it is shown; the last window asked for is.
+// Then the window may bring a strip of its own: Scan the one in the scanner, and from there back the one being edited (strip.js).
+let asked = 0;
+async function go(tab) {
+  const mine = ++asked;
+  await window.optiscanEnter?.(tab);
+  if (mine === asked && !optiscanStrip.turn(tab, now)) show(tab);
+}
+for (const b of tabs.querySelectorAll("button")) b.onclick = () => go(b.dataset.tab);
 // A double click on a frame of the cut table opens it in the Edit window.
 $("strip-box").addEventListener("dblclick", (e) => { if (now === "cut" && e.target.closest(".win")) show("edit"); });
 
 // Turning on the cut table: the buttons of the Edit window do the work, for the frame chosen there. Frames are put
 // upright by the server when a scan opens (Settings, Turn frames upright).
 for (const [turn, does] of [["turn-left", "rot-left"], ["turn-right", "rot-right"]]) $(turn).onclick = () => { $(does).click(); window.optiscanSave?.(); };  // saved at once: the large picture is made from what is saved
-show(["scan", "cut", "edit", "dust", "export"].includes(sessionStorage.getItem(KEPT)) ? sessionStorage.getItem(KEPT) : "scan");
+show(["scan", "rolls", "cut", "edit", "dust", "export"].includes(sessionStorage.getItem(KEPT)) ? sessionStorage.getItem(KEPT) : "scan");

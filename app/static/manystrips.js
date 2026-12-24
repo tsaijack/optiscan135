@@ -109,7 +109,7 @@ const ready = !asked.length ? Promise.resolve() : (async () => {
   draw();
   if (!inDust && sessionStorage.getItem(ROW) !== asked.join()) {  // these strips were only just asked for: their first frame. Not when a page is loaded anew that shows another strip by now
     sessionStorage.setItem(ROW, asked.join());
-    if (list.length && !active() && (sessionStorage.getItem("optiscan-tab") || "scan") !== "scan") await go(list.at(1));
+    if (list.length && !active() && !["scan", "rolls"].includes(sessionStorage.getItem("optiscan-tab") || "scan")) await go(list.at(1));
   }
   const unknown = list.strips.some((s) => !s.frames);
   for (const s of list.strips) {  // one after another: opening takes memory and the processor

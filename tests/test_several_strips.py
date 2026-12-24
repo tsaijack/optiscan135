@@ -543,6 +543,29 @@ class Row(Several):
         self.until(lambda: self.ask("GET", f"/api/scan?scan={OLD}")[1], lambda s: s["ready"])
         self.assertNotIn("2", {n for n, s in self.kept(OLD)["frames"].items() if s.get("brightness")})
 
+    def test_the_rolls_window_is_told_the_strip_of_its_own_page(self):
+        """Two pages, each with its strip: "open" of /api/rolls is that of the page that asks, not the one opened last."""
+        self.make(NEW)
+        self.open_strip(NEW)
+        opened = lambda on: self.ask("GET", f"/api/rolls{on}")[1]["open"]
+        self.assertEqual([opened(on) for on in (f"?scan={OLD}", f"?scan={NEW}", "", "?scan=-")], [OLD, NEW, NEW, None])
+        self.assertEqual(self.ask("GET", "/api/rolls?scan=gone")[1]["closed"], "gone")  # opened again by the page (strip.js)
+        status, said = self.ask("POST", "/api/rolls/new?scan=gone", {"name": "R", "strips": [NEW, OLD]})  # a change of a roll is of no strip
+        self.assertEqual((status, said["rolls"][0]["strips"]), (200, [NEW, OLD]))
+        self.assertEqual(self.ask("POST", "/api/rolls/change", {"id": said["id"], "notes": "x"})[0], 200)  # nor has it to name one
+        # a picture of a strip that is open is that of the strip as it is edited now, whichever page shows it
+        before = self.ask("GET", f"/api/rolls/frame.jpg?name={OLD}&n=1")[1]
+        self.ask("PUT", f"/api/frame/1/settings?scan={OLD}", {"brightness": 40})
+        self.assertNotEqual(self.ask("GET", f"/api/rolls/frame.jpg?name={OLD}&n=1")[1], before)
+
+    def test_a_strip_deleted_for_good_leaves_its_roll_and_the_others_open(self):
+        self.make(NEW)
+        self.open_strip(NEW)
+        self.ask("POST", "/api/rolls/new", {"name": "R", "strips": [OLD, NEW]})
+        self.assertEqual(self.ask("POST", f"/api/project/delete?scan={OLD}", {"confirm": OLD})[0], 200)
+        got = self.ask("GET", f"/api/rolls?scan={NEW}")[1]
+        self.assertEqual((got["rolls"][0]["strips"], got["open"]), ([NEW], NEW))
+
     def test_held_beside_is_not_the_one_opened_last(self):
         self.make(NEW)
         self.assertEqual(self.ask("POST", "/api/open", {"name": NEW, "beside": True})[0], 200)

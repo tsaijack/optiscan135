@@ -1,0 +1,515 @@
+// The Rolls window: the rolls in work, each a page of a negative binder with its strips one under the other, and the strips in no
+// roll; at the right what is chosen, as a contact sheet. Local addition (Film-scanner, 2026-12-24), not upstream: the window, its
+// menus and the choice "New strips go to" of the Scan window are made here; the server's part is app/rolls.py, what is asked before a strip goes is in strips.js.
+//   Choosing only marks. What is chosen is what Cut, Edit, Dust and Export work on: the strip is opened when one of them is
+// entered (window.optiscanEnter, asked by tabs.js), or when a view here needs it open.
+//   The views at the right: Sheet, the frames small, made by the server from the cache of a strip that need not be open; Frame, the
+// view of the Cut window (cutview.js) with the filmstrip under it; Negative, the view of the Scan window (scanview.js) with its column.
+import { pref, setPref } from "./prefs.js";
+import { LOUPE, MAGS, loupeSpot, loupeStepper, loupeSwitch } from "./viewbar.js";
+import { askClear, askClearAll, askDelete, askPreviews, frames as framesOf, page, straighten } from "./strips.js";
+
+const $ = (id) => document.getElementById(id), app = $("app");
+const make = (tag, id, props = {}, ...inside) => {  // `id`: "" for an element without one
+  const e = Object.assign(document.createElement(tag), id && { id }, props);
+  e.append(...inside);
+  return e;
+};
+const button = (text, title, onclick, props = {}) => make("button", "", { textContent: text, title, onclick, ...props });
+const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+document.head.append(make("link", "", { rel: "stylesheet", href: "rolls.css" }));
+
+// ---------- what there is, and what is chosen ----------
+let rolls = [], strips = [], rows = new Map(), open = null, scans = "", loaded = false;
+const KEPT = "optiscan-rolls";
+// strip: the one chosen last; roll: the roll chosen, null when a strip is; of: {roll: the strip of it chosen last}; at: the scan that was open then
+let chosen = { strip: null, roll: null, of: {}, at: null };
+try { chosen = { ...chosen, ...JSON.parse(sessionStorage.getItem(KEPT)) }; } catch (e) { /* as at the first start */ }
+const keep = () => { chosen.at = open; try { sessionStorage.setItem(KEPT, JSON.stringify(chosen)); } catch (e) { /* only a convenience */ } };
+const marked = new Set();  // several strips, to move together
+let naming = null, view = "sheet", opening = null;
+
+const rollOf = (name) => rolls.find((r) => r.strips.includes(name)) || null;
+const rollNow = () => rolls.find((r) => r.id === chosen.roll) || null;
+const there = (r) => r.strips.filter((n) => rows.has(n));
+const when = (name) => (rows.get(name)?.label || name).split(" · ")[0].replace(/ (\d{4}) (?=\d\d:)/, (_, y) => (+y === new Date().getFullYear() ? " " : ` ${y} `));
+
+/** What Cut, Edit, Dust and Export work on: {roll, strip}. They work on one strip at a time (the server has one scan open), so of a
+    roll it is the strip chosen last. THE WHOLE ROLL GOES HERE: once several strips can be open, this gives all of `there(roll)`,
+    and `optiscanEnter` below opens them. */
+function worksOn() {
+  const roll = rollNow();
+  if (!roll) return { roll: null, strip: rows.has(chosen.strip) ? chosen.strip : null };
+  const mine = there(roll);
+  return { roll, strip: [chosen.of[roll.id], open, mine[0]].find((n) => mine.includes(n)) || null };
+}
+function choose({ strip = null, roll = null }) {
+  if (strip) { const r = rollOf(strip); if (r) chosen.of[r.id] = strip; }
+  chosen.strip = strip; chosen.roll = roll;
+  keep();
+  view = "sheet";
+  mark(); right();
+}
+
+async function ask(path, body) {  // the answer of the server, or null and its words on the page
+  try {
+    const r = await fetch(`/api/rolls${path}`, body ? { method: "POST", body: JSON.stringify(body) } : {});
+    const doc = await r.json();
+    if (r.ok) return doc;
+    say(doc.error || "Not done", true);
+  } catch (e) { say("The program does not answer", true); }
+  return null;
+}
+let again = 0;
+async function load() {
+  const got = await ask("");
+  if (!got) return;
+  clearTimeout(again);
+  const was = open;
+  ({ rolls, strips, open } = got);
+  scans = got.folder;
+  rows = new Map(strips.map((s) => [s.name, s]));
+  if (!loaded ? chosen.at !== open : was !== open) {  // opened by another window (a scan just made), or put away by New strip
+    const r = open && rollOf(open);
+    if (r) chosen.of[r.id] = open;
+    if (!r || chosen.roll !== r.id) Object.assign(chosen, { strip: open, roll: null });
+    keep();
+  }
+  loaded = true;
+  const now = rows.get(open);
+  if (now && !now.picture) again = setTimeout(load, 1500);  // its small picture is still being made
+  draw();
+}
+async function changed(what, body) {
+  const got = await ask(`/${what}`, body);
+  if (got) { rolls = got.rolls; draw(); }
+  return got;
+}
+const move = async (names, roll, before = null) => { marked.clear(); await changed("move", { strips: names, roll, before }); };
+
+// ---------- a strip opened, in place: the page stays as it is and takes the frames of it ----------
+async function openStrip(name, frame = 1) {
+  while (opening) await opening;
+  if (open === name) return true;
+  opening = (async () => {
+    // strip.js: what was changed on the strip shown is with the server first, or that strip stays; then this one takes its place
+    if (await optiscanStrip.swap(name, frame)) { open = name; keep(); return true; }
+    say(optiscanStrip.why || "Could not open that strip", true);
+    return false;
+  })();
+  const ok = await opening;
+  opening = null;
+  window.dispatchEvent(new Event("optiscan:strip"));
+  return ok;
+}
+async function ready() {  // the scan open can be worked on
+  for (;;) {
+    const scan = await fetch("/api/scan").then((r) => r.json()).catch(() => ({ error: "The program does not answer" }));
+    if (scan.ready) return true;
+    if (scan.error) { say(scan.error, true); return false; }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+window.optiscanEnter = async (tab) => {
+  if (tab === "rolls") { await window.optiscanSave?.(); load(); return; }  // with the colours as they are now
+  const { strip } = worksOn();
+  if (tab !== "scan" && strip && strip !== open) await openStrip(strip);
+};
+window.optiscanAway = () => rolls.length > 0 && !app.classList.contains("tab-scan");  // scanner.js: a finished scan waits, and takes nobody off the window he works in
+
+// ---------- the window ----------
+const note = make("div", "rolls-note", { className: "note" });
+const say = (text, bad = false) => { note.textContent = text; note.classList.toggle("err", bad); };
+Object.assign(page, { say, load });
+Object.defineProperty(page, "strips", { get: () => strips });
+const add = button("New roll", "A new roll, with the strips marked in it when there are several", () => newRoll(marked.size > 1 ? inOrder(marked) : []));
+add.id = "rolls-new";
+const binder = make("div", "rolls-list", {}), loose = make("div", "", { className: "film-rows" });
+const all = make("input", "rolls-all", { type: "checkbox", checked: pref("rolls-all", false) === true, onchange: () => { setPref("rolls-all", all.checked); draw(); } });
+const left = make("section", "rolls-left", {},
+  make("div", "", { className: "rolls-bar" }, add, make("span", "", { className: "note", textContent: "Click to choose · Ctrl-click for several · drag to move or sort" })),
+  note, binder,
+  make("section", "", { className: "rolls-loose" }, make("h3", "", { textContent: "Not in a roll" }), loose),
+  make("div", "rolls-quiet", {}, make("label", "", { title: "Previews, and scans that a later scan of the same strip holds too" }, all, " Show previews and earlier scans"),
+    button("Clear old previews…", "Move the previews that no scan needs any more to the Recycle Bin. Asks first", () => askPreviews()),
+    button("Free space of all strips…", "Remove the large files of every strip that the program can make again. Asks first", () => askClearAll())));
+left.dataset.fit = "scroll-y";
+const title = make("h2"), sub = make("span", "rolls-sub", { className: "note" }), works = make("div", "rolls-works", { className: "note" });
+sub.dataset.fit = "elide";
+const views = make("span", "rolls-views", { className: "seg" }, ...[["sheet", "Sheet", "The frames side by side, as they are edited"], ["frame", "Frame", "One frame large, as Cut shows it. Opens the strip"], ["raw", "Negative", "The strip as the scanner read it, large. Opens the strip"]]
+  .map(([v, text, tip]) => { const b = button(text, tip, () => look(v)); b.dataset.v = v; return b; }));
+const glassOn = make("button", "rolls-loupe-on", { textContent: "Loupe", title: "Loupe: a window by the pointer shows the picture under it closer. Alt and the wheel change its size. Click a picture for full size" });
+const head = make("div", "rolls-head", {}, title, sub, make("span", "", { className: "gap" }), make("span", "rolls-glass", { className: "seg" }, glassOn), views, works);
+const sheet = make("div", "rolls-sheet", {}), loupe = make("div", "rolls-loupe", { hidden: true }, make("canvas"), make("span"));
+sheet.dataset.fit = "scroll-y"; sheet.dataset.tip = ""; loupe.dataset.fit = "float";
+app.append(left, head, sheet);
+document.body.append(loupe);
+const nowIs = make("span", "rolls-now", { title: "What Cut, Edit, Dust and Export work on. Chosen on the Rolls page" });
+nowIs.dataset.fit = "elide";
+$("update-note").before(nowIs);
+
+// ---------- left: the binder ----------
+// The picture of a strip stands upright, the first frame on top. A cell shows one frame of it, laid down a quarter to the left:
+// the first frame of the strip at the left, a picture taken upright lying as it does on the film.
+function cell(src, p) {
+  const img = make("img", "", { src, alt: "", loading: "lazy", draggable: false });
+  Object.assign(img.style, { width: `${100 / (p.w * p.shape)}%`, height: `${(100 * p.shape) / p.h}%`, left: `${50 - (100 * (p.y + p.h / 2 - 0.5)) / p.h}%`, top: `${50 + (100 * (p.x + p.w / 2 - 0.5)) / p.w}%` });
+  const c = make("span", "", { className: "film-frame" }, img);
+  Object.assign(c.style, { aspectRatio: p.shape, flexGrow: p.shape, maxWidth: `calc((100% - 15px) / 9 * ${p.shape})` });  // a common frame, 3 : 2, is a sixth of the film
+  return c;
+}
+const small = (s) => `/api/strips/picture.jpg?name=${encodeURIComponent(s.name)}&at=${s.picture}`;
+const drawn = new Map();  // name -> {key, el}: kept while it is the same, so that no picture is read again for a click
+function strip(name) {
+  const s = rows.get(name), key = s ? JSON.stringify([s.label, s.picture, s.at, s.edited, s.exported, s.straightened]) : "missing";
+  if (drawn.get(name)?.key === key) return drawn.get(name).el;
+  const film = make("div", "", { className: "film" }), el = make("div", "", { className: "film-strip", tabIndex: 0, draggable: true }, film, button("⋯", "More", null, { className: "rolls-more" }));
+  el.dataset.s = name;
+  if (!s) {
+    el.classList.add("missing");
+    film.append(make("span", "", { className: "film-says", textContent: `Missing: ${name}` }));
+    el.title = "The folder of this strip is not in the scans folder any more. It can be taken out of the roll by its menu";
+  } else {
+    const more = [s.dpi && `${s.dpi} dpi`, s.edited && "edited", s.exported && "exported", s.straightened.length && `frame ${s.straightened.join(", ")} straightened`];
+    el.title = [when(name), framesOf(s), ...more.filter(Boolean)].join(" · ");
+    if (s.picture && s.places.length) film.append(...s.places.map((p) => cell(small(s), p)));
+    else film.append(make("span", "", { className: "film-says", textContent: `${when(name)} · ${framesOf(s)} · no picture yet` }));
+  }
+  drawn.set(name, { key, el });
+  return el;
+}
+const isLoose = (s) => !rollOf(s.name) && (all.checked || s.name === open && !s.preview || s.name === chosen.strip || s.first && !s.preview);
+const inOrder = (names) => [...left.querySelectorAll(".film-strip")].map((e) => e.dataset.s).filter((n) => names.has(n));
+const framesIn = (r) => there(r).reduce((sum, n) => sum + (rows.get(n).places.length || rows.get(n).frames.length), 0);
+
+function draw() {
+  for (const n of [...marked]) if (!rows.has(n)) marked.delete(n);
+  if (chosen.roll && !rollNow()) { chosen.roll = null; keep(); }
+  if (chosen.strip && !rows.has(chosen.strip)) { chosen.strip = null; keep(); }
+  binder.replaceChildren(...rolls.map((r) => {
+    const name = naming === r.id ? nameField(r) : make("strong", "", { textContent: r.name, title: "Click to choose the roll, click again to change its name" });
+    const lost = r.strips.length - there(r).length;
+    const tab = make("div", "", { className: "roll-tab", tabIndex: 0, draggable: naming !== r.id }, name,
+      make("span", "", { className: "note", textContent: `${count(framesIn(r), "frame")}${lost ? ` · ${count(lost, "strip")} missing` : ""}` }), make("span", "", { className: "gap" }), button("⋯", "More", null, { className: "rolls-more" }));
+    const page_ = make("section", "", { className: "roll" }, tab, make("div", "", { className: "film-rows" }, ...r.strips.map(strip)),
+      ...(r.strips.length ? [] : [make("div", "", { className: "roll-empty note", textContent: "Drag strips here, or scan into this roll" })]));
+    page_.dataset.r = r.id;
+    return page_;
+  }));
+  const rest = strips.filter(isLoose).map((s) => strip(s.name));
+  loose.replaceChildren(...(rest.length ? rest : [make("span", "", { className: "note", textContent: strips.length ? "Every strip is in a roll." : "No strip scanned yet." })]));
+  for (const n of drawn.keys()) if (!rows.has(n) && !rollOf(n)) drawn.delete(n);
+  const field = binder.querySelector("input");
+  if (field && document.activeElement !== field) { field.focus(); field.select(); }
+  destination();
+  mark(); right();
+}
+/** What is chosen, shown: the classes at the left and the name in the bar at the top. Nothing is made anew. */
+function mark() {
+  const { roll, strip: now } = worksOn();
+  for (const e of left.querySelectorAll(".film-strip")) {
+    e.classList.toggle("on", marked.size ? marked.has(e.dataset.s) : !roll && e.dataset.s === now);
+    e.classList.toggle("works", e.dataset.s === now && (!!roll || marked.size > 0));
+  }
+  for (const e of binder.querySelectorAll(".roll")) e.classList.toggle("on", e.dataset.r === chosen.roll);
+  add.textContent = marked.size > 1 ? `New roll with ${marked.size} strips` : "New roll";
+  const of = roll || (now && rollOf(now));
+  nowIs.textContent = [of?.name, now ? (of ? `strip ${of.strips.indexOf(now) + 1}, ${when(now)}` : when(now)) : roll ? "no strip" : ""].filter(Boolean).join(" · ");
+}
+async function newRoll(names) {
+  const got = await ask("/new", { strips: names });
+  if (!got) return;
+  rolls = got.rolls; naming = got.id;
+  marked.clear();
+  choose({ roll: got.id });
+  draw();
+  binder.lastElementChild?.scrollIntoView({ block: "nearest" });
+}
+function nameField(r) {
+  const field = make("input", "", { value: r.name, maxLength: 80 });
+  field.setAttribute("aria-label", "Name of the roll");
+  const done = (take) => {
+    if (naming !== r.id) return;
+    naming = null;
+    const name = field.value.trim();
+    if (take && name && name !== r.name) changed("change", { id: r.id, name }).then((got) => got || draw()); else draw();
+  };
+  field.onblur = () => done(true);
+  field.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); };
+  return field;
+}
+
+// ---------- the mouse and the keys on it ----------
+left.addEventListener("click", (e) => {
+  if (e.target.closest("input, label, #rolls-new, #rolls-quiet")) return;
+  if (e.target.closest(".rolls-more")) { menuOf(e.target, e.clientX, e.clientY); return; }
+  const s = e.target.closest(".film-strip"), tab = e.target.closest(".roll-tab");
+  if (s) {
+    const name = s.dataset.s;
+    if (!rows.has(name)) return;
+    if (e.ctrlKey || e.metaKey) {
+      const { roll, strip: now } = worksOn();
+      if (!marked.size && now && !roll) marked.add(now);
+      if (!marked.delete(name)) marked.add(name);
+      if (marked.size === 1) { const [last] = marked; marked.clear(); choose({ strip: last }); return; }
+    } else marked.clear();
+    choose({ strip: name });
+  } else if (tab) {
+    const id = tab.parentElement.dataset.r;
+    marked.clear();
+    if (chosen.roll === id && e.target.tagName === "STRONG") { naming = id; draw(); } else choose({ roll: id });
+  } else if (marked.size) { marked.clear(); mark(); }
+});
+left.addEventListener("contextmenu", (e) => {
+  if (!e.target.closest(".film-strip, .roll-tab") || e.target.tagName === "INPUT") return;
+  e.preventDefault();
+  const r = e.target.getBoundingClientRect(), keys = e.clientX === 0 && e.clientY === 0;
+  menuOf(e.target, keys ? r.left + 20 : e.clientX, keys ? r.top + 20 : e.clientY);
+});
+left.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".film-strip, .roll-tab")) {
+    e.preventDefault(); e.stopPropagation();
+    e.target.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: e.ctrlKey }));
+  } else if (e.key === "F2" && e.target.matches(".roll-tab")) { naming = e.target.parentElement.dataset.r; draw(); }
+});
+
+// ---------- the menus: all that dragging does, and what is rare ----------
+let menu = null, menuFrom = null;
+function closeMenu() { menu?.remove(); menu = null; menuFrom?.focus?.(); menuFrom = null; }
+/** `items`: a text (a heading), null (a line), or [text, what it does, "danger" or false for one that cannot be chosen now]. */
+function showMenu(x, y, items, from) {
+  closeMenu();
+  menuFrom = from;
+  menu = make("div", "rolls-menu", {}, ...items.map((i) => (i === null ? make("hr") : typeof i === "string" ? make("div", "", { className: "note", textContent: i })
+    : button(i[0], "", () => { closeMenu(); i[1](); }, { className: i[2] || "", disabled: i[2] === false }))));
+  menu.setAttribute("role", "menu");
+  menu.dataset.fit = "scroll-y";
+  document.body.append(menu);
+  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+  menu.querySelector("button:not(:disabled)")?.focus();
+}
+window.addEventListener("pointerdown", (e) => { if (menu && !menu.contains(e.target)) { menuFrom = null; closeMenu(); } }, true);
+window.addEventListener("keydown", (e) => {  // before the keys of the page
+  if (!menu) return;
+  const all_ = [...menu.querySelectorAll("button:not(:disabled)")], at = all_.indexOf(document.activeElement);
+  if (e.key === "Escape") closeMenu();
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") all_.at((at + (e.key === "ArrowDown" ? 1 : -1)) % all_.length)?.focus();
+  else return;
+  e.preventDefault(); e.stopImmediatePropagation();
+}, true);
+window.addEventListener("resize", () => closeMenu());
+left.addEventListener("scroll", () => { closeMenu(); });
+
+const withThem = (name) => (marked.has(name) ? inOrder(marked) : [name]);  // a strip that is marked goes with the others
+function menuOf(target, x, y) {
+  const s = target.closest(".film-strip"), id = target.closest(".roll")?.dataset.r;
+  if (s) showMenu(x, y, ofStrip(s.dataset.s), s);
+  else if (id) showMenu(x, y, ofRoll(rolls.find((r) => r.id === id)), target.closest(".roll-tab"));
+}
+function ofStrip(name) {
+  const names = withThem(name), s = rows.get(name), mine = rollOf(name), k = mine?.strips.indexOf(name), last = mine && mine.strips.length - 1;
+  const them = names.length > 1 ? `with these ${names.length} strips` : "with this strip";
+  const items = [names.length > 1 ? count(names.length, "strip") : s ? `${when(name)} · ${framesOf(s)}` : `Missing: ${name}`, null];
+  if (mine && names.length === 1) items.push(["Move up", () => move([name], mine.id, mine.strips[k - 1]), k > 0 ? "" : false], ["Move down", () => move([name], mine.id, mine.strips[k + 2] ?? null), k < last ? "" : false], null);
+  if (s) items.push("Move to", ...rolls.filter((r) => !names.every((n) => r.strips.includes(n))).map((r) => [r.name, () => move(names, r.id)]), [`New roll ${them}`, () => newRoll(names)]);
+  if (names.some(rollOf)) items.push(["Out of the roll", () => move(names, null)]);
+  if (!s || names.length > 1) return items;
+  items.push(null, ["Show in folder", () => fetch("/api/reveal", { method: "POST", body: JSON.stringify({ path: `${scans}/${name}` }) }).then((r) => { if (!r.ok) say("The folder could not be shown", true); })]);
+  if (!s.preview) items.push([s.undo ? "Undo straightening" : "Straighten", () => straight(name, s.undo ? "undo" : "straighten")], ["Free space…", () => askClear(s)]);
+  items.push(["Delete…", () => askDelete(s), "danger"]);
+  return items;
+}
+function ofRoll(r) {
+  const k = rolls.indexOf(r);
+  return [r.name, null, ["Scan into this roll", () => { into(r.id); $("tabs").querySelector('[data-tab="scan"]').click(); }], ["Change the name", () => { naming = r.id; draw(); }], null,
+    ["Move up", () => changed("order", { id: r.id, before: rolls[k - 1].id }), k > 0 ? "" : false], ["Move down", () => changed("order", { id: r.id, before: rolls[k + 2]?.id ?? null }), k < rolls.length - 1 ? "" : false], null,
+    ["Undo the roll (its strips stay)", () => changed("undo", { id: r.id })]];
+}
+async function straight(name, what) {  // of the strip that is open (app/strips.py): this one is opened first
+  choose({ strip: name });
+  say("Opening the strip…");
+  if (await openStrip(name) && await ready()) await straighten(what);
+}
+
+// ---------- dragging: into, between and out of rolls, and the order of both ----------
+const ins = make("div", "rolls-ins", { hidden: true });
+document.body.append(ins);
+let drag = null, drop = null;
+function noDrop() { ins.hidden = true; drop = null; for (const o of left.querySelectorAll(".over")) o.classList.remove("over"); }
+const lineAt = (box, y) => { ins.hidden = false; Object.assign(ins.style, { left: `${box.left}px`, width: `${box.width}px`, top: `${y - 2}px` }); };
+const mid = (box) => box.top + box.height / 2;
+left.addEventListener("dragstart", (e) => {
+  const s = e.target.closest?.(".film-strip"), tab = e.target.closest?.(".roll-tab");
+  if (!s && !tab) return;
+  closeMenu();
+  drag = s ? { strips: withThem(s.dataset.s) } : { roll: tab.parentElement.dataset.r };
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", "");  // some browsers begin no drag without something in it
+});
+left.addEventListener("dragover", (e) => {
+  if (!drag) return;
+  e.preventDefault();
+  noDrop();
+  if (drag.roll) {
+    const pages = [...binder.children], k = pages.findIndex((p) => e.clientY < mid(p.getBoundingClientRect())), box = pages.at(k).getBoundingClientRect();  // -1: the last
+    lineAt(box, k < 0 ? box.bottom + 9 : box.top - 9);
+    drop = { before: k < 0 ? null : pages[k].dataset.r };
+    return;
+  }
+  const to = e.target.closest(".roll");
+  if (!to) { if (e.target.closest(".rolls-loose")) { left.querySelector(".rolls-loose").classList.add("over"); drop = { roll: null }; } return; }
+  to.classList.add("over");
+  const here = [...to.querySelectorAll(".film-strip")], k = here.findIndex((s) => e.clientY < mid(s.getBoundingClientRect()));
+  if (here.length) { const box = here.at(k).getBoundingClientRect(); lineAt(box, k < 0 ? box.bottom : box.top); }
+  drop = { roll: to.dataset.r, before: k < 0 ? null : here[k].dataset.s };
+});
+left.addEventListener("dragleave", (e) => { if (!left.contains(e.relatedTarget)) noDrop(); });
+left.addEventListener("drop", (e) => {
+  if (!drag) return;
+  e.preventDefault();
+  const from = drag, to = drop;
+  drag = null; noDrop();
+  if (!to) return;
+  if (from.roll) changed("order", { id: from.roll, before: to.before });
+  else if (to.roll || from.strips.some(rollOf)) move(from.strips, to.roll, to.before);
+});
+left.addEventListener("dragend", () => { drag = null; noDrop(); });
+
+// ---------- right: what is chosen ----------
+const whole = () => document.querySelector('#cut-zoom [data-v="whole"]')?.click();  // Frame begins with all of the picture; closer from there
+function look(v) {
+  const { strip: name } = worksOn();
+  view = name ? v : "sheet";
+  right();
+  if (view === "frame") whole();
+  if (view !== "sheet" && name !== open) openStrip(name);
+}
+async function showFrame(name, n) {
+  const roll = rollNow();
+  if (roll) { chosen.of[roll.id] = name; keep(); } else if (chosen.strip !== name) choose({ strip: name });
+  view = "frame";
+  mark(); right();
+  whole();
+  if (open !== name) await openStrip(name, n); else document.querySelector(`#filmstrip .card[data-n="${n}"]`)?.click();
+}
+let shownSheet = "";
+function right() {
+  const { roll, strip: name } = worksOn(), names = roll ? there(roll) : name ? [name] : [], s = rows.get(name);
+  title.textContent = roll ? roll.name : name ? `${rows.get(name).preview ? "Preview" : "Strip"} ${when(name)}` : loaded ? "Nothing chosen" : "";
+  sub.textContent = roll ? `${count(names.length, "strip")}, ${count(framesIn(roll), "frame")}` : s ? [framesOf(s), s.dpi && `${s.dpi} dpi`].filter(Boolean).join(" · ") : "";
+  works.textContent = roll && name ? `Cut, Edit, Dust and Export work on one strip at a time, now strip ${roll.strips.indexOf(name) + 1}. Click a picture for another.`
+    : marked.size > 1 && name ? `${marked.size} strips are marked, to move them together. Cut, Edit, Dust and Export work on the one clicked last: ${when(name)}.` : "";
+  for (const b of views.children) { b.classList.toggle("on", b.dataset.v === view); b.disabled = !name; }
+  $("rolls-glass").hidden = view !== "sheet" || !names.length;
+  const before = app.classList.contains("rolls-frame") || app.classList.contains("rolls-raw");
+  app.classList.toggle("rolls-frame", view === "frame");
+  app.classList.toggle("rolls-raw", view === "raw");
+  if (view !== "sheet") { window.dispatchEvent(new Event("resize")); return; }  // the views measure themselves
+  if (before) sheet.scrollTop = 0;
+  const key = JSON.stringify([roll?.id, roll?.strips, names.map((n) => [n, rows.get(n).at, rows.get(n).picture])]);
+  if (key === shownSheet) return;
+  shownSheet = key;
+  const cells = names.flatMap((n) => figures(rows.get(n), roll ? roll.strips.indexOf(n) + 1 : 0));
+  sheet.style.setProperty("--across", roll ? (cells.length > 18 ? 6 : cells.length > 6 ? 4 : 3) : cells.length > 1 ? 2 : 1);
+  sheet.replaceChildren(...cells);
+  sheet.scrollTop = 0;
+  if (!roll && s && !s.preview && app.classList.contains("tab-rolls") && !(s.picture && s.places.length) && name !== open) openStrip(name).then(() => load());  // never opened: no other way to a picture of it
+}
+/** The frames of a strip for the sheet: at once cut from the small picture of the strip, then the frame as it is edited. */
+function figures(s, k) {
+  if (!s.picture || !s.places.length) return [make("figure", "", { className: "blank" }, make("figcaption", "", { textContent: `${k ? `Strip ${k}: ` : ""}no pictures yet` }))].map((f) => { f.onclick = () => showFrame(s.name, 1); return f; });
+  const src = new Image();
+  const made = s.places.map((p) => {
+    const rough = make("canvas"), img = make("img", "", { alt: "", loading: "lazy", draggable: false, src: frameUrl(s, p.n, 640) });
+    img.onload = () => rough.remove();
+    img.onerror = () => img.remove();  // the large files of it were cleared: the small picture stays
+    const f = make("figure", "", {}, rough, img, make("figcaption", "", { textContent: k ? `${k} · ${p.label}` : p.label }));
+    f.setAttribute("aria-label", `${k ? `Strip ${k}, frame` : "Frame"} ${p.label}`);
+    f.onclick = () => showFrame(s.name, p.n);
+    f.of = { s, p };
+    return { f, p, rough };
+  });
+  src.onload = () => made.forEach(({ p, rough }) => cutOut(src, p, rough));
+  src.src = small(s);
+  return made.map(({ f }) => f);
+}
+const frameUrl = (s, n, size) => `/api/rolls/frame.jpg?name=${encodeURIComponent(s.name)}&n=${n}&size=${size}&v=${s.at}`;
+function cutOut(src, p, to) {
+  const w = p.w * src.naturalWidth, h = p.h * src.naturalHeight, turn = (p.turn + 270) % 360, lies = turn % 180;
+  to.width = Math.max(1, Math.round(lies ? h : w)); to.height = Math.max(1, Math.round(lies ? w : h));
+  const c = to.getContext("2d");
+  c.translate(to.width / 2, to.height / 2);
+  c.rotate((turn * Math.PI) / 180);
+  c.drawImage(src, p.x * src.naturalWidth, p.y * src.naturalHeight, w, h, -w / 2, -h / 2, w, h);
+}
+
+// ---------- the loupe over the sheet ----------
+const glass = loupe.firstChild, near = new Map(), stepLoupe = loupeStepper();  // near: the larger pictures looked at last
+let mag = MAGS.includes(pref("rolls-loupe-mag")) ? pref("rolls-loupe-mag") : 1, pointer = null, rest = 0;
+const sw = loupeSwitch(glassOn, "rolls-loupe", () => paintLoupe());
+function paintLoupe() {
+  const f = pointer && sw?.on && !menu ? document.elementFromPoint(pointer.x, pointer.y)?.closest?.("#rolls-sheet figure") : null;
+  const base = f?.of && (f.querySelector("img")?.naturalWidth ? f.querySelector("img") : f.querySelector("canvas"));
+  loupe.hidden = !base;
+  if (!base) return;
+  const { s, p } = f.of, url = frameUrl(s, p.n, 2048), big = near.get(url), pic = big?.naturalWidth ? big : base;
+  if (!big) {
+    clearTimeout(rest);
+    rest = setTimeout(() => {
+      const img = new Image();
+      near.set(url, img);
+      if (near.size > 12) near.delete(near.keys().next().value);
+      img.onload = paintLoupe;
+      img.src = url;
+    }, 120);
+  }
+  const W = pic.naturalWidth || pic.width, H = pic.naturalHeight || pic.height, box = f.getBoundingClientRect(), k = Math.min(box.width / W, box.height / H);
+  const fx = (pointer.x - box.left - (box.width - W * k) / 2) / (W * k), fy = (pointer.y - box.top - (box.height - H * k) / 2) / (H * k);
+  if (fx < 0 || fy < 0 || fx > 1 || fy > 1) { loupe.hidden = true; return; }
+  // its size: three times the picture on the sheet, or closer by twos; said in per cent of the full frame
+  const d = Math.round(LOUPE * (window.devicePixelRatio || 1)), z = 3 * mag * k * (window.devicePixelRatio || 1), c = glass.getContext("2d");
+  if (glass.width !== d) glass.width = glass.height = d;
+  c.fillStyle = "#222"; c.fillRect(0, 0, d, d);
+  c.imageSmoothingQuality = "high";
+  c.drawImage(pic, d / 2 - fx * W * z, d / 2 - fy * H * z, W * z, H * z);
+  const long = p.turn % 180 ? p.full[1] : p.full[0];
+  loupe.lastChild.textContent = `${Math.round((100 * z * W) / long)} %${pic === big ? "" : near.get(url) ? " · soft" : " · loading…"}`;
+  const at = sheet.getBoundingClientRect(), [x, y] = loupeSpot(pointer.x - at.left, pointer.y - at.top, at);
+  loupe.style.transform = `translate(${at.left + x}px, ${at.top + y}px)`;
+}
+sheet.addEventListener("pointermove", (e) => { pointer = { x: e.clientX, y: e.clientY }; paintLoupe(); });
+sheet.addEventListener("pointerleave", () => { pointer = null; clearTimeout(rest); paintLoupe(); });
+sheet.addEventListener("scroll", () => paintLoupe());
+sheet.addEventListener("wheel", (e) => {
+  const m = e.altKey ? stepLoupe(e, mag) : null;
+  if (e.altKey) e.preventDefault();
+  if (m !== null) { mag = m; setPref("rolls-loupe-mag", mag); paintLoupe(); }
+}, { passive: false });
+
+// ---------- the Scan window: where new strips go ----------
+const goes = make("select", "rolls-into", {});
+$("sc-options").after(make("label", "rolls-into-row", { className: "field", title: "A strip that is scanned joins this roll by itself. A strip scanned further stays in the roll it is in. A preview joins none" }, make("span", "", { textContent: "New strips go to" }), goes));
+const into = (id) => { setPref("rolls", { ...pref("rolls", {}), into: id }); destination(); };
+function destination() {
+  const now = pref("rolls", {})?.into;
+  goes.replaceChildren(new Option("No roll", ""), ...rolls.map((r) => new Option(r.name, r.id)), new Option("New roll", "new"));
+  goes.value = rolls.some((r) => r.id === now) ? now : "";
+}
+goes.onchange = async () => {
+  if (goes.value !== "new") { into(goes.value || null); return; }
+  const got = await ask("/new", {});
+  if (got) { rolls = got.rolls; into(got.id); draw(); } else destination();
+};
+
+// ---------- what makes the lists anew ----------
+let last, wasBusy = false;
+window.addEventListener("optiscan:snapshot", (e) => {
+  const d = e.detail || {};
+  if (d.last_scan !== last || (wasBusy && !d.busy)) { last = d.last_scan; load(); }
+  wasBusy = !!d.busy;
+});
+window.addEventListener("optiscan:opened", () => { if (!opening) load(); });
+say(sessionStorage.getItem("optiscan-strips-said") || "");
+sessionStorage.removeItem("optiscan-strips-said");
+load();

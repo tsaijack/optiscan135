@@ -168,8 +168,8 @@
   }
 
   // ---------- the line in the bar ----------
-  let line = null, words = "";
-  function say(text) { words = text; paint(); setTimeout(() => { if (words === text) { words = ""; paint(); } }, 8000); }
+  let line = null, words = "", why = "";  // why: the last of them, for a window that says it in a place of its own (rolls.js)
+  function say(text) { why = words = text; paint(); setTimeout(() => { if (words === text) { words = ""; paint(); } }, 8000); }
   function paint() {
     if (fixed || !line) return;
     const to = tab(), ready = read("ready"), edit = read("edit"), before = read("before");
@@ -208,5 +208,5 @@
     return !!r?.ok;
   }
 
-  window.optiscanStrip = { swap, hold, url, turn, made, missed, settle, get id() { return mine?.id; } };
+  window.optiscanStrip = { swap, hold, url, turn, made, missed, settle, get id() { return mine?.id; }, get why() { return why; } };
 })();

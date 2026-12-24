@@ -50,7 +50,7 @@ const LOUPE = 300, MAGS = [1, 2, 4];
 const TILE = 512, KEEP = 80, FLIGHTS = 3;  // pixels of a tile each way; tiles kept (about 1 MB each); requests at a time (the browser allows six to the server in all)
 const dpr = () => window.devicePixelRatio || 1;
 const within = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const shown = () => app.classList.contains("tab-scan") && app.style.display !== "none";
+const shown = () => app.matches(".tab-scan, .tab-rolls.rolls-raw") && app.style.display !== "none";
 const wins = () => [...box.querySelectorAll(".win")];
 
 // ---------- the pass shown: the rows of the scanner at work, or the open scan ----------
