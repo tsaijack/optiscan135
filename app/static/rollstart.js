@@ -188,7 +188,7 @@ function lines() {
 function paint() {
   const s = scan(), on = !!mine();
   if (out && !many()) out = null;
-  roll.hidden = !on && !(many() && now);
+  roll.hidden = !on && !(now && (many() || now.start));  // a strip chosen alone can go back to the start its roll has; to measure one takes the row
   roll.classList.toggle("on", on);
   roll.classList.toggle("asked", !!out);
   roll.disabled = working;
