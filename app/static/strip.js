@@ -24,7 +24,7 @@
     if (fixed) return;
     mine = s && about(s);
     write("mine", mine);
-    if (s && read("ready")?.id === s.id) write("ready", null);
+    if (s && read("ready")?.id === s.id) { write("ready", null); if (!s.preview) write("scanner", null); }  // the one in the scanner is this one now
     settle();
   }
   // The strip shown in a window of the editing is the one being edited from then on; the one before is offered.

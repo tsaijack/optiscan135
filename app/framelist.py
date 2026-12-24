@@ -69,4 +69,5 @@ def route(handler, query: dict):
     out = []
     for name in dict.fromkeys(unquote(n) for n in names):
         out.append(about(name, handler.desk.of(folder_of(name).resolve())))
+    handler.desk.room(len(out))
     return handler.json({"strips": out})

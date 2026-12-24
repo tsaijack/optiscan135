@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import test_several_strips as several  # it sets the path to app/
+import desk
 import dust
 import rollwork
 import server
@@ -164,6 +165,22 @@ class LookedAt(Roll):
         self.assertEqual({n: self.files(n) for n in (A, B, C)}, before)
 
 
+class LongRoll(Roll):
+    def test_no_strip_of_the_row_has_to_go_for_another(self):
+        with mock.patch.object(desk, "KEEP", 2):
+            self.ask("GET", f"/api/frames?strips={A},{B},{C}")
+            for name in (A, B, C, A):
+                self.ask("POST", "/api/open", {"name": name, "beside": True})
+            self.assertEqual({s.id for s in server.Handler.desk.scans.values()}, {A, B, C})
+            self.ask("GET", f"/api/frames?strips={A}")  # a short one again
+            self.make("20261222-200000")
+            with mock.patch.object(desk, "MOST", 2):
+                self.ask("GET", f"/api/frames?strips={A},{B},{C}")
+                self.ask("POST", "/api/open", {"name": "20261222-200000", "beside": True})
+            self.assertEqual(len(server.Handler.desk.scans), 2)
+        self.until(lambda: self.held("20261222-200000").ready, bool)  # its files are closed before the folder goes
+
+
 class ExportStop(Roll):
     def test_stop_ends_the_export_after_the_frame_in_work(self):
         self.mark(A, 1)
@@ -201,7 +218,7 @@ globalThis.Event = class { constructor(t) { this.type = t; } };
 globalThis.addEventListener = (n, f) => (listeners[n] ||= []).push(f);
 globalThis.dispatchEvent = (e) => { for (const f of listeners[e.type] || []) f(e); };
 const watched = [];
-globalThis.MutationObserver = class { constructor(f) { watched.push(f); } observe() {} };
+globalThis.MutationObserver = class { constructor(f) { this.f = f; } observe(e, o) { if (o.childList) watched.push(this.f); } };
 const frames = JSON.parse(process.argv[2]);
 let slow = 0;
 globalThis.fetch = async (u) => { calls.push(u); const names = decodeURIComponent(u.split("strips=")[1]).split(","); const said = names.map((id) => ({ id, label: id, frames: frames[id] ?? null, missing: id === "gone" })).map((s) => (s.missing ? { ...s, frames: [] } : s)); if (slow) await new Promise((r) => setTimeout(r, slow)); return { ok: true, json: async () => ({ strips: said }) }; };

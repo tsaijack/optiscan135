@@ -42,7 +42,7 @@ deleted, or the roll is undone. The strip whose frame is worked on is never exch
   on with the strips left (`sessionStorage`), a page that is closed does not. Files are named by the number on the strip, not the number in the row.
 - **Copy to the whole roll** (`static/rollcopy.js`) is beside "Copy to all frames", which stays of the one strip. It asks first and can be taken back.
 - Of the strip of the frame chosen only: the kind of film, **Start colours**, Auto crop.
-- A roll of more than `KEEP` strips works, but the program opens and lets go of strips all the time.
+- For a roll of more than `KEEP` - 2 strips the program holds as many as it has (`Desk.room`), up to `MOST`. Tried with a small `KEEP`, not with so long a roll.
 
 ## Memory and time
 

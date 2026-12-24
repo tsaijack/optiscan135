@@ -350,6 +350,8 @@ stop.id = "ex-stop";
 Object.assign(stop, { textContent: "Stop", title: "End after the frame that is being written. The files already written stay", onclick: () => { halt = true; stop.disabled = true; } });
 $("ex-progress").append(stop);
 const LEFT = "optiscan-export-left";  // sessionStorage: the strips an export has still to go to, for the page loaded anew meanwhile
+let leaving = false;  // the page goes: its request is cut off, and that is no failure of the export
+window.addEventListener("beforeunload", () => { leaving = true; });
 const keepLeft = (left) => { try { left?.length ? sessionStorage.setItem(LEFT, JSON.stringify(left)) : sessionStorage.removeItem(LEFT); } catch { /* until the page is left */ } };
 async function run(numbers, places = null) {  // numbers: of the strip the page shows (Edit); places: [{strip, own}] instead, a request for each strip, one after another
   if (running) return;
@@ -368,7 +370,7 @@ async function run(numbers, places = null) {  // numbers: of the strip the page 
   const done = [], jobs = !places ? [{ on: optiscanStrip.id, frames: numbers }]
     : [...new Set(places.map((p) => p.strip))].map((on) => ({ on, frames: places.filter((p) => p.strip === on).map((p) => p.own) }));
   let on = jobs[0].on;  // the strip in work: the page may show another before it ends (strip.js)
-  const rows = scan?.frames[0]?.strip ? scan.frames : null, named = (label) => rows?.find((f) => f.strip === on && f.film === label)?.number ?? label;  // in the row of several strips
+  const rows = scan?.frames[0]?.strip ? scan.frames : null, named = (label) => (rows || window.optiscanMany?.places())?.find((f) => f.strip === on && f.film === label)?.number ?? label;  // in the row of several strips
   try {
     await window.optiscanSave?.();
     const text = `Exporting ${list.map((t) => SHORT[t.format]).join(", ")}`;
@@ -420,7 +422,7 @@ async function run(numbers, places = null) {  // numbers: of the strip the page 
     $("saved").textContent = `Export failed: ${e.message}${but}`;
   } finally {
     running = false;
-    keepLeft(null);
+    if (!leaving) keepLeft(null);
     $("ex-go").disabled = false;
     count();
   }
