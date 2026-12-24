@@ -501,7 +501,10 @@ function apply(s) {
   if (byHand() !== kind) putSide();  // another kind of scanner answers
   window.dispatchEvent(new CustomEvent("optiscan:snapshot", { detail: s }));
   applyLimits(s);
-  if (seenLast === undefined) { seenLast = s.last_scan; seenFrames = s.last_frames; }
+  if (seenLast === undefined) {
+    seenLast = s.last_scan; seenFrames = s.last_frames;
+    if (!s.error) optiscanStrip.missed(s.last_scan && lastPart(s.last_scan), s.pass?.dpi === 300);
+  }
   if (before && s.loads !== before.loads) loadPlan();  // a holder loaded again: the frames of the open preview may be of other film
   const busy = s.busy;
   const status = $("sc-status");
@@ -561,8 +564,13 @@ function apply(s) {
   const infraredOn = busy === "scan" && s.activity?.stage === "infrared";  // an 8200i's preview is there, its infrared pass still runs
   // With rolls in use (rolls.js) a scan that ends while another window is shown is opened when the person comes back to this one
   const ended = infraredOn || (!busy && (before?.busy === "scan" || waiting));
-  waiting = ended && !!window.optiscanAway?.();
-  const opening = ended && !waiting && s.last_scan && (s.last_scan !== seenLast || s.last_frames !== seenFrames) && (!s.error || s.by_hand);
+  const fresh = ended && s.last_scan && (s.last_scan !== seenLast || s.last_frames !== seenFrames) && (!s.error || s.by_hand);
+  waiting = fresh && !!window.optiscanAway?.();
+  const opening = fresh && !waiting;
+  if (waiting && optiscanStrip.made(lastPart(s.last_scan), (s.pass || before?.pass)?.dpi === 300)) {  // told of in the bar at the top, whose button opens it (strip.js)
+    waiting = false;
+    seenLast = s.last_scan; seenFrames = s.last_frames;
+  }
   // by hand the snapshot tells of the picture made last, also of one before this job (`handOld`), which is not shown again
   const hand = s.by_hand ? s.hand_picture : null;
   if (busy && !before?.busy) handOld = before?.hand_picture?.id;
@@ -595,7 +603,9 @@ function apply(s) {
     seenLast = s.last_scan;
     seenFrames = s.last_frames;
     if (s.by_hand) inPlace = true;  // the picture of the frame stays till its scan is there, also while an infrared pass goes on
-    pullRows().then(() => openOnServer({ name: lastPart(s.last_scan) })).then(() => openInPlace(s.by_hand && s.last_frames || 1)).catch(() => location.reload());
+    // the page stays with a strip being edited, which is told of the new one (strip.js)
+    if (optiscanStrip.made(lastPart(s.last_scan), (s.pass || before?.pass)?.dpi === 300)) { inPlace = false; hideLive(); }
+    else pullRows().then(() => openOnServer({ name: lastPart(s.last_scan) })).then(() => openInPlace(s.by_hand && s.last_frames || 1)).catch(() => location.reload());
   }
 }
 

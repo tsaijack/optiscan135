@@ -270,8 +270,8 @@ def quiet(folder: Path, at: str) -> Scan | None:
 
 def frame_picture(handler, folder: Path, n: int, size: int) -> bytes | None:
     """Frame n as Edit shows it, about `size` pixels along the film; None when that takes opening the scan."""
-    scan = handler.scan
-    if scan is None or scan.dir != folder or not scan.ready:
+    scan = strips.held(handler, folder)  # any that is open, not only the one the page shows (app/desk.py)
+    if scan is None or not scan.ready:
         scan = quiet(folder, pictured(folder)["at"])
     return scan.thumb(n, size) if scan is not None and n in scan.density else None
 
@@ -292,7 +292,8 @@ def _changed(scans: Path, what: str, body: dict) -> dict:
 
 
 def route(handler, method: str, parts: list, query: dict, scans: Path, entries) -> None:
-    """GET /api/rolls: the rolls and the strips. GET frame.jpg?name=&n=&size=: a frame of a strip, 404 where its cache
+    """GET /api/rolls: the rolls and the strips; "open" is the strip that the page which asks shows (`handler.scan`: of several that
+    are open the one it names). GET frame.jpg?name=&n=&size=: a frame of a strip, 404 where its cache
     has none (the strip whole, small: /api/strips/picture.jpg). POST new, change, move, order, undo: the rolls after it."""
     scans = scans.resolve()
     try:

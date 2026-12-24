@@ -37,8 +37,8 @@ function hint(n, f) {
     + (f.each ? `each colour is shown in its own pass (red at ${f.each[0]}, green at ${f.each[1]}, blue at ${f.each[2]}).` : "the bars are the first pass.") : "")
     + (unknown(f) ? "\nThe bars show how full the converter is. How much light the pixel itself holds is not measured on this model."
       : hand ? "\nThe bars show how full the converter is." : "\nThe bars show how full the sensor is: the pixel or the converter, whichever fills first.")
-    + (bare.has(window.optiscanLabel?.(n) ?? n) ? "\nNo infrared picture of this frame: its dust is marked by hand." : "");
-  return `Frame ${window.optiscanLabel?.(n) ?? n}, as scanned at exposure ${f.exposure ?? "?"}\n${lines.join("\n")}\nNoise is that of the scanner and the grain of the film together.${then}`;
+    + (bare.has(window.optiscanLabelOnStrip?.(n) ?? n) ? "\nNo infrared picture of this frame: its dust is marked by hand." : "");
+  return `Frame ${window.optiscanLabelOnStrip?.(n) ?? n}, as scanned at exposure ${f.exposure ?? "?"}\n${lines.join("\n")}\nNoise is that of the scanner and the grain of the film together.${then}`;
 }
 function show() {
   const box = $("q-sets");
@@ -59,7 +59,7 @@ function show() {
     set.className = `q-set${+n === frameNow ? " on" : ""}`;
     set.title = hint(n, measured);
     const cut = f.channels.some((ch) => ch.clipped > SHOW_CLIPPED || (ch.zero ?? 0) > SHOW_CLIPPED);
-    let html = `<span class="q-set-n">${window.optiscanLabel?.(n) ?? n}</span><div class="q-set-bars">`;
+    let html = `<span class="q-set-n">${window.optiscanLabelOnStrip?.(n) ?? n}</span><div class="q-set-bars">`;
     f.channels.forEach((ch, i) => {
       const from = Math.min(100, 100 * (ch.floor ?? 0));
       html += `<div class="q-bar mini ${COLOURS[i]}"><div class="q-zone" style="left:${100 * low}%;width:${100 * (top - low)}%"></div>`

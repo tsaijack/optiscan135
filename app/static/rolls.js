@@ -92,18 +92,14 @@ async function openStrip(name, frame = 1) {
   while (opening) await opening;
   if (open === name) return true;
   opening = (async () => {
-    await Promise.resolve(window.optiscanSave?.()).catch(() => {});  // a change of the strip open now that is not sent yet
-    window.dispatchEvent(new Event("optiscan:opening"));
-    try {
-      const r = await fetch("/api/open", { method: "POST", body: JSON.stringify({ name }) });
-      if (r.ok) { open = name; keep(); return true; }
-      say((await r.json()).error || "Could not open that strip", true);
-    } catch (e) { say("The program does not answer", true); }
+    // strip.js: what was changed on the strip shown is with the server first, or that strip stays; then this one takes its place
+    if (await optiscanStrip.swap(name, frame)) { open = name; keep(); return true; }
+    say(optiscanStrip.why || "Could not open that strip", true);
     return false;
   })();
   const ok = await opening;
   opening = null;
-  window.dispatchEvent(new CustomEvent("optiscan:opened", { detail: { frame: ok ? frame : 1 } }));  // refused: the one that was open is read again
+  if (!ok && rows.has(open)) choose({ strip: open });  // the windows still work on that one, and the bar at the top says so
   window.dispatchEvent(new Event("optiscan:strip"));
   return ok;
 }

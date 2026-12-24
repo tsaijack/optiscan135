@@ -276,6 +276,18 @@ def lama():
     return fill
 
 
+def warm() -> None:
+    """The model loaded and run once while the scanner is at rest: that holds every thread of the program up for a second or more, the
+    one that takes the lines from the scanner too (docs/several-strips.md). Without a model nothing is done, and with OPTISCAN_WARM=0
+    neither (it keeps the memory of the model free until the first repair). Local addition."""
+    if os.environ.get("OPTISCAN_WARM") == "0" or not model_file().exists():
+        return
+    try:
+        lama()(np.zeros((SIDE, SIDE, 3), np.float32), np.ones((SIDE, SIDE), bool))
+    except Exception as e:  # Repair says it when it is pressed
+        print(f"The repair model is not ready: {e}", file=sys.stderr)
+
+
 def pieces(mask: np.ndarray):
     """The pieces the repair goes through for what `mask` marks, in their order: (y0, x0, now, left) for each, a
     piece of SIDE pixels a side from (y0, x0), `now` what is filled in it this time and `left` how many pixels
@@ -1327,6 +1339,7 @@ class Marks:
 
 _open: dict | None = None  # the folder of a scan -> the Marks of the scan the editor made of it last
 _open_lock = threading.Lock()
+open_still = lambda folder: False  # whether the editor has the strip in `folder` open beside others (app/desk.py); set by server.py  # noqa: E731
 
 
 def marks_of(scan) -> Marks:
@@ -1343,7 +1356,7 @@ def marks_of(scan) -> Marks:
         m = getattr(scan, "dust_marks", None)  # kept on the scan, and let go with it: a table of them here would hold every scan made
         if last is None or m is None or m.shared is not last.shared:
             m = scan.dust_marks = Marks(scan, last)
-        _open = {k: v for k, v in _open.items() if v.job["running"] or v.mending.locked()}
+        _open = {k: v for k, v in _open.items() if v.job["running"] or v.mending.locked() or open_still(k)}
         _open[key] = m.shared["latest"]
         return m
 

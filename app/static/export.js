@@ -134,6 +134,9 @@ function note(text, title = "") {
 const ROUGH = 720;  // server.py PREVIEW: the quick render
 let previewTimer = 0, previewSeq = 0, previewOf = "", drawn = "", zoomed = false;  // drawn: what the picture shown was made from; made again from the same it does not go soft first
 const zoomAt = { x: 0.5, y: 0.5 };  // the place of the picture clicked for the full size, as shares of its sides
+// Where frame n of what is shown lies: its strip and its number there. With one strip alone the two are the same (manystrips.js).
+const placeOf = (n) => { const f = scan?.frames.find((x) => x.number === n); return { strip: f?.strip ?? scan?.id, own: f?.own ?? n }; };
+const ofFrame = (n, what) => { const p = placeOf(n); return optiscanStrip.url(`/api/frame/${p.own}/${what}`, p.strip); };
 const shownFrame = () => (scan?.frames.find((f) => f.number === lastFrame) || scan?.frames[0])?.number;
 function schedulePreview(now) {
   clearTimeout(previewTimer);
@@ -162,7 +165,7 @@ async function drawPreview() {
   if (previewOf !== key) {  // another frame: its small picture until the renders come
     previewOf = key;
     drawn = "";
-    setPicture(`/api/frame/${n}/thumb.jpg?v=${scan.at}`);
+    setPicture(ofFrame(n, `thumb.jpg?v=${scan.at}`));
   }
   const again = drawn === want;
   if (!again) box.classList.remove("zoom");
@@ -173,7 +176,7 @@ async function drawPreview() {
     if (!again && (zoomed || screen > ROUGH)) sizes.unshift(ROUGH);
     for (const size of sizes) {
       if (!again || !size) caption(size === ROUGH ? "…" : size ? ", sharpening…" : ", loading the full size…");
-      const r = await fetch(`/api/export/preview?${new URLSearchParams({ frame: n, size, ...options(t) })}`);
+      const r = await fetch(optiscanStrip.url(`/api/export/preview?${new URLSearchParams({ frame: placeOf(n).own, size, ...options(t) })}`, placeOf(n).strip));
       if (seq !== previewSeq) return;
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
       dust = r.headers.get("X-Dust");
@@ -203,7 +206,7 @@ async function drawSaving() {
   const lines = [...$("ex-targets").querySelectorAll(".saving")], list = targets();
   lines.forEach((el, i) => { if (!(n && isTiff(list[i] || {}) && list[i].optisave)) el.textContent = ""; });
   if (!n || !list.some((t) => isTiff(t) && t.optisave)) return;
-  if (!savings.has(key)) savings.set(key, fetch(`/api/frame/${n}/optisave`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+  if (!savings.has(key)) savings.set(key, fetch(ofFrame(n, "optisave")).then((r) => (r.ok ? r.json() : null)).catch(() => null));
   const o = await savings.get(key), f = scan?.frames.find((x) => x.number === n);
   if (n !== shownFrame() || !f) return;
   const text = !o ? "" : o.scale < 1 ? `Frame ${f.label ?? n}: ${Math.round(100 * o.scale)} % of the size, ${o.dpi} dpi (${o.why}); the file about ${Math.round(100 * o.scale * o.scale)} % as large`
@@ -232,12 +235,16 @@ async function loadFrames() {
     return;
   }
   if (!s?.ready) { scan = null; drawFrames(); return; }
+  await window.optiscanMany?.ready;
+  const row = window.optiscanMany?.places();
+  if (row) Object.assign(s, { name: `${window.optiscanMany?.strips().length} strips`, frames: row });  // every frame of the roll
   const fresh = !scan || scan.name !== s.name || scan.frames.length !== s.frames.length;
   const before = scan && JSON.stringify([scan.at, scan.frames]);
-  scan = { name: s.name, path: s.path, frames: s.frames, at: Math.max(fresh ? Date.now() : scan.at, window.optiscanVersion?.() || 0) };  // at: the thumbnails' version
+  scan = { id: s.id, name: s.name, path: s.path, frames: s.frames, at: Math.max(fresh ? Date.now() : scan.at, window.optiscanVersion?.() || 0) };  // at: the thumbnails' version
   if (fresh) ticked = new Set(s.frames.map((f) => f.number));
   if (fresh || before !== JSON.stringify([scan.at, scan.frames])) drawFrames();  // the same frames as they were: the row stays as it is
   schedulePreview(true);
+  follow();
 }
 const cardOf = (n) => $("ex-frames").querySelector(`.ex-card[data-n="${n}"]`);
 function show(n) {
@@ -263,8 +270,9 @@ function drawFrames() {
     const card = document.createElement("div"), name = f.label ?? f.number;
     card.className = `ex-card${ticked.has(f.number) ? " on" : ""}${f.number === now ? " shown" : ""}`;
     card.dataset.n = f.number;
+    if (f.strip) Object.assign(card.dataset, { strip: f.strip, own: f.own });  // for repaired.js
     card.title = `Frame ${name}: click to see it large`;
-    card.innerHTML = `<img alt="" src="/api/frame/${f.number}/thumb.jpg?v=${v}"><span>${name}</span><label title="Export frame ${name}"><input type="checkbox"${ticked.has(f.number) ? " checked" : ""}></label>`;
+    card.innerHTML = `<img alt="" src="${ofFrame(f.number, `thumb.jpg?v=${v}`)}"><span>${name}</span><label title="Export frame ${name}"><input type="checkbox"${ticked.has(f.number) ? " checked" : ""}></label>`;
     card.onclick = () => show(f.number);
     card.querySelector("label").onclick = (e) => e.stopPropagation();  // the box only ticks: it does not change the frame shown
     card.querySelector("input").onchange = (e) => tick(f.number, e.target.checked);
@@ -327,7 +335,7 @@ function dustText(done) {
   return [repaired.length ? `Dust repaired in frame${plural(repaired.length)} ${repaired.join(", ")}.` : "",
     ...[...failed].map(([frame, why]) => `Dust NOT repaired in frame ${frame}: ${why}.`)].filter(Boolean).join(" ");
 }
-async function run(numbers) {
+async function run(numbers, places = null) {  // numbers: of the strip the page shows (Edit); places: [{strip, own}] instead, a request for each strip, one after another
   if (running) return;
   const list = targets().filter((t) => t.on);
   const problem = clash(list);
@@ -339,25 +347,30 @@ async function run(numbers) {
   }
   running = true;
   $("ex-go").disabled = true;
-  const done = [];
+  const done = [], jobs = !places ? [{ on: optiscanStrip.id, frames: numbers }]
+    : [...new Set(places.map((p) => p.strip))].map((on) => ({ on, frames: places.filter((p) => p.strip === on).map((p) => p.own) }));
+  let on = jobs[0].on;  // the strip in work: the page may show another before it ends (strip.js)
+  const rows = scan?.frames[0]?.strip ? scan.frames : null, named = (label) => rows?.find((f) => f.strip === on && f.film === label)?.number ?? label;  // in the row of several strips
   try {
     await window.optiscanSave?.();
     const text = `Exporting ${list.map((t) => SHORT[t.format]).join(", ")}`;
     const say = (line) => { note(line); $("saved").textContent = line; };
     say(`${text}…`);
+    for (const job of jobs) {
+    on = job.on;
     let asking = true, r, out;
     const poll = setInterval(async () => {
       try {
-        const s = await (await fetch("/api/export")).json();
+        const s = await (await fetch(optiscanStrip.url("/api/export", on))).json();
         if (asking && s.running) {  // here the box with the bar says it, in the other windows the footer
-          $("saved").textContent = progress(text, s);
+          $("saved").textContent = progress(jobs.length > 1 ? `${text}, strip ${jobs.indexOf(job) + 1} of ${jobs.length}` : text, s);
           if ($("ex-note").textContent === `${text}…`) note("");
         }
       } catch { /* asked again at the next tick */ }
     }, POLL);
     try {
-      const body = { ...(numbers ? { frames: numbers } : {}), targets: list.map((t) => ({ ...options(t), ...(t.folder ? { folder: t.folder } : {}) })) };
-      r = await fetch("/api/export", { method: "POST", body: JSON.stringify(body) });
+      const body = { ...(job.frames ? { frames: job.frames } : {}), targets: list.map((t) => ({ ...options(t), ...(t.folder ? { folder: t.folder } : {}) })) };
+      r = await fetch(optiscanStrip.url("/api/export", on), { method: "POST", body: JSON.stringify(body) });
       out = await r.json();
     } finally {
       asking = false;
@@ -366,9 +379,12 @@ async function run(numbers) {
     }
     if (!r.ok) throw new Error(out.error || r.status);
     // one answer for all the targets: the time and the dust are of the whole export, said with the first
-    list.forEach((t, i) => done.push({ t, out: { ...out.results[i], seconds: i ? 0 : out.seconds, ...(i ? {} : { dust: out.dust }) } }));
+    const dusty = out.dust && { repaired: out.dust.repaired.map(named), unrepaired: out.dust.unrepaired.map((u) => ({ ...u, frame: named(u.frame) })) };
+    for (const o of out.results.flatMap((x) => x.optisave || [])) o.frame = named(o.frame);
+    list.forEach((t, i) => done.push({ t, out: { ...out.results[i], seconds: i ? 0 : out.seconds, ...(i ? {} : { dust: dusty }) } }));
+    }
     const files = done.reduce((n, d) => n + d.out.files.length, 0), seconds = done.reduce((n, d) => n + d.out.seconds, 0);
-    const where = done.map((d) => `${SHORT[d.t.format]}: ${d.t.folder ? d.t.folderText || d.t.folder : `export/${SUB[d.t.format]} beside the scan`}`).join("; ");
+    const where = [...new Set(done.map((d) => `${SHORT[d.t.format]}: ${d.t.folder ? d.t.folderText || d.t.folder : `export/${SUB[d.t.format]} beside the scan`}`))].join("; ");
     const title = done.map((d) => d.out.files.join(", ") + (d.out.note ? `. ${d.out.note}` : "")).join("\n");
     const dust = dustText(done);  // said in the line itself, not in its tooltip: dust left in a file is to be seen
     const small = done.flatMap((d) => (d.out.optisave || []).map((o) => `${o.frame}: ${Math.round(100 * o.scale)} %`));
@@ -378,8 +394,9 @@ async function run(numbers) {
     $("saved").title = title;
     $("ex-delete").hidden = false;  // an export is done: the temporary project can go
   } catch (e) {
-    note(`Export failed: ${e.message}`);
-    $("saved").textContent = `Export failed: ${e.message}`;
+    const wrote = done.reduce((n, d) => n + d.out.files.length, 0), but = wrote ? `. ${wrote} file${plural(wrote)} of the strips before it ${wrote === 1 ? "is" : "are"} written` : "";
+    note(`Export failed: ${e.message}${but}`);
+    $("saved").textContent = `Export failed: ${e.message}${but}`;
   } finally {
     running = false;
     $("ex-go").disabled = false;
@@ -387,6 +404,29 @@ async function run(numbers) {
   }
 }
 window.optiscanExport = run;
+// An export of this strip that was started before the page was loaded anew (another strip was looked at meanwhile): its bar
+// is shown again and it is followed to its end. Local addition (strip.js).
+async function follow() {
+  let on = scan?.id, mine = false;
+  const ask = async () => (await fetch(optiscanStrip.url("/api/export", on))).json();
+  try {
+    let s = running ? {} : await ask();
+    for (const strip of (!running && !s.running && window.optiscanMany?.strips()) || []) if (!s.running) { on = strip; s = await ask(); }
+    if (running || !s.running) return;
+    running = mine = true;
+    $("ex-go").disabled = true;
+    const text = `Exporting ${(s.formats || [s.format]).map((f) => SHORT[f]).join(", ")}`;
+    for (; s.running; s = await ask()) {
+      $("saved").textContent = progress(text, s);
+      await new Promise((r) => setTimeout(r, POLL));
+    }
+    note("The export of this strip is done.");
+  } catch { /* the server is gone */ }
+  if (!mine) return;
+  running = false;
+  $("ex-progress").hidden = true;
+  count();
+}
 
 // ---------- deleting the project: the strip just scanned is temporary ----------
 // Asked inside the page (a dialog): which folder, how large, that it cannot be undone. Keep is the default, and so is
@@ -483,7 +523,7 @@ $("closing-go").onclick = () => {
   window.pywebview?.api?.finish?.();
 };
 window.optiscanClosing = () => { askClosing(); return true; };  // the app's window is closing with a scan open or the scanner at work
-$("ex-go").onclick = () => run(scan ? scan.frames.filter((f) => ticked.has(f.number)).map((f) => f.number) : []);
+$("ex-go").onclick = () => run(null, scan.frames.filter((f) => ticked.has(f.number)).map((f) => placeOf(f.number)));
 $("ex-add").onclick = () => {
   const now = targets(), used = new Set(now.map((t) => t.format));
   now.push({ on: true, format: Object.keys(FORMATS).find((f) => !used.has(f)) || "jpeg", fit: "pad", colour: "white", margin: 0 });
