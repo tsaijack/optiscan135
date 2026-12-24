@@ -492,14 +492,14 @@ class Page(unittest.TestCase):
     def test_the_frame_clicked_last_is_the_one_shown(self):
         """A click on a third frame while the strip of the second is on its way: at every moment of the way."""
         b, c = [["POST", "/api/open", 200, s] for s in (self.B, self.C)]
-        ask = f'const first = optiscanStrip.swap("{NEW}", 2); WAIT; const second = optiscanStrip.swap("{self.C["id"]}", 5); said.push(await first, await second, optiscanStrip.busy, told);'
+        ask = f'const first = optiscanStrip.swap("{NEW}", 2); WAIT; const second = optiscanStrip.swap("{self.C["id"]}", 5); said.push(await first, await second, optiscanStrip.busy, told.slice()); dispatchEvent(new CustomEvent("optiscan:frame", {{ detail: {{ frame: 5 }} }})); said.push(optiscanStrip.busy);'
         shown = [["optiscan:opening", None], ["optiscan:opened", {"frame": 5}]]
         for wait, slow, opens, told in (("0", "", 1, shown),  # nothing was sent yet: the strip between is not opened at all
                                         ("await until(20)", "globalThis.optiscanSave = async () => { await until(40); return true; };", 1, shown),  # while the change is being saved
                                         ("await until(15)", "", 2, shown)):  # while the program opens the strip between: it is not shown
             js = self.LISTEN + slow + ask.replace("WAIT", wait)
             got = self.run_page(js, {"": self.A, "-edit": self.A, "optiscan-tab": "edit"}, [b, c] if opens == 2 else [c], slow_open=30 if opens == 2 else 0)
-            self.assertEqual(got["said"], [None, True, False, told], wait)
+            self.assertEqual(got["said"], [None, True, True, told, False], wait)  # it is over once the frame is in the page
             self.assertEqual(sum(x[1] == "/api/open" for x in got["calls"]), opens)
             self.assertEqual([json.loads(got["kept"][k])["id"] for k in ("optiscan-strip", "optiscan-strip-edit")], [self.C["id"]] * 2)
 
