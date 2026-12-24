@@ -30,6 +30,7 @@ import jsonfile  # noqa: E402  (app/jsonfile.py)
 import orient  # noqa: E402  (app/orient.py)
 import rollstart  # noqa: E402  (app/rollstart.py)
 import scanner  # noqa: E402  (app/scanner.py)
+import sheets  # noqa: E402  (app/sheets.py)
 from exports import Exports  # noqa: E402  (app/exports.py)
 from joins import CUT_FILE  # noqa: E402
 from projects import folder_text, link_inside, linked, scan_label  # noqa: E402  (app/projects.py)
@@ -509,6 +510,7 @@ class Scan(Exports):
             anew = (film == "positive") != self.positive
             self.film = film
             self.fit_cache.clear()
+        sheets.later(self)
         return anew
 
     def look(self, s: dict) -> dict:
@@ -880,6 +882,7 @@ class Scan(Exports):
                     list(pool.map(lambda n: self.dropped or self.density[n], numbers))
             if not self.dropped:  # a scan replaced by a newer cut writes no turns beside it
                 self._turn()
+                sheets.later(self)  # local addition: the pictures of the Rolls page
         except Exception:
             import traceback
             traceback.print_exc()
@@ -1457,6 +1460,7 @@ class Scan(Exports):
                 atomic.write(self.dir / OWN_FILE, json.dumps({"own": self.own}))
             self.edits[str(n)] = s
             atomic.write(self.dir / "edit.json", json.dumps({"frames": self.edits}, indent=1))
+        sheets.later(self)
         return s
 
     def render(self, n: int, d: np.ndarray, settings: dict | None = None, space: str = "srgb") -> np.ndarray:
