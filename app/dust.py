@@ -85,7 +85,7 @@ changed and takes the others from there, value for value.
 GET outline/N.G.json is where the repair of frame N replaced something, as lines around it that keep G pixels away
 (`outline`; local addition): the page draws them over the repaired frame, and they never lie on a replaced pixel.
 
-"Restore mould threads" (local addition): app/mouldwork.py, "mould" and "spared" of a record.
+"Repair mould" (local addition): app/mouldwork.py, "mould" and "spared" of a record.
 
 "Repair all" (POST repair; local addition) is one job for the folder: every frame in its order, its infrared read
 first where that was never done ("read" of its batch says where), and what is repaired as it is marked now passed over (`repair_all`). `job` then

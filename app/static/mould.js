@@ -1,4 +1,4 @@
-// "Restore mould threads" of the Dust page (app/mouldwork.py): the switch, its strength, the frame with the light given back, and where
+// "Repair mould" of the Dust page (app/mouldwork.py): the switch, its strength, the frame with the light given back, and where
 // Erase spares a place. Local addition (Film-scanner), not upstream. dust.html calls these at its hooks; `page` is what it lends.
 const $ = id => document.getElementById(id), API = '/api/dust/', wait = ms => new Promise(f => setTimeout(f, ms));
 const PLAIN = { on: false, strength: 100 }, FEW = 'Too few mould threads in this frame to measure: the ordinary repair is used.';

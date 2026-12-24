@@ -120,7 +120,7 @@
         </div>
         <div id="ir-about" class="text note"></div>
         <div id="mould" hidden>
-          <div class="row"><button id="mould-on" title="Give back the light that thin mould threads hold back, instead of painting over them: what lies under them comes back. Repair then paints only the thick places and the specks">Restore mould threads</button></div>
+          <div class="row"><button id="mould-on" title="Give back the light that thin mould threads hold back, instead of painting over them: what lies under them comes back. Repair then paints only the thick places and the specks">Repair mould</button></div>
           <div class="row" id="mould-all-row"><button id="mould-all" title="The same for every other frame of this strip, or of the roll that is chosen, whose infrared was read and where you have not set it yourself. Each frame has its own strength">Use for all frames</button></div>
           <div class="row" id="mould-row" title="How much light is given back. 100 %: what was measured in this frame. More, and dark threads come up">
             <label for="mould-strength">Strength</label><input id="mould-strength" type="range" min="0" max="150" step="5" aria-label="Strength of the light given back"><span id="mould-share"></span>
@@ -151,7 +151,7 @@
 <script src="strip.js"></script>
 <script type="module">
 import './icons.js';
-import { mouldPart } from './mould.js';  // local addition: "Restore mould threads"
+import { mouldPart } from './mould.js';  // local addition: "Repair mould"
 const c = document.getElementById('c'), g = c.getContext('2d'), $ = id => document.getElementById(id), app = $('app');
 const API = '/api/dust/', COLOUR = { dust: '255,77,106', scratch: '53,183,255' }, TILE = [1280, 800];
 const WHAT = {
@@ -323,11 +323,11 @@ function draw() {
   const left = info?.infrared_read ? Object.values(info.infrared_read).filter(v => v === false).length : 0;
   $('ir-read-row').hidden = irRead === null && !left; $('redo-row').hidden = irRead === false; $('ir-read').disabled = running() || irRead !== false; $('ir-read-all').disabled = running() || !left;
   if (!(running() && job.what == 'read')) $('ir-read-note').textContent = aboutRead();
-  $('ir-note').textContent = job && job.running && job.what == 'infrared' ? 'Reading the infrared picture…' : irRead === false ? 'The infrared of this frame has not been read: no dust was looked for in it yet.' : ir ? `${ir} of the marks are from the infrared picture${mould.works() ? ', not used while mould threads are restored' : ''}.` : 'No marks from the infrared picture in this frame.';
+  $('ir-note').textContent = job && job.running && job.what == 'infrared' ? 'Reading the infrared picture…' : irRead === false ? 'The infrared of this frame has not been read: no dust was looked for in it yet.' : ir ? `${ir} of the marks are from the infrared picture${mould.works() ? ', not used while Repair mould is on' : ''}.` : 'No marks from the infrared picture in this frame.';
   $('repair').disabled = $('repair-all').disabled = running(); $('redo-ir').disabled = busyHere(); $('all-note').textContent = aboutAll(); window.optiscanRollWork?.buttons();
   $('repair-note').textContent = job && job.running && job.what != 'repair' ? 'Waiting for the infrared picture…' : job && job.running ? going()[1]
-    : !something() ? 'Nothing is marked in this frame yet.' + (irRead === false ? ' Read its infrared first, or mark the dust by hand.' : '') : !repairedInfo ? (mould.on() ? 'Mould threads are restored here, not repaired yet.' : `${some(marks.length)}, not repaired yet.`)
-    : mould.on() || repairedInfo.mould != null ? (again ? 'Repaired, and changed since: press Repair this frame to have it repaired as it is set now.' : `Repaired, mould threads restored at ${repairedInfo.mould} %.`)
+    : !something() ? 'Nothing is marked in this frame yet.' + (irRead === false ? ' Read its infrared first, or mark the dust by hand.' : '') : !repairedInfo ? (mould.on() ? 'Repair mould is on, not repaired yet.' : `${some(marks.length)}, not repaired yet.`)
+    : mould.on() || repairedInfo.mould != null ? (again ? 'Repaired, and changed since: press Repair this frame to have it repaired as it is set now.' : `Repaired, with Repair mould at ${repairedInfo.mould} %.`)
     : repairedInfo.grow != null && grow != null && repairedInfo.grow != grow ? `Repaired with a width of ${repairedInfo.grow} px: press Repair for ${grow} px.`
     : fresh > 0 ? `Repaired with ${some(repairedInfo.marks)}; ${fresh} newer ${fresh == 1 ? 'one waits' : 'ones wait'} for another Repair.` : again ? `Repaired with ${some(repairedInfo.marks)}, and changed since: press Repair this frame to have it repaired as it is marked now.` : `Repaired with ${some(repairedInfo.marks)}.`;
   clearTimeout(keeping); keeping = setTimeout(remember, 250);
