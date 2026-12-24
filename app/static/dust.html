@@ -232,8 +232,9 @@ function setMode(m) { if (!repaired && (m == 'check' || m == 'repaired' && !comi
 // The frame before or after this one, in the strips of the roll too.
 function goFrame(d) { const n = frame + d, many = window.optiscanMany; note = '';
   if (many?.missed(optiscanStrip.id, n)) return;  // another strip is on its way: this frame is asked for instead
-  if (n >= 1 && n <= info.frames) { open(n, true); return; }
-  looked('step'); if (many?.beyond(n)) return;
+  looked('step');
+  if (n >= 1 && n <= info.frames) { open(n); return; }
+  if (many?.beyond(n)) return;
   looked('on'); note = d > 0 ? 'That was the last frame.' : 'That was the first frame.'; draw(); }
 function go(d) { if (mode == 'repaired') { goFrame(d); return; } const p = pieces(); if (mode == 'whole' || !p.length) return;
   if (d > 0 && mode == 'mark' && !checked.some(k => same(k, p[ti]))) change(marks, checked.concat([p[ti]]));
@@ -387,7 +388,7 @@ async function load(src) { const img = new Image(); img.src = optiscanStrip.url(
 // An opening that another has overtaken changes nothing: every await of open() is followed by `turn != opening`. Without
 // it the marks of one frame could arrive under another and be saved there by the next stroke (the first opening of a
 // frame with an infrared picture takes seconds on the server).
-async function open(n, step) { const turn = ++opening; openedAt = performance.now(); setTimeout(draw, 450); frame = n; picture = rough = repaired = repairedInfo = null; marks = []; checked = []; review = []; history = []; mode = (mode == 'repaired' || looked()) && (step || looked() == 'step' || info.repaired?.includes(n)) ? 'repaired' : 'whole'; looked(mode == 'repaired' ? 'on' : ''); app.className = 'v-' + mode; ti = 0; note = ''; unsaved = ''; irRead = null;
+async function open(n) { const turn = ++opening; openedAt = performance.now(); setTimeout(draw, 450); frame = n; picture = rough = repaired = repairedInfo = null; marks = []; checked = []; review = []; history = []; mode = (mode == 'repaired' || looked()) && (looked() == 'step' || info.repaired?.includes(n)) ? 'repaired' : 'whole'; looked(mode == 'repaired' ? 'on' : ''); app.className = 'v-' + mode; ti = 0; note = ''; unsaved = ''; irRead = null;
   irFound = irPicture = irPixels = level = trial = grow = irMask = null; masking++; $('ir-tools').hidden = true;
   frameSize = info.sizes?.[n] || null; placed = failed = false; mended = []; mendedOf = 0; back = null;
   try { const v = JSON.parse(sessionStorage.getItem(VIEW)); if (v && v.name == info.name && v.frame == n && v.key && v.key == info.keys?.[n]) back = v; } catch { /* the view starts over */ }
