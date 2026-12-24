@@ -292,6 +292,25 @@ class Held(Several):
         got = {name: {n: s["brightness"] for n, s in self.kept(name)["frames"].items()} for name in (OLD, NEW)}
         self.assertEqual(got, {OLD: {"1": 0.1, "2": 0.2}, NEW: {"1": 0.3}})
 
+    def test_a_strip_opened_while_a_request_looks_for_its_own_does_not_take_its_place(self):
+        """Handler.scan is changed by the request of another page at any moment: here between two looks at it."""
+        self.make(NEW)
+        old = server.Handler.scan
+        self.open_strip(NEW)
+        new = server.Handler.scan
+        self.assertEqual((old.id, new.id), (OLD, NEW))
+
+        class Asked:
+            path = "/api/frame/2/settings"
+            looks = 0
+
+            @property
+            def scan(self):
+                self.looks += 1
+                return old if self.looks <= at else new
+        for at in range(5):
+            self.assertIs(server.Handler.strip(Asked(), "PUT", {"scan": OLD}), old)
+
     def test_marks_drawn_in_turn_on_two_strips_all_stay(self):
         self.make(NEW)
         self.open_strip(NEW)
