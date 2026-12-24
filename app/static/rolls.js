@@ -185,7 +185,7 @@ function cell(src, p) {
 const small = (s) => `/api/strips/picture.jpg?name=${encodeURIComponent(s.name)}&at=${s.picture}`;
 const drawn = new Map();  // name -> {key, el}: kept while it is the same, so that no picture is read again for a click
 function strip(name) {
-  const s = rows.get(name), key = s ? JSON.stringify([s.label, s.picture, s.at, s.edited, s.exported, s.straightened]) : "missing";
+  const s = rows.get(name), key = s ? JSON.stringify([s.label, s.preview, s.picture, s.at, s.edited, s.exported, s.straightened]) : "missing";
   if (drawn.get(name)?.key === key) return drawn.get(name).el;
   const film = make("div", "", { className: "film" }), el = make("div", "", { className: "film-strip", tabIndex: 0, draggable: true }, film, button("⋯", "More", null, { className: "rolls-more" }));
   el.dataset.s = name;
@@ -194,10 +194,11 @@ function strip(name) {
     film.append(make("span", "", { className: "film-says", textContent: `Missing: ${name}` }));
     el.title = "The folder of this strip is not in the scans folder any more. It can be taken out of the roll by its menu";
   } else {
-    const more = [s.dpi && `${s.dpi} dpi`, s.edited && "edited", s.exported && "exported", s.straightened.length && `frame ${s.straightened.join(", ")} straightened`];
+    const kind = s.preview ? "Preview" : "Scan", more = [!s.preview && kind, s.dpi && `${s.dpi} dpi`, s.edited && "edited", s.exported && "exported", s.straightened.length && `frame ${s.straightened.join(", ")} straightened`];
     el.title = [when(name), framesOf(s), ...more.filter(Boolean)].join(" · ");
     if (s.picture && s.places.length) film.append(...s.places.map((p) => cell(small(s), p)));
     else film.append(make("span", "", { className: "film-says", textContent: `${when(name)} · ${framesOf(s)} · no picture yet` }));
+    el.append(make("span", "", { className: `film-kind${s.preview ? " preview" : ""}`, textContent: kind }));
   }
   drawn.set(name, { key, el });
   return el;

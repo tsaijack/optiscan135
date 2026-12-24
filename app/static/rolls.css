@@ -13,9 +13,8 @@
 #rolls-note:empty { display: none; }
 .gap { flex: 1; }
 
-/* a roll: a page of a negative binder, its holes along the left */
-.roll { position: relative; margin-bottom: 18px; padding: 0 14px 12px 40px; border: 1px solid #e9eff340; border-radius: 4px; background: linear-gradient(105deg, #e9eff32e, #e9eff316 38%, #e9eff328 70%, #e9eff318); box-shadow: 0 2px 8px #0005; }
-.roll::before { content: ""; position: absolute; left: 13px; top: 22px; bottom: 18px; width: 14px; background: radial-gradient(circle 6px, var(--panel) 92%, #0000) 0 0 / 14px 76px repeat-y; }
+/* a roll: a page of a negative binder. No binder holes: they looked like something to click */
+.roll { margin-bottom: 18px; padding: 0 14px 12px; border: 1px solid #e9eff340; border-radius: 4px; background: linear-gradient(105deg, #e9eff32e, #e9eff316 38%, #e9eff328 70%, #e9eff318); box-shadow: 0 2px 8px #0005; }
 .roll.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .roll-tab { display: flex; gap: 10px; align-items: center; height: 36px; cursor: grab; }
 .roll-tab strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; color: var(--text-hi); }
@@ -25,7 +24,7 @@
 .rolls-more:hover:not(:disabled) { background: none; color: #fff; }
 .roll-empty { display: grid; place-items: center; height: 46px; border: 1px dashed #e9eff344; border-radius: 2px; }
 .over .roll-empty { border-color: var(--accent); }
-.rolls-loose { padding: 0 14px 8px 40px; border: 1px solid transparent; border-radius: 4px; }
+.rolls-loose { padding: 0 14px 8px; border: 1px solid transparent; border-radius: 4px; }
 .rolls-loose h3 { margin: 4px 0 6px; font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--text); }
 .rolls-loose.over { border-color: var(--accent-line); }
 
@@ -38,12 +37,14 @@
 .film-frame img { position: absolute; max-width: none; transform: translate(-50%, -50%) rotate(-90deg); pointer-events: none; }
 #app.bw .film-frame img { filter: none; }
 .film-says { align-self: center; padding: 0 6px; font-size: 12px; color: var(--dim2); overflow-wrap: anywhere; }
+.film-kind { position: absolute; left: 12px; bottom: 14px; padding: 0 6px; border-radius: 3px; background: #000b; color: #fff; font-size: 11px; line-height: 16px; pointer-events: none; }
+.film-kind.preview { background: #f2c14e; color: #221a00; }
 .film-strip.on .film { outline: 2px solid var(--accent); }
 .film-strip.works:not(.on) .film { outline: 1px dashed var(--accent); }
 .film-strip.missing .film { background-color: #2a2420; }
 .film-strip .rolls-more { position: absolute; right: 8px; top: 10px; background: #000a; border-radius: 5px; opacity: 0; }
 .film-strip:is(:hover, :focus-within) .rolls-more { opacity: 1; }
-#rolls-quiet { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 18px; padding: 8px 0 0 40px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--dim2); }
+#rolls-quiet { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 18px; padding: 8px 0 0 14px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--dim2); }
 #rolls-quiet label { flex: 1 0 100%; }
 #rolls-quiet button { padding: 0; background: none; box-shadow: none; color: var(--dim2); font-size: 12px; text-decoration: underline; }
 #rolls-quiet button:hover { background: none; color: var(--text-hi); }
