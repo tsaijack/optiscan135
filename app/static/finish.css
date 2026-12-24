@@ -1,0 +1,18 @@
+/* The folder of a roll in the Export window (rollplace.js) and "Finish roll…" (finish.js). Local addition, not upstream. */
+#ex-roll { margin: 6px 0; padding: 2px 6px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel2); }
+#ex-roll[hidden], #ex-roll button[hidden], #ex-roll .note[hidden] { display: none; }
+#ex-roll .row { margin: 4px 0; align-items: center; }
+#ex-roll .lab { flex: none; color: var(--dim); font-size: 11px; }
+#ex-roll b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ex-roll button { flex: none; }
+#ex-roll label { display: flex; gap: 5px; align-items: center; font-size: 12px; }
+#ex-roll .warn { color: #e0b070; }
+.place { margin: 2px 0 6px; font-size: 12px; color: var(--text-hi); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#finish-ask { width: 520px; max-height: calc(100vh - 40px); overflow-y: auto; }
+#finish-ask li { overflow-wrap: anywhere; }
+#finish-ask progress { width: 100%; }
+#finish-ask .finish-question { font-size: 15px; color: var(--text-hi); }
+.finish-frames { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 2px; }
+.finish-frames button { flex: none; min-width: 34px; padding: 2px 6px; border: 1px solid transparent; }
+.finish-frames button:is(.changed, .none) { border-color: #e0b070; }
+.finish-frames button.out { opacity: .5; text-decoration: line-through; }
