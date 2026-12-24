@@ -206,25 +206,23 @@
   function say(text) { why = words = text; paint(); setTimeout(() => { if (words === text) { words = ""; paint(); } }, 8000); }
   function paint() {
     if (fixed || !line) return;
-    const to = tab(), ready = read("ready"), edit = read("edit"), before = read("before");
+    const to = tab(), ready = read("ready"), before = read("before");
     let text = words, name = "", act = null, drop = null;
     if (!text && ready && to !== "scan") {
-      [text, name] = ready.preview ? ["The preview of the next strip is ready", "Choose its frames"] : ["The new strip is ready", "Open it"];
+      [text, name] = ready.preview ? ["The preview of the next strip is ready", "Choose frames"] : ["The new strip is ready", "Open"];
       act = () => go(ready, "scan");
       drop = "ready";
-    } else if (!text && to === "scan" && edit && edit.id !== mine?.id) {
-      [text, name, act, drop] = [`Strip ${edit.label} is open too`, "Go on editing it", () => go(edit, "edit"), "edit"];
     } else if (!text && to !== "scan" && read("scanner") && scanned(mine)) {
       text = `Editing strip ${mine.label}. The next one is in Scan`;
     } else if (!text && to !== "scan" && before && before.id !== mine?.id) {
-      [text, name, act, drop] = [`Strip ${before.label} is open too`, "Back to it", () => go(before, to), "before"];
+      [text, name, act, drop] = [`Strip ${before.label} is open too`, "Open", () => go(before, to), "before"];
     }
     line.hidden = !text;
     line.replaceChildren();
     if (!text) return;
     line.append(Object.assign(document.createElement("span"), { textContent: text }));
     if (act) line.append(Object.assign(document.createElement("button"), { textContent: name, onclick: act }));
-    if (drop) line.append(Object.assign(document.createElement("button"), { textContent: "\u00d7", className: "drop", title: "Hide this. The strip stays in the Strips list", onclick: () => { write(drop, null); paint(); } }));
+    if (drop) line.append(Object.assign(document.createElement("button"), { textContent: "\u00d7", className: "drop", title: "Hide this. The strip stays on the Rolls page", onclick: () => { write(drop, null); paint(); } }));
   }
   if (!fixed) document.addEventListener("DOMContentLoaded", () => {
     line = document.createElement("div");
@@ -239,6 +237,7 @@
   async function hold(id) {
     const r = await plain("/api/open", { method: "POST", body: JSON.stringify({ ...folder(id), beside: true }) }).catch(() => null);
     if (r?.ok) await loaded(id);
+    if (r?.ok) window.dispatchEvent(new CustomEvent("optiscan:held", { detail: id }));  // its pictures can be asked for (rolls.js)
     return !!r?.ok;
   }
 

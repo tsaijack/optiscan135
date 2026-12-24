@@ -12,6 +12,11 @@
 .mate img:not([src]) { visibility: hidden; }
 .mate span { position: absolute; left: 3px; bottom: 1px; font-size: 11px; font-weight: normal; color: var(--text); text-shadow: 0 0 3px #000; }
 .mate-gone { flex: none; width: 128px; font-size: 11px; color: var(--dim); align-self: center; text-align: center; }
+/* Where a strip begins in the row, with its number in the roll */
+.strip-edge { flex: none; align-self: center; height: 88px; padding-left: 4px; border-left: 1px solid var(--dim); font-size: 11px; line-height: 14px; color: var(--text); cursor: default; }
+.mates .strip-edge { grid-column: 1 / -1; height: auto; padding: 2px 0 0; border-left: 0; border-top: 1px solid var(--dim); }
+/* Cut: the frames of the strip that is cut lie on a lighter ground */
+#app.tab-cut #filmstrip.of-roll .card { box-shadow: -4px 0 0 4px var(--track), 4px 0 0 4px var(--track); }
 .mates { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
 .mates:not(:empty) { margin: 6px 0; }
 .mates .mate { width: auto; height: 75px; }
@@ -27,8 +32,8 @@
 .roll-bar { height: 4px; margin: 6px 0 4px; background: var(--ctl2); border-radius: 2px; overflow: hidden; }
 .roll-bar[hidden], #roll-work .row[hidden], #roll-work .note:empty { display: none; }
 .roll-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
-#roll-work button, #copy-roll { flex: 1; }
-#copy-roll[hidden], .row:has(> #copy-roll[hidden]) { display: none; }
+#roll-work button { flex: 1; }
+#copy-roll[hidden] { display: none; }
 body.roll-works :is(#stop-row, #ir-stop-row) { display: none; }
 #ex-stop { margin-top: 6px; }
 #ex-stop[hidden] { display: none; }

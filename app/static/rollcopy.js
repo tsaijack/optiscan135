@@ -1,16 +1,17 @@
-// "Copy to the whole roll", beside "Copy to all frames" (which stays of the one strip): the corrections of the frame chosen for every
+// "Copy to all frames of the roll", beside "Copy to all frames" (which stays of the one strip): the corrections of the frame chosen for every
 // frame of the roll chosen on the Rolls page. Asks first and says how many corrected frames it goes over; the same button
 // takes it back, until the next copy or until the page is loaded anew. Every frame is read and written under the name of its
 // own strip, and how it lies and the place looked at stay its own. Local addition (Film-scanner, 2026-12-24), not upstream.
 import { clean } from "./ring.js";
+import { icon } from "./icons.js";
 
 const $ = (id) => document.getElementById(id), make = (tag, props, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
 const many = () => (window.optiscanMany?.active ? window.optiscanMany : null);
-const COPY = ["Copy to the whole roll", "Copy the corrections of this frame to every frame of the roll. Asks first"];
+const COPY = ["Copy to all frames of the roll", "Copy the corrections of this frame to all frames of the roll. Asks first"];
 const BACK = ["Undo copy to the roll", "Put back the corrections the frames of the roll had before the copy. A frame corrected since keeps what it has"];
-const button = make("button", { hidden: true });
+const button = make("button", { hidden: true, innerHTML: icon("copyroll") });
 button.id = "copy-roll";
-$("copy").parentElement.after(make("div", { className: "row" }, button));
+$("copy").after(button);
 const title = make("h3", {}), about = make("div", {}), wrong = make("div", { className: "note err" }), go = make("button", {}), leave = make("button", { textContent: "Cancel" });
 const ask = make("dialog", { id: "copy-roll-ask", className: "strips-ask" }, title, about, make("div", { className: "row" }, go, leave), wrong);
 document.body.append(ask);
@@ -27,7 +28,10 @@ const ofThis = (roll) => !!undo && undo.row.every((s) => roll.strips().includes(
 function paint() {
   const roll = many(), back = !!roll && ofThis(roll);
   button.hidden = !roll || roll.strips().length < 2;
-  [button.textContent, button.title] = back ? BACK : COPY;
+  const [says, hint] = back ? BACK : COPY;
+  button.setAttribute("aria-label", says);
+  button.title = hint;
+  button.style.boxShadow = back ? "inset 0 -2px 0 var(--accent)" : "";  // lit while the next click takes the step back, as Copy beside it (main.js)
 }
 /** Nothing else can be pressed meanwhile: the dialog lies over the page until every frame has its answer. */
 async function run(does) {
@@ -65,9 +69,9 @@ button.onclick = async () => {
       const before = await get(p), after = clean({ ...chosen, patch: before.patch, rotation: before.rotation });
       if (!same(before, after)) frames.push({ strip: p.strip, number: p.number, before, after });
     }
-  } catch (e) { show("Copy to the whole roll?", [`The frames could not be read: ${e.message}`], "", null); return; }
+  } catch (e) { show("Copy to all frames of the roll?", [`The frames could not be read: ${e.message}`], "", null); return; }
   const lost = frames.filter((f) => !same(looks(f.before), looks({}))).length;
-  show("Copy to the whole roll?", [`The corrections of frame ${n} go to the other ${roll.list.length - 1} frames of ${roll.name || "the roll"}, in ${roll.strips().length} strips`,
+  show("Copy to all frames of the roll?", [`The corrections of frame ${n} go to the other ${roll.list.length - 1} frames of ${roll.name || "the roll"}, in ${roll.strips().length} strips`,
     lost ? `${lost} of them ${lost === 1 ? "has" : "have"} corrections of ${lost === 1 ? "its" : "their"} own, which are replaced` : "None of them has corrections of its own yet", "The same button takes it back afterwards"], "Copy", async () => {
     undo = { row: roll.strips(), frames: [] };
     for (const f of frames) { await put(f, f.after); undo.frames.push(f); }

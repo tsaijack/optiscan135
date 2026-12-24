@@ -70,6 +70,14 @@
 #rolls-loupe[hidden] { display: none; }
 #rolls-loupe canvas { display: block; width: 100%; height: 100%; }
 #rolls-loupe span { position: absolute; left: 0; bottom: 0; padding: 1px 6px; border-top-right-radius: 3px; background: rgba(24, 24, 24, .78); color: var(--text-hi); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* over Frame and Negative until their strip is there: its own small picture */
+#rolls-cover { display: none; }
+#app.tab-rolls:is(.rolls-frame, .rolls-raw) #rolls-cover:not([hidden]) { display: flex; flex-direction: column; gap: 6px; align-items: center; grid-column: 2 / 4; grid-row: 2 / 4; z-index: 6; min-height: 0; padding: 12px; overflow: hidden; background: var(--bg); }
+#app.tab-rolls.rolls-frame #rolls-cover.row { grid-row: 2; }
+#rolls-cover .note { flex: none; margin: 0; line-height: 26px; }
+#rolls-cover figure { position: relative; flex: 1; align-self: stretch; min-height: 0; margin: 0; }
+#rolls-cover figure :is(img, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#rolls-cover > img { flex: 1; min-height: 0; max-width: 100%; object-fit: contain; }
 /* Frame: the view of the Cut window with the frames under it */
 #app.tab-rolls.rolls-frame { grid-template-rows: auto minmax(0, 1fr) 110px; }
 #app.tab-rolls.rolls-frame #cut-view { display: block; grid-column: 2 / 4; grid-row: 2; position: relative; overflow: hidden; background: var(--bg); border-bottom: 0; }

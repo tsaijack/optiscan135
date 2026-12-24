@@ -10,6 +10,7 @@ import { pref, setPref } from "./prefs.js";
 import { LOUPE, MAGS, loupeSpot, loupeStepper, loupeSwitch } from "./viewbar.js";
 import { setRow } from "./manystrips.js";
 import { askFinish, goOn } from "./finish.js";
+import { reveal } from "./rollplace.js";
 import { askClear, askClearAll, askDelete, askPreviews, frames as framesOf, page, straighten } from "./strips.js";
 
 const $ = (id) => document.getElementById(id), app = $("app");
@@ -94,6 +95,7 @@ async function load() {
   if (!loaded) open = chosen.at;
   shows(shownStrip(got.open));  // another one: opened by another window (a scan just made), or put away by New strip
   loaded = true;
+  again640(null);
   const now = rows.get(open);
   if (now && !now.picture) again = setTimeout(load, 1500);  // its small picture is still being made
   draw();
@@ -114,7 +116,7 @@ async function openStrip(name, frame = 1, aside = false) {
   if (!ok) {
     say(optiscanStrip.why || "Could not open that strip", true);
     const { roll } = worksOn();  // the windows still work on that one, and the bar at the top says so
-    if (roll?.strips.includes(open)) { chosen.of[roll.id] = open; keep(); mark(); } else if (rows.has(open)) choose({ strip: open });
+    if (roll?.strips.includes(open)) { chosen.of[roll.id] = open; keep(); mark(); right(); } else if (rows.has(open)) choose({ strip: open });
     row();
   }
   window.dispatchEvent(new Event("optiscan:strip"));
@@ -156,7 +158,7 @@ const left = make("section", "rolls-left", {},
   note, binder,
   make("section", "", { className: "rolls-loose" }, make("h3", "", { textContent: "Not in a roll" }), loose),
   make("div", "rolls-quiet", {}, make("label", "", { title: "Previews, and scans that a later scan of the same strip holds too" }, all, " Show previews and earlier scans"),
-    button("Clear old previews…", "Move the previews that no scan needs any more to the Recycle Bin. Asks first", () => askPreviews()),
+    button("Delete old previews…", "Move the previews that no scan needs any more to the Recycle Bin. Asks first", () => askPreviews()),
     button("Free space of all strips…", "Remove the large files of every strip that the program can make again. Asks first", () => askClearAll())));
 left.dataset.fit = "scroll-y";
 const title = make("h2"), sub = make("span", "rolls-sub", { className: "note" }), works = make("div", "rolls-works", { className: "note" });
@@ -165,9 +167,10 @@ const views = make("span", "rolls-views", { className: "seg" }, ...[["sheet", "S
   .map(([v, text, tip]) => { const b = button(text, tip, () => look(v)); b.dataset.v = v; return b; }));
 const glassOn = make("button", "rolls-loupe-on", { textContent: "Loupe", title: "Loupe: a window by the pointer shows the picture under it closer. Alt and the wheel change its size. Click a picture for full size" });
 const head = make("div", "rolls-head", {}, title, sub, make("span", "", { className: "gap" }), make("span", "rolls-glass", { className: "seg" }, glassOn), views, works);
+const cover = make("div", "rolls-cover", { hidden: true });  // over Frame and Negative until they have the strip chosen
 const sheet = make("div", "rolls-sheet", {}), loupe = make("div", "rolls-loupe", { hidden: true }, make("canvas"), make("span"));
 sheet.dataset.fit = "scroll-y"; sheet.dataset.tip = ""; loupe.dataset.fit = "float";
-app.append(left, head, sheet);
+app.append(left, head, sheet, cover);
 document.body.append(loupe);
 const nowIs = make("span", "rolls-now", { title: "What Cut, Edit, Dust and Export work on. Chosen on the Rolls page" });
 nowIs.dataset.fit = "elide";
@@ -344,18 +347,18 @@ function ofStrip(name) {
   const items = [names.length > 1 ? count(names.length, "strip") : s ? `${when(name)} · ${framesOf(s)}` : `Missing: ${name}`, null];
   if (mine && names.length === 1) items.push(["Move up", () => move([name], mine.id, mine.strips[k - 1]), k > 0 ? "" : false], ["Move down", () => move([name], mine.id, mine.strips[k + 2] ?? null), k < last ? "" : false], null);
   if (s) items.push("Move to", ...rolls.filter((r) => !names.every((n) => r.strips.includes(n))).map((r) => [r.name, () => move(names, r.id)]), [`New roll ${them}`, () => newRoll(names)]);
-  if (names.some(rollOf)) items.push(["Out of the roll", () => move(names, null)]);
+  if (names.some(rollOf)) items.push(["Remove from the roll", () => move(names, null)]);
   if (!s || names.length > 1) return items;
-  items.push(null, ["Show in folder", () => fetch("/api/reveal", { method: "POST", body: JSON.stringify({ path: `${scans}/${name}` }) }).then((r) => { if (!r.ok) say("The folder could not be shown", true); })]);
+  items.push(null, ["Open folder", () => reveal(`${scans}/${name}`).then((ok) => { if (!ok) say("The folder could not be opened", true); })]);
   if (!s.preview) items.push([s.undo ? "Undo straightening" : "Straighten", () => straight(name, s.undo ? "undo" : "straighten")], ["Free space…", () => askClear(s)]);
   items.push(["Delete…", () => askDelete(s), "danger"]);
   return items;
 }
 function ofRoll(r) {
   const k = rolls.indexOf(r);
-  return [r.name, null, ["Scan into this roll", () => { into(r.id); $("tabs").querySelector('[data-tab="scan"]').click(); }], ["Change the name", () => { naming = r.id; draw(); }], null,
+  return [r.name, null, ["Scan into this roll", () => { into(r.id); $("tabs").querySelector('[data-tab="scan"]').click(); }], ["Rename", () => { naming = r.id; draw(); }], null,
     ["Move up", () => changed("order", { id: r.id, before: rolls[k - 1].id }), k > 0 ? "" : false], ["Move down", () => changed("order", { id: r.id, before: rolls[k + 2]?.id ?? null }), k < rolls.length - 1 ? "" : false], null,
-    ["Finish roll…", () => askFinish(r), r.strips.length ? "" : false], ["Undo the roll (its strips stay)", () => changed("undo", { id: r.id })]];
+    ["Archive roll…", () => askFinish(r), r.strips.length ? "" : false], ["Ungroup (keeps the strips)", () => changed("undo", { id: r.id })]];
 }
 async function straight(name, what) {  // of the strip that is open (app/strips.py): this one is opened first
   choose({ strip: name });
@@ -418,6 +421,7 @@ function look(v) {
 }
 async function showFrame(name, n) {
   const roll = rollNow();
+  asked = { name, n };
   if (roll) { chosen.of[roll.id] = name; keep(); } else if (chosen.strip !== name) choose({ strip: name });
   view = "frame";
   mark(); right(); row();
@@ -436,6 +440,7 @@ function right() {
   const before = app.classList.contains("rolls-frame") || app.classList.contains("rolls-raw");
   app.classList.toggle("rolls-frame", view === "frame");
   app.classList.toggle("rolls-raw", view === "raw");
+  covered();
   if (view !== "sheet") { window.dispatchEvent(new Event("resize")); return; }  // the views measure themselves
   if (before) sheet.scrollTop = 0;
   const key = JSON.stringify([roll?.id, roll?.strips, names.map((n) => [n, rows.get(n).at, rows.get(n).picture])]);
@@ -452,19 +457,75 @@ function right() {
   sheet.scrollTop = 0;
   if (!roll && s && !s.preview && app.classList.contains("tab-rolls") && !(s.picture && s.places.length) && name !== open) openStrip(name).then(() => load());  // never opened: no other way to a picture of it
 }
+/** A frame: `rough`, for `cutOut` to draw on, until the frame as it is edited has come. */
+function figure(s, p) {
+  const rough = make("canvas"), img = make("img", "", { alt: "", loading: "lazy", draggable: false }), f = make("figure", "", {}, rough, img);
+  let tried = 0;
+  f.of = { s, p };
+  /** Asked again: a strip just scanned has none for some seconds, one whose large files were cleared long ago has none until it is opened. */
+  f.again = (anew = true) => {
+    if (anew) tried = 0;
+    f.lacks = false;
+    img.src = `${frameUrl(s, p.n, 640)}${anew || tried ? `&again=${Date.now()}` : ""}`;
+  };
+  img.style.visibility = "hidden";
+  img.onload = () => { img.style.visibility = ""; rough.remove(); };
+  img.onerror = () => {
+    f.lacks = true;
+    if (tried < 5) setTimeout(() => { if (f.isConnected && f.lacks && app.classList.contains("tab-rolls")) f.again(false); }, 1500 * 2 ** tried++);
+  };
+  f.again(false);
+  return { f, rough };
+}
+/** The strip `name` can give its pictures now (null: any of them may): those the sheet lacks are asked for again. */
+function again640(name) {
+  for (const f of sheet.children) if (f.lacks && (!name || f.of.s.name === name)) f.again();
+  for (const [url, img] of near) if (img.complete && !img.naturalWidth) near.delete(url);
+}
+window.addEventListener("optiscan:held", (e) => again640(e.detail));  // held open beside the one shown (strip.js)
+window.addEventListener("optiscan:frame", () => { if (loaded) again640(window.optiscanShows?.()); });
+
+// ---------- Frame and Negative while their strip is on its way: its own small picture, never the strip before ----------
+let asked = { name: "", n: 1 }, coverOf = "", coverSince = 0, coverTimer = 0;
+const PATIENCE = 20000;  // then the view is shown as it is, with what it says itself
+/** Whether the view chosen shows the strip `name` by now. */
+function arrived(name) {
+  if (optiscanStrip.busy || optiscanStrip.id !== name || window.optiscanShows?.() !== name) return false;
+  const img = $(view === "frame" ? "cut-big" : "strip-img");
+  return (img.getAttribute("src") || "").includes(`scan=${encodeURIComponent(name)}`) && img.complete && img.naturalWidth > 0 && img.style.visibility !== "hidden";
+}
+function covered() {
+  clearTimeout(coverTimer);
+  const { roll, strip: name } = worksOn(), key = view === "sheet" || !name ? "" : `${view} ${name}`;
+  if (key && coverOf !== key) coverSince = performance.now();
+  if (!key || arrived(name) || performance.now() - coverSince > PATIENCE) { cover.hidden = true; cover.replaceChildren(); coverOf = key; return; }
+  if (coverOf !== key || cover.hidden) {
+    const s = rows.get(name), p = s.places.find((q) => q.n === (asked.name === name ? asked.n : 1)), says = make("div", "", { className: "note", textContent: `Opening ${when(name)}…` });
+    let what = [];
+    if (s.picture && p && view === "frame") {
+      const { f, rough } = figure(s, p), src = new Image();
+      src.onload = () => cutOut(src, p, rough);
+      src.src = small(s);
+      what = [f];
+    } else if (s.picture && view === "raw") what = [make("img", "", { alt: "", src: small(s) })];
+    cover.replaceChildren(says, ...what);
+  }
+  coverOf = key;
+  cover.classList.toggle("row", view === "frame" && !!roll);  // the frames of the roll below it are the right ones
+  cover.hidden = false;
+  coverTimer = setTimeout(covered, 80);
+}
+
 /** The frames of a strip for the sheet: at once cut from the small picture of the strip, then the frame as it is edited. */
 function figures(s, k, at = 0) {
   if (!s.picture || !s.places.length) return [make("figure", "", { className: "blank" }, make("figcaption", "", { textContent: `${k ? `Strip ${k}: ` : ""}no pictures yet` }))].map((f) => { f.onclick = () => showFrame(s.name, 1); return f; });
   const src = new Image();
   const made = s.places.map((p) => {
-    const rough = make("canvas"), img = make("img", "", { alt: "", loading: "lazy", draggable: false, src: frameUrl(s, p.n, 640) });
-    img.onload = () => rough.remove();
-    img.onerror = () => img.remove();  // the large files of it were cleared: the small picture stays
-    const f = make("figure", "", {}, rough, img, make("figcaption", "", { textContent: !k ? p.label : at >= 0 ? at + p.n : `${k} · ${p.label}` }));
+    const { f, rough } = figure(s, p);
+    f.append(make("figcaption", "", { textContent: !k ? p.label : at >= 0 ? at + p.n : `${k} · ${p.label}` }));
     f.setAttribute("aria-label", `${k ? `Strip ${k}, frame` : "Frame"} ${p.label}`);
     if (k) f.title = `Strip ${k}, frame ${p.label}`;
     f.onclick = () => showFrame(s.name, p.n);
-    f.of = { s, p };
     return { f, p, rough };
   });
   src.onload = () => made.forEach(({ p, rough }) => cutOut(src, p, rough));
