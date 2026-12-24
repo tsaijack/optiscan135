@@ -42,6 +42,7 @@ import handover  # noqa: E402  (app/handover.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import rollfolder  # noqa: E402  (app/rollfolder.py)
 import rolls  # noqa: E402  (app/rolls.py)
+import rollstart  # noqa: E402  (app/rollstart.py)
 import scanner  # noqa: E402  (app/scanner.py)
 import simulated  # noqa: E402  (app/simulated.py)
 import strips  # noqa: E402  (app/strips.py)
@@ -362,9 +363,13 @@ class Handler(BaseHTTPRequestHandler):
             if strips.in_use(scan):
                 return self.json({"error": "An export or a dust repair is running."}, 409)
             scan.settled()  # the turns of a scan just opened are written first
+            left = rollstart.leave(scan.dir)  # the start of its roll, which opens the strip anew
+            if left:
+                scan = Handler.now(scan)
             anew = scan.set_own_line(own)
             if anew:
                 self.recut(scan)
+            anew = anew or left
         return self.json({"anew": anew})
 
     # ---- what it asks of the scan open ----
@@ -957,6 +962,8 @@ class Handler(BaseHTTPRequestHandler):
                 Handler.early = None
             else:  # of another strip, which is opened later: it waits
                 early = None
+            if early is not None and early.start.mark != new.start.mark:  # its roll has given it a start since
+                new.prior, early = early, None
             if early is not None and early.mirror == new.mirror and not early.error:
                 scan = early  # made while the holder was on its way back: ready, or nearly
             elif kept is not None and desk.same(kept, new):  # open already, with the export or the repair that runs on it
@@ -1044,6 +1051,7 @@ PROGRAM = {
 
 
 dust.open_still = lambda folder: Handler.desk.has(folder)  # the marks of every strip that is open are kept; local addition
+rollstart.opened, rollstart.anew = (lambda folder: Handler.desk.of(folder.resolve())), (lambda scan: Handler.recut(scan))  # a strip whose start changed; local addition
 
 
 class Server(ThreadingHTTPServer):

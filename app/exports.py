@@ -207,7 +207,7 @@ class Exports:
                         touch = {sp: self._dust(n, s, grain, label, sp, data) for sp in spaces}
                         # the rows fill the bar of the frame up to here; a repair still to be made takes far longer than they do
                         top = EXPORT_ROWS_MENDING if touch[spaces[0]] and self._to_mend(n, s) else EXPORT_ROWS
-                        args = (data, window, self.dpi, self.mirror, self.gains, self.numbers, n, s)
+                        args = (data, window, self.dpi, self.mirror, self.gains, self.numbers_of(n), n, s)
                     if len(dev) == 1 and dev[0]["ext"] == "tif":  # one TIFF: written from the blocks, the frame held once
                         job, sp = dev[0], spaces[0]
                         scale = job["sizes"].get(n, {}).get("scale", 1.0)
@@ -222,7 +222,7 @@ class Exports:
                         for job in dev:
                             put(job, words)
                     elif dev:  # both spaces: the burn is all that differs, so the frame is rendered once (in float) and burned twice
-                        v = develop.render_float(data, window, self.dpi, self.gains, self.numbers, n, s, None, grain, progress=rows(0.0, top / 2))
+                        v = develop.render_float(data, window, self.dpi, self.gains, self.numbers_of(n), n, s, None, grain, progress=rows(0.0, top / 2))
                         for k, sp in enumerate(spaces):
                             words = develop.burn_rows(v, sp, True, progress=rows(top * (2 + k) / 4, top * (3 + k) / 4))
                             if sp == spaces[-1]:
@@ -274,7 +274,7 @@ class Exports:
             preview = (*small.size, small.tobytes())
         notes = json.dumps({"program": "NordicLab OptiScan 135", "notes": 1, "scan": self.dir.name, "frame": label,
                             "picture": "the scanner's samples, linear: a positive film as scanned" if self.positive else "the scanner's samples, linear: a negative as scanned, not developed",
-                            "dpi": develop.pitch_dpi(self.dpi, data.shape[1]), "mirror": bool(self.mirror), "settings": s, "film": self.numbers},
+                            "dpi": develop.pitch_dpi(self.dpi, data.shape[1]), "mirror": bool(self.mirror), "settings": s, "film": self.numbers_of(n)},
                            default=lambda v: v.tolist() if hasattr(v, "tolist") else str(v))
         height, width = words.shape[:2]
         dng.write(path, width, height, (row.tobytes() for row in words), develop.pitch_dpi(self.dpi, data.shape[1]), preview, notes,
@@ -363,7 +363,7 @@ class Exports:
         def touch(words):
             # the repair works on sRGB: for a ProPhoto file on the sRGB twin of the frame, made only when there is no patch yet
             frame = (lambda: words) if space != "prophoto" else (lambda: develop.developed(
-                data, self.windows[n - 1], self.dpi, self.mirror, self.gains, self.numbers, n, s, grain))
+                data, self.windows[n - 1], self.dpi, self.mirror, self.gains, self.numbers_of(n), n, s, grain))
             try:
                 if marks.mend(n, s, words, space, frame, progress):
                     self.export_dust["repaired"].append(label)

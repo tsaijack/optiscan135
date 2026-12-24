@@ -687,7 +687,7 @@ class Marks:
                 with self.room(wanted, halt):
                     grain = self.scan.grain_level(n, s) if self.scan.needs_grain(s) else None
                     words = self.scan.with_pass(lambda samples, data: develop.developed(
-                        data, self.scan.windows[n - 1], self.scan.dpi, self.scan.mirror, self.scan.gains, self.scan.numbers, n, s, grain,
+                        data, self.scan.windows[n - 1], self.scan.dpi, self.scan.mirror, self.scan.gains, self.scan.numbers_of(n), n, s, grain,
                         **({"progress": lambda done, total: halt()} if halt else {})))
                 about.unlink(missing_ok=True)  # a crash from here on leaves a frame without a key: developed again
                 with atomic.writing(path) as f:

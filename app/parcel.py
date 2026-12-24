@@ -233,7 +233,7 @@ def of_strip(scan) -> dict:
 
 def of_frame(scan, n: int, s: dict) -> dict:
     marks = dust.marks_of(scan).entry(n).get("marks") or []
-    return {"corrections": corrections(scan.settings(n)), "dust": len(marks), "by_hand": sum(1 for m in marks if not m.get("ir")), "numbers": scan.numbers["frames"][n - 1]}
+    return {"corrections": corrections(scan.settings(n)), "dust": len(marks), "by_hand": sum(1 for m in marks if not m.get("ir")), "numbers": scan.numbers_of(n)["frames"][n - 1], **scan.start.noted(scan, n)}
 
 
 def notes(roll: dict, strips: list, made: str) -> str:
@@ -252,10 +252,13 @@ def notes(roll: dict, strips: list, made: str) -> str:
         out += ["", "", f"Strip {k}: scanned {s['label']} ({s['name']})", f"  {s['film']}, {s['dpi']} dpi, {s['scanner']}" + (", film lay the other side up" if s["mirror"] else ""),
                 f"  Start of the colours: {s['method']}, way {s['code']}"]
         out += [f"    {name}: {_n(v)}" for name, v in s["numbers"].items()]
+        for key, start in {f["roll_start"]["key"]: f["roll_start"] for f in s["frames"] if f.get("roll_start")}.items():
+            out.append(f"  Start of the roll, {key}: {start['method']}, version {start['version']}")
+            out += [f"    {name}: {_n(v)}" for name, v in start["numbers"].items() if name != "auto"]
         for f in s["frames"]:
             out += ["", f"  Frame {f['number']}" + (f" (frame {f['label']} of the strip)" if f["label"] != f["number"] else "") + (f": {f['name']}" if f["name"] else ": left out, nothing of it is kept")]
             out.append("    corrections: " + ("; ".join(f["corrections"]) or "none"))
-            out.append("    start: " + ", ".join(f"{name} {_n(v)}" for name, v in f["numbers"].items()))
+            out.append("    start: " + (f"of the roll ({f['roll_start']['key']}), " if f.get("roll_start") else "") + ", ".join(f"{name} {_n(v)}" for name, v in f["numbers"].items()))
             if f["dust"]:
                 out.append(f"    dust: {f['dust']} places marked, {f['by_hand']} by hand" + (f". NOT repaired in the picture: {f['unrepaired']}" if f.get("unrepaired") else ""))
             if f["name"] and not f["infrared"]:

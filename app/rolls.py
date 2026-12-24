@@ -6,7 +6,7 @@ scans folder, for the Rolls page (static/rolls.js). Local addition (Film-scanner
 
 A roll only names its strips: undoing one, or losing its file, takes nothing from a scan. A strip is in one roll at most (of two
 files that name it, the first in order counts). One whose folder is gone stays named, and the page shows it as missing. What this
-program does not know in a file is kept when it is written; "start" is for the start of the colours that a roll will share."""
+program does not know in a file is kept when it is written; "start" is the start of the colours its strips share (app/rollstart.py)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, frames  # noqa: E402
 import clearing  # noqa: E402  (app/clearing.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
+import rollstart  # noqa: E402  (app/rollstart.py)
 import rollwork  # noqa: E402  (app/rollwork.py)
 import scanner  # noqa: E402  (app/scanner.py)
 import strips  # noqa: E402  (app/strips.py)
@@ -128,6 +129,9 @@ def move(scans: Path, names: list, roll=None, before=None) -> None:
         for r in sorted(rolls, key=lambda r: r is not to):
             if after[r["id"]] != r["strips"]:
                 _write(scans, r, strips=after[r["id"]])
+        came = [n for n in names if to is not None and n not in to["strips"]]
+    if came:
+        rollstart.joined(scans, to["id"], came)
 
 
 def order(scans: Path, roll, before=None) -> None:
@@ -185,7 +189,8 @@ def join(scans: Path, name: str) -> str | None:
         if into is None:
             return None
         _write(scans, into, strips=[*into["strips"], name])
-        return into["id"]
+    rollstart.joined(scans, into["id"], [name])
+    return into["id"]
 
 
 class Joining:
@@ -216,7 +221,7 @@ def pictured(folder: Path) -> dict:
     size at full resolution before a turn, its shape, its number on the film and its turn; "at": another word when its pictures are others}."""
     raw = folder / "pass.raw"
     stamp = lambda p: p.stat().st_mtime_ns if p.exists() else 0  # noqa: E731
-    key = tuple(stamp(folder / n) for n in ("pass.raw", "scan.json", "cut.json", "edit.json", "film-line.json", "app-cache"))
+    key = tuple(stamp(folder / n) for n in ("pass.raw", "scan.json", "cut.json", "edit.json", "film-line.json", "roll-start.json", "app-cache"))
     if _known.get(folder, (None,))[0] == key:
         return _known[folder][1]
     about, windows = jsonfile.read(folder / "scan.json"), Scan.cut_of(folder)
@@ -261,7 +266,7 @@ def quiet(folder: Path, at: str) -> Scan | None:
             scan = Scan(folder, bool(jsonfile.read(folder / "scan.json").get("mirror")))
             meta, previews = scan._cached()
             for n in sorted(previews):
-                scan.density.offer(n, previews[n])
+                scan.offer(n, previews[n])
             _quiet.pop(folder, None)
             _quiet[folder] = (at, scan if meta else None)
             while len(_quiet) > KEEP:
@@ -300,6 +305,8 @@ def route(handler, method: str, parts: list, query: dict, scans: Path, entries) 
     if parts[:1] == ["work"]:  # the dust of a whole roll
         return rollwork.route(handler, method, parts[1:])
     try:
+        if parts[:1] == ["start"]:  # the start of its colours
+            return rollstart.route(handler, method, parts[1:], query, scans)
         if parts[:1] == ["exports"]:  # where its exported frames go
             import rollfolder
             return rollfolder.route(handler, method, parts[1:], query, scans)

@@ -28,6 +28,7 @@ from optiscan.picture import chain, colour, crop, defects, detail, develop, fill
 import joins  # noqa: E402  (app/joins.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import orient  # noqa: E402  (app/orient.py)
+import rollstart  # noqa: E402  (app/rollstart.py)
 import scanner  # noqa: E402  (app/scanner.py)
 from exports import Exports  # noqa: E402  (app/exports.py)
 from joins import CUT_FILE  # noqa: E402
@@ -349,7 +350,7 @@ class Scan(Exports):
         self.written = self._written()  # which lines are opened here (desk.same); local addition
         self.export_lock = threading.Lock()
         self.levels, self.stats, self.windows, self.edits = {}, {}, [], {}
-        self.density = Densities(lambda n, preview: develop.density(self._preview_again(n) if preview is None else preview, self.numbers, n))
+        self.density = Densities(lambda n, preview: develop.density(self._preview_again(n) if preview is None else preview, self.numbers_of(n), n))
         self.shown = False  # the film's numbers are known: frames can be shown one by one before `ready` (info)
         self.turning, self.turned = False, []  # the automatic turn is at work after `ready`; the frames it has turned
         # until that turn has ended: the frames whose settings the page has saved (left alone). From the start: a frame
@@ -390,6 +391,8 @@ class Scan(Exports):
             self.ckey += self._grown()
         self.found = None  # what found_windows said of the frames (None: the person's cut, or a cache made before it)
         self.used = self._used()
+        rollstart.mend(directory)
+        self.start = rollstart.Start(directory)  # the start of the colours its roll gave it, if any; local addition
         edit = directory / "edit.json"
         if edit.exists():
             try:
@@ -399,6 +402,17 @@ class Scan(Exports):
                 edit.rename(aside)
                 print(f"{directory.name}: edit.json cannot be read ({e}); kept as {aside.name}", file=sys.stderr)
         self.own = not self.by_hand and self._own_line().get("own", True)  # local addition: the colours start from the film's own grey line (develop.own_line)
+
+    # ---- the start of a roll (app/rollstart.py; local addition) ----
+    def numbers_of(self, n: int) -> dict:
+        """The numbers frame `n` is developed with: the strip's own, or those of the start its roll gave it."""
+        return self.start.of.get(n) or self.numbers
+
+    def offer(self, n: int, preview) -> None:
+        """Frame `n` can be shown from here on."""
+        self.start.offer(self, n, lambda: preview if measure_binning(self.dpi) == 3 else self.with_pass(
+            lambda samples, data: negative.window(data, *self.windows[n - 1], self.dpi, self.mirror, self.gains)))
+        self.density.offer(n, preview)
 
     # ---- one of several strips open (app/desk.py; local addition) ----
     def _written(self) -> tuple:
@@ -637,6 +651,8 @@ class Scan(Exports):
             moved = {str(i): self.edits[str(n)] for i, n in enumerate(origin, 1) if n is not None and str(n) in self.edits}
             self.edits = moved
             atomic.write(self.dir / "edit.json", json.dumps({"frames": moved}, indent=1))
+            if self.start.doc:  # local addition: the start of each frame goes with it
+                atomic.write(self.dir / rollstart.FILE, json.dumps(rollstart.renumbered(rollstart.read(self.dir), {n: i for i, n in enumerate(origin, 1) if n is not None}), indent=1))
             by = self.turned_by()
             turned = {str(i): by[str(n)] for i, n in enumerate(origin, 1) if n is not None and str(n) in by}
             if turned != by:
@@ -811,10 +827,11 @@ class Scan(Exports):
             # the same as self.fill per frame, from the samples of the pass itself (as the meter of a preview reads them)
             self.fills = self.with_pass(lambda samples, data: {n: self._frame_fill(data, n, passes) for n in sorted(previews)})
             for n in sorted(previews):  # every frame can be shown from here; its density is made when it is asked for
-                self.density.offer(n, previews[n])
+                self.offer(n, previews[n])
             self.shown = True
         if not meta or not self.strip_jpg:
             meta, previews, late = self.with_pass(lambda samples, data: self._build(meta, previews, samples, data))
+        self.start.keep(self)
         self.fill = self._fill(previews)
         self.strip_size = Image.open(io.BytesIO(self.strip_jpg)).size
         del previews  # each stays only until its frame is developed (Densities)
@@ -987,7 +1004,7 @@ class Scan(Exports):
                         self.numbers["frames"][n - 1] = develop.measure([previews[n]], head, self.positive, auto=True)["frames"][0]
                     f = self.numbers["frames"][n - 1]
                     self.stats[n], self.fills[n] = (f["black"], f["white"], f["pivot"]), self._frame_fill(data, n, passes)
-                    self.density.offer(n, previews[n])
+                    self.offer(n, previews[n])
                     self.shown = True
 
                 # the frames the person just moved come first: theirs is the picture waited for (info()["made"])
@@ -1133,7 +1150,7 @@ class Scan(Exports):
 
     def strip_path(self) -> Path:
         """The strip in the cache. 3: every frame with its own shift, the way round of Edit; one kept before that is not shown again."""
-        return self.cache / f"strip-3-{self.ktag()}.jpg"
+        return self.cache / f"strip-3-{self.ktag()}{self.start.tag(self)}.jpg"
 
     def _strip(self, data) -> bytes:
         """The whole pass, rough: every k-th line and pixel, the colours on one
@@ -1150,16 +1167,17 @@ class Scan(Exports):
             film[-(-x0 // kl) : -(-x1 // kl), -(-y0 // kp) : -(-y1 // kp)] = True
         if self.flipped:
             picture, film = picture[:, ::-1], film[:, ::-1]
-        d = develop.density(picture, self.numbers)
+        whole = self.start.strip(self)
+        d = develop.density(picture, whole)
         black, white, pivot = np.mean(list(self.stats.values()), axis=0)
-        rgb = colour.to_srgb(chain.render_wide(d, self.look(chain.clean(None)), self.exposure, black, white, pivot))
+        rgb = colour.to_srgb(chain.render_wide(d, self.look(chain.clean(None)), whole["exposure"], black, white, pivot))
         cols = picture.shape[1]
         for n, (x0, x1, y0, y1) in enumerate(self.windows, 1):  # a frame with its own shift, black, white and pivot, as Edit shows it
             if n in self.stats:
                 r, c0, c1 = slice(-(-x0 // kl), -(-x1 // kl)), -(-y0 // kp), -(-y1 // kp)
                 c = slice(cols - c1, cols - c0) if self.flipped else slice(c0, c1)
-                own = develop.density(picture[r, c], self.numbers, n)
-                rgb[r, c] = colour.to_srgb(chain.render_wide(own, self.look(chain.clean(None)), self.exposure, *self.stats[n]))
+                own = develop.density(picture[r, c], self.numbers_of(n), n)
+                rgb[r, c] = colour.to_srgb(chain.render_wide(own, self.look(chain.clean(None)), self.numbers_of(n)["exposure"], *self.stats[n]))
         rgb[~film] = HOLDER
         return jpeg(rgb, 88)
 
@@ -1253,7 +1271,8 @@ class Scan(Exports):
                 self._keep_raw_top(top)
                 return jpeg(np.clip(picture / top, 0, 1) ** (1 / 2.2), 88)
             black, white, pivot = np.mean(list(self.stats.values()), axis=0)
-            rgb = colour.to_srgb(chain.render_wide(develop.density(picture, self.numbers), self.look(chain.clean(None)), self.exposure, black, white, pivot))
+            whole = self.start.strip(self)
+            rgb = colour.to_srgb(chain.render_wide(develop.density(picture, whole), self.look(chain.clean(None)), whole["exposure"], black, white, pivot))
             rgb[~picture.any(axis=(1, 2))] = HOLDER  # a scan frame by frame has no lines between its frames: not the white of a positive
             return jpeg(rgb, 88)
 
@@ -1278,8 +1297,8 @@ class Scan(Exports):
         """What the tones of the table's positive depend on, as a short text: CACHE_VERSION and the numbers of the strip
         (densest place, base, exposure) to two significant digits, so that a cut moved a little keeps the picture and
         numbers of another kind make it again."""
-        n = self.numbers
-        words = [CACHE_VERSION, self.film == "positive", *(["own"] if self.own else [])] + [float(f"{float(v):.2g}") for v in [*n.get("low", []), *n.get("high", []), n.get("exposure", 0.0)]]
+        n = self.start.strip(self)
+        words = [CACHE_VERSION, self.film == "positive", *(["own"] if self.own else []), *([self.start.label(self)] if self.start.label(self) else [])] + [float(f"{float(v):.2g}") for v in [*n.get("low", []), *n.get("high", []), n.get("exposure", 0.0)]]
         return "%08x" % zlib.crc32(json.dumps(words).encode())
 
     # ---- queries ----
@@ -1305,7 +1324,7 @@ class Scan(Exports):
         automatic turn is still at work, "turned" the frames it has turned since the scan was opened."""
         out = {**self.named(), "name": self.dir.name, "path": str(self.dir), "where": folder_text(self.dir), "elsewhere": self.dir.parent != scanner.SCANS.resolve(), "custom_cut": self.cut is not None,
                "found": self.found, "holder": self.holder,
-               "mirror": self.mirror, "by_hand": self.by_hand, "bw": self.bw, "film": self.film, "own": self.own, "ready": self.ready,
+               "mirror": self.mirror, "by_hand": self.by_hand, "bw": self.bw, "film": self.film, "own": self.own, "start": self.start.about(self), "ready": self.ready,
                "error": None if self.dropped else self.error,  # one given up for a newer cut: that one is told next
                "progress": {"stage": self.stage, "done": self.done, "total": self.total},
                "calibration": self.calibration["date"] if self.calibration else None}
@@ -1334,6 +1353,7 @@ class Scan(Exports):
                 sectors={m: [{"angle": a, "name": n, "cmy": list(c), "brightness": b, "contrast": k}
                              for a, n, c, b, k in table] for m, table in chain.SECTORS.items()},
                 frames=[{"number": n, "label": self.labels[n - 1] if n <= len(self.labels) else n, "width": self.density.shape(n)[1], "height": self.density.shape(n)[0],
+                         **({"exposure": self.start.of[n]["exposure"]} if n in self.start.of else {}),  # its roll's start; else the strip's
                          "black": self.stats[n][0], "white": self.stats[n][1], "pivot": self.stats[n][2],
                          "window": self.strip_window(self.windows[n - 1]),
                          "fill": self.fills.get(n),  # how full the converter was in this frame alone
@@ -1398,7 +1418,7 @@ class Scan(Exports):
         across, along = frames.picture_steps(self.dpi, self.width)
         picture = self.with_pass(lambda samples, data: negative.window(
             data, x0 + c0 * along, x0 + c1 * along, y0 + p0 * across, y0 + p1 * across, self.dpi, self.mirror, self.gains))
-        return develop.density(picture, self.numbers, n), (c0 / cols, r0 / rows, c1 / cols, r1 / rows)
+        return develop.density(picture, self.numbers_of(n), n), (c0 / cols, r0 / rows, c1 / cols, r1 / rows)
 
     def settings(self, n: int) -> dict:
         return chain.clean(self.edits.get(str(n)))
@@ -1419,7 +1439,7 @@ class Scan(Exports):
             if self._gains_key[0] is not self.gains:
                 self._gains_key = (self.gains, zlib.crc32(np.ascontiguousarray(self.gains).tobytes()))
             gains = self._gains_key[1]
-        what = [develop.code(), n, bool(self.mirror), [int(v) for v in self.windows[n - 1]], self.dpi, self.width, self.numbers,
+        what = [develop.code(), n, bool(self.mirror), [int(v) for v in self.windows[n - 1]], self.dpi, self.width, self.numbers_of(n),
                 {k: v for k, v in s.items() if k != "patch"}, raw, gains]
         return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -1436,7 +1456,7 @@ class Scan(Exports):
         """The picture burned for an output: "srgb" (previews, thumbnails), "p3" (Display P3, what a P3 canvas
         shows), "p3proof" (the sRGB burn re-expressed in P3: what the sRGB file looks like on a P3 canvas)."""
         black, white, pivot = self.stats[n]
-        wide = chain.render_wide(d, self.look(self.settings(n) if settings is None else chain.clean(settings)), self.exposure, black, white, pivot)
+        wide = chain.render_wide(d, self.look(self.settings(n) if settings is None else chain.clean(settings)), self.numbers_of(n)["exposure"], black, white, pivot)
         return {"srgb": colour.to_srgb, "p3": colour.to_display_p3, "p3proof": colour.srgb_proof_in_p3}[space](wide)
 
     def grain_level(self, n: int, settings: dict) -> dict:
@@ -1454,7 +1474,7 @@ class Scan(Exports):
                 r0, c0 = max(0, (rows - side) // 2), max(0, (cols - side) // 2)
                 region = (r0, min(rows, r0 + side), c0, min(cols, c0 + side))
                 img = colour.to_srgb(self.with_pass(lambda samples, data: develop.render_float(
-                    data, self.windows[n - 1], self.dpi, self.gains, self.numbers, n, plain, region)))  # measured on the sRGB burn
+                    data, self.windows[n - 1], self.dpi, self.gains, self.numbers_of(n), n, plain, region)))  # measured on the sRGB burn
                 self.grain[key] = detail.measure_grain(img, pitch)
             return self.grain[key]
 
@@ -1502,7 +1522,7 @@ class Scan(Exports):
         m = detail.margin(pitch) if detail.active(s) else 0
         region = (max(0, r0 - m), min(rows, r1 + m), max(0, c0 - m), min(cols, c1 + m))
         v = self.with_pass(lambda samples, data: develop.render_float(
-            data, self.windows[n - 1], self.dpi, self.gains, self.numbers, n, s, region, grain, pitch, progress=check))
+            data, self.windows[n - 1], self.dpi, self.gains, self.numbers_of(n), n, s, region, grain, pitch, progress=check))
         # burned per pixel, so in blocks on threads (develop.burn_rows) and before the turn: the same values
         crop = develop.orient(develop.burn_rows(v[r0 - region[0] : r1 - region[0], c0 - region[2] : c1 - region[2]], progress=check), self.mirror, s["rotation"])
         body = jpeg(crop, 92)
@@ -1525,7 +1545,7 @@ class Scan(Exports):
             if self.fit_cache.get("key") != key:
                 self.fit_cache.clear()  # before the render: a render given up leaves no picture under another's key
                 words = self.with_pass(lambda samples, data: develop.developed(
-                    data, self.windows[n - 1], self.dpi, self.mirror, self.gains, self.numbers, n, s, grain, progress=check))
+                    data, self.windows[n - 1], self.dpi, self.mirror, self.gains, self.numbers_of(n), n, s, grain, progress=check))
                 self.fit_cache["key"], self.fit_cache["words"] = key, words
             words = self.fit_cache["words"]
         k = min(1.0, fit / max(words.shape[:2]))
