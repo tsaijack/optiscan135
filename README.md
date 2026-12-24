@@ -1,3 +1,7 @@
+> **This is a personal copy, not the official program.** Please use [OptiScan 135 by NordicLab](https://github.com/sasha-nordiclab/optiscan135) instead.
+> It has local additions for scanning and editing whole rolls: [several strips](docs/several-strips.md), [start colours of a roll](docs/roll-start.md).
+> They are tried on one OpticFilm 135i on Windows only, and some of them change the order in which the scanner moves.
+
 # NordicLab OptiScan 135
 
 An open-source driver and scanning program for the **Plustek OpticFilm 135** film scanner on macOS.
