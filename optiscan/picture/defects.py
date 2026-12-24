@@ -38,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import models, session
+from .. import atomic, models, session
 
 WIDTH = session.LINE_PIXELS
 CHANNELS = ("red", "green", "blue")
@@ -181,7 +181,7 @@ def save(path, result: dict, scanner: dict | None = None, source: str | None = N
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(doc, indent=1))
-    tmp.replace(path)
+    atomic.replace(tmp, path)
     return doc
 
 

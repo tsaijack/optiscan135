@@ -193,7 +193,7 @@ def clear(folder: Path) -> dict:
         about = p.with_suffix(".json")
         if p.suffix != ".json" and p.name.startswith("frame-") and about in left:
             left.append(p)  # its key could not go: it stays with it
-        elif not atomic.remove(p, seconds):
+        elif not atomic.remove(p, missing_ok=True, seconds=seconds):
             left.append(p)
             seconds = 0.5  # the others are not waited for as long
     return {"bytes": size - sum(p.stat().st_size for p in left if p.exists()), "files": len(files) - len(left), "left": [p.name for p in left]}

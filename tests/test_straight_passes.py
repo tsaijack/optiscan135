@@ -205,7 +205,7 @@ class Passes(unittest.TestCase):
         gc.collect()
         gc.disable()
         self.addCleanup(gc.enable)
-        with mock.patch.object(joins.atomic, "remove", lambda path, seconds=0: Path(path).unlink(missing_ok=True)):
+        with mock.patch.object(joins.atomic, "remove", lambda path, missing_ok=False, seconds=0: Path(path).unlink(missing_ok=missing_ok)):
             said = joins.join_passes(out, self.PASSES[:2], 1)[0]
         self.assertIn("blocks match", said["dropped"][0]["reason"])
         self.assertEqual(sorted(p.name for p in out.glob("*.raw")), ["part-1.raw"])

@@ -1,4 +1,4 @@
-"""Local additions of 2026-12-22: the holder's window where it is (frames._far_edges), an old film's own grey line (develop.own_line)
+"""Local additions of 2026-12-22: the holder's window where it is (frames.film_place), an old film's own grey line (develop.own_line)
 and the choice kept with a scan (server.Scan.set_own_line)."""
 
 import json
@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
 import openscan  # noqa: E402
 import server  # noqa: E402
-from optiscan import frames, session  # noqa: E402
+from optiscan import frames, models, session  # noqa: E402
 from optiscan.picture import develop  # noqa: E402
 
 BASE = np.array([44000.0, 19000.0, 15000.0])
@@ -34,11 +34,11 @@ class Window(unittest.TestCase):
         return data
 
     def test_the_window_of_a_135i_is_found_where_it_is(self):
-        found = frames.find_windows(frames.words(self.pass_at(875, 4297).tobytes()), 300)
+        found = frames.find_windows(frames.words(self.pass_at(875, 4297).tobytes()), 300, film=models.OF135I.profile.across)
         self.assertEqual({w[2:] for w in found}, {(875, 4297)})
 
     def test_a_dark_frame_takes_the_edges_of_the_others(self):
-        found = frames.find_windows(frames.words(self.pass_at(875, 4297, dark=(2,)).tobytes()), 300)
+        found = frames.find_windows(frames.words(self.pass_at(875, 4297, dark=(2,)).tobytes()), 300, film=models.OF135I.profile.across)
         self.assertEqual({w[2:] for w in found}, {(875, 4297)})
 
     def test_the_window_of_a_135_stays_as_it_was(self):

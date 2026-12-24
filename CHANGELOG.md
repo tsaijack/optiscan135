@@ -3,6 +3,20 @@
 What changed for the people who use the program. The newest version is at the top; the version of a copy is in
 Settings › General › About and in `optiscan --version`.
 
+## 0.2.1 (2026-12-23)
+
+An owner ran an OpticFilm 135i on Windows 11 with this program (0.2.0 with changes of their own): preview, six frames
+with infrared, eject and the next strip went through. What they found is repaired here. This version itself has not run
+on a scanner yet.
+
+- **Windows: after a Preview or a Scan the page came up empty**, so no frame could be chosen or scanned. Found and first
+  repaired by tsaijack.
+- Windows: saving could fail with "PermissionError" while the file was open elsewhere; it is tried again for a moment.
+- Windows: joining several exposures of a frame ended with "WinError 32".
+- **OpticFilm 135i: frames cut to one side.** The window of the holder does not lie at the same place on every scanner. On
+  one it is about 0.8 mm further over: its frames lost that much of the picture at one side and had the holder's
+  bar at the other. The window is now looked for in every preview. A scan made before is cut anew with Cut > Find again.
+
 ## 0.2.0 (2026-12-22)
 
 Two more scanners, as an experiment. The author has neither of them; what is sent to them has run on their owners'

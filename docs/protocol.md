@@ -4074,7 +4074,8 @@ now has its `table_level`, which `app/scanner.py` plan hands on. The 135i's own 
 
 **The light and the line of a 135i in the editor** (2026-12-22, read off the same run): a line at exposure 1 takes 3.735 ms
 (5364 lines at exposure 2 in 40.07 s, 5388 at 1 in 20.13 s; `models.Profile.seconds_per_line`), the film lies between pixels
-976 to 984 and 4401 to 4440 of a line on two units (`across`). The passes of `framescan` bring open light to half of full scale at every
+976 to 984 and 4401 to 4440 of a line on two units (`across`), and at about 870 to 4297 on a third (its owner's measure,
+2026-12-23): the place is looked for in every pass (`frames.film_place`). The passes of `framescan` bring open light to half of full scale at every
 exposure and the shading table to 81920, 83968, 87552 (`scan.flat`), so that film's base in red is at 0.23 of the converter at
 exposure 1, 0.46 at 2, 0.90 at 3.9 and over it at 5 (`picture/fill.py`, `scale_of`; by the 135's numbers it was shown as 0.72 at
 3.9). Open light in its own white line is about 22300, 30700, 27900 on the measure of `meter.OPEN_UNIT`. How full a pixel can get

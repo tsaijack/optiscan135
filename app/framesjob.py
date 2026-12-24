@@ -365,7 +365,7 @@ def put_together(job: FramesJob, scans: Path) -> dict:
                 del part
             chosen, placed = [{**f, "first_line": a} for f, a in zip(chosen, at)], True
         except (OSError, ValueError):
-            pass  # the frames stay where the arithmetic puts them
+            part = None  # let go: it is rewritten or removed below. The frames stay where the arithmetic puts them
     infrared_late = infrared_along(out, len(chosen), width, job.dpi, chosen, straight if placed else None)
     infrared_across(out, len(chosen), width, infrared_late)
     if job.half:  # each frame at 1800 dpi: its pairs of lines averaged, its place and window in those lines

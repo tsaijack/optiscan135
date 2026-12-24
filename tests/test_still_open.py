@@ -60,7 +60,7 @@ def held(*paths, seconds: float = LONG, mapped: bool = True):
 @contextlib.contextmanager
 def quick():
     """The waits of atomic.py made short, so that a file held for longer than them takes no 5 s each."""
-    with mock.patch.object(atomic.move, "__defaults__", (0.2,)), mock.patch.object(atomic.remove, "__defaults__", (0.2,)), \
+    with mock.patch.object(atomic, "WAITS", (0.05,) * 4), mock.patch.object(atomic.remove, "__defaults__", (False, 0.2)), \
             contextlib.redirect_stderr(io.StringIO()):
         yield
 
