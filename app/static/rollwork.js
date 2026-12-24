@@ -63,7 +63,7 @@ function buttons() {
     b.disabled = busy || (known && !n);
     only[what].hidden = !(known && here && on.length > 1);
     only[what].firstChild.disabled = busy;
-    if (here) say(only[what].firstChild, `This strip only (${here})`, `Only the ${here} frame${plural(here)} left on strip ${place(id)}, the one of the frame shown`);
+    if (here) say(only[what].firstChild, `This strip only (${here})`, `Only what is left on strip ${place(id)}, the strip of the frame shown: ${here} frame${plural(here)}`);
     if (what === "read" && n) el("ir-read-row").hidden = false;
   }
 }
@@ -104,7 +104,8 @@ async function look() {
   const job = work.job, key = JSON.stringify([work.running, work.at, job?.batch?.at, work.done.length]);
   if (key !== seen) {
     seen = key;
-    signs();
+    const counted = signs();
+    if (!work.running) await counted;  // the buttons can be pressed again: with what is left now
     if (work.running && work.strips[work.at - 1] === id && job?.running) window.optiscanDust?.follow();  // this very strip: its frame shows the pieces as they come
     else window.optiscanDust?.told();
   }

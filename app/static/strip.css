@@ -34,6 +34,8 @@
 .roll-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
 #roll-work button { flex: 1; }
 #copy-roll[hidden] { display: none; }
+.row:has(> #repair-all) { flex-wrap: wrap; }
+#app :is(#repair, #repair-all) { flex: 1 0 100%; }  /* below each other: "All frames repaired" is too long for half the width */
 .only-this { justify-content: flex-end; }
 .only-this[hidden] { display: none; }
 .only-this button { flex: none; padding: 2px 10px; font-size: 11px; }
