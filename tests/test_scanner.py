@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -1456,3 +1457,24 @@ class Placement(unittest.TestCase):
                 part.tofile(out / "part-1.raw")
                 got = joins.join_preview(out, [{"first_line": 1000}], base, [[0, 1, 0, 1]], placed=placed)
                 self.assertEqual(got, [late])
+
+    def test_a_join_that_fails_leaves_no_pass_that_looks_whole(self):
+        whole = session.pass_lines(300)
+        with tempfile.TemporaryDirectory() as d:
+            base, out = Path(d, "base"), Path(d, "out")
+            base.mkdir(); out.mkdir()
+            np.zeros((whole, frames.WIDTH, 3), "<u2").tofile(base / "pass.raw")
+            np.ones((30, frames.WIDTH, 3), "<u2").tofile(out / "part-1.raw")
+            with self.assertRaises(OSError):  # the second frame has no file
+                joins.join_preview(out, [{"first_line": 100}, {"first_line": 200}], base, [], placed=True)
+            self.assertEqual([p.name for p in out.iterdir()], ["part-1.raw"])
+            np.full((whole, frames.WIDTH), 7, "<u2").tofile(base / joins.infrared.FILE)
+            for n in (1, 2):
+                np.ones((30, frames.WIDTH), "<u2").tofile(out / (joins.INFRARED_PART % n))
+            with mock.patch.object(joins.np, "clip", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                joins.join_infrared(out, base, [100, 200], {}, 300)
+            self.assertFalse((out / joins.infrared.FILE).exists())
+            self.assertTrue((out / (joins.INFRARED_PART % 1)).exists())
+            self.assertTrue(joins.join_infrared(out, base, [100, 200], {}, 300))
+            made = np.fromfile(out / joins.infrared.FILE, "<u2").reshape(whole, -1)
+            self.assertEqual([int(made[y, 0]) for y in (99, 100, 129, 130, 200)], [7, 1, 1, 7, 1])

@@ -85,8 +85,8 @@ class Header(unittest.TestCase):
         self.assertEqual(tiff.header(2, 2, 100, icc=b""), tiff.header(2, 2, 100))
 
     def test_a_picture_of_more_than_4_gib_does_not_fit_a_long(self):
-        # what the code does: the byte count is packed as an unsigned 32-bit number
-        with self.assertRaises(struct.error):
+        # the byte count is an unsigned 32-bit number
+        with self.assertRaisesRegex(ValueError, "4 GB"):
             tiff.header(30000, 30000, 100)    # 5.4e9 bytes
 
 

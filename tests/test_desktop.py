@@ -89,6 +89,22 @@ class AwakeTests(unittest.TestCase):
         self.assertEqual([c[0][0].value for c in kernel.SetThreadExecutionState.call_args_list], [0x80000001, 0x80000000])
 
 
+class SleepTests(unittest.TestCase):
+    def test_a_mac_calls_before_it_sleeps(self):
+        appkit, called = mock.MagicMock(), []
+        with mock.patch.object(desktop, "MAC", True), mock.patch.dict(sys.modules, {"AppKit": appkit}):
+            self.assertIsNotNone(desktop.on_sleep(lambda: called.append(1)))
+        add = appkit.NSWorkspace.sharedWorkspace().notificationCenter().addObserverForName_object_queue_usingBlock_
+        add.call_args[0][3]("the notice")
+        self.assertEqual(called, [1])
+
+    def test_nothing_elsewhere_or_without_a_window(self):
+        with mock.patch.object(desktop, "MAC", False):
+            self.assertIsNone(desktop.on_sleep(print))
+        with mock.patch.object(desktop, "MAC", True), mock.patch.dict(sys.modules, {"AppKit": None}):
+            self.assertIsNone(desktop.on_sleep(print))
+
+
 class ShowFolderTests(unittest.TestCase):
     """Showing a folder must never start anything: the folder may be one another program named, and it may have been
     changed since it was looked at."""

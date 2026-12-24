@@ -195,7 +195,8 @@ class Handler(BaseHTTPRequestHandler):
         if on == desk.NOTHING:
             return None
         if on:
-            return self.scan if self.scan is not None and self.scan.id == on else Handler.desk.find(on, not self.path.startswith("/api/dust/states"))
+            last = self.scan  # looked at once: another request may open another strip between two looks, and a change would land in that one
+            return last if last is not None and last.id == on else Handler.desk.find(on, not self.path.startswith("/api/dust/states"))
         if method != "GET" and Handler.desk.others():
             raise desk.Closed("", "Not saved: several strips are open and this page does not say which one it shows. Load the page anew.")
         return self.scan

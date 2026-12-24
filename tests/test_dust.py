@@ -30,6 +30,15 @@ class Defects(unittest.TestCase):
         self.assertFalse(mask[60, 70])  # under the brush, but film like the film around
         self.assertLess(mask.sum(), 100)
 
+    def test_a_long_scratch_is_replaced_where_it_is_faint_too(self):
+        """One threshold for the whole mark left its faint parts standing (issue 5, 2026-12-23)."""
+        positive = np.random.default_rng(1).normal(0.3, 0.004, (1200, 120, 3)).astype(np.float32)
+        positive[:600, 58:62] += 0.5                  # strong over one half of the frame,
+        positive[600:, 58:62] += 0.05                 # faint over the other
+        mask = dust.defects(positive, [{"kind": "scratch", "r": 10, "points": [[60, 0], [60, 1199]]}])
+        self.assertGreater(mask[700:1150, 58:62].mean(), 0.95)
+        self.assertLess(mask[700:1150, 50:54].mean(), 0.1)  # and not the film beside it
+
     def test_a_mark_on_even_film_takes_the_whole_brush(self):
         positive = np.full((120, 120, 3), 0.3, dtype=np.float32)
         mask = dust.defects(positive, [{"kind": "dust", "r": 5, "points": [[60, 60]]}])
@@ -298,6 +307,22 @@ class InfraredMarks(unittest.TestCase):
                 back = read(dust.Marks(scan))
             self.assertEqual(back["marks"], [speck, hand])
             self.assertNotIn("infrared", back)
+
+    def test_after_a_new_cut_only_what_was_not_looked_through_is_added_from_the_infrared(self):
+        with tempfile.TemporaryDirectory() as t:
+            scan = self.Scan(self.folder(t))
+            marks = dust.Marks(scan)
+            speck = next(m for m in read(marks)["marks"] if m["kind"] == "dust")
+            marks.put(1, {"marks": [speck]})  # the hair rubbed out
+            scan.windows = [(60, 330, 100, 300)]
+            with mock.patch.object(dust.Marks, "infrared_found", side_effect=AssertionError("looked again")):
+                smaller = read(dust.Marks(scan))
+            self.assertEqual([m["points"][0][0] for m in smaller["marks"]], [speck["points"][0][0] - 20])
+            scan.windows = [(20, 400, 100, 300)]  # larger than ever: the new ends are looked through, the hair stays out
+            found = [{"kind": "dust", "r": 3.0, "points": [[x, 50.0]], "ir": True} for x in (8.0, 150.0)]
+            with mock.patch.object(dust.Marks, "infrared_found", return_value=found):
+                larger = read(dust.Marks(scan))
+            self.assertEqual(sorted(m["points"][0][0] for m in larger["marks"]), [8.0, speck["points"][0][0] + 20])
 
     def test_a_frame_cut_anew_without_infrared_starts_over_as_before(self):
         with tempfile.TemporaryDirectory() as t:

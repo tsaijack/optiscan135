@@ -23,8 +23,10 @@ is half its width. A checked area is a box in which everything was marked.
 The marks belong to the frame as it was when they were made: its size, the
 side of the film, its turn and its window in the pass. Turned or seen from the
 other side since, they are carried over exactly (`Marks.fit`). Cut anew, they
-no longer fit (`Misfit`): the page starts the frame over and the old record
-goes to "aside". A record whose window carries another number now (a frame
+go with the film to the frame they lie in now, and those in no frame wait in
+"aside" with "left": true until a frame reaches them (`Marks.follow`). A record
+that says too little for that, or is found to be of another cut only later, no longer fits (`Misfit`): the page starts the
+frame over and the old record goes to "aside" whole. A record whose window carries another number now (a frame
 was taken out or put in on the Cut table) follows its window (`Marks.rehome`).
 
 Repair needs onnxruntime and the LaMa model (Apache 2.0) at
@@ -50,11 +52,9 @@ infrared.raw (every scan of an OpticFilm 135) never comes near any of this.
 
 The rule for when they are put in: once for every cut of the frame. "infrared" in the frame's record names the
 window they were found for. While the frame keeps that window nothing is looked for again, so a mark the person
-rubbed out stays out and what they added is never written over. When the frame is cut anew (another window) they
-are found for the new cut when it is read, once: a record with nothing left in it just takes them; a record
-with marks goes to "aside" whole, as the marks of any frame that was cut anew do (the hand marks are places of
-the old cut and are not carried over; cut back to the old window, the old record returns as it was, rubbed-out
-marks and all), and the new record starts with the infrared marks of the new cut. Hand marks made on the cut of
+rubbed out stays out and what they added is never written over. When the frame is cut anew (another window) its marks
+go with it, and "searched" names the windows that were looked through: when its infrared is read again only what lies
+outside them is added, once. Hand marks made on the cut of
 now while infrared was switched off stay when it is switched on and the infrared marks come in beside them.
 
 Black and white film (scan.film "bw"): nothing is put in by itself. Silver holds infrared back as dust does, so
@@ -121,6 +121,8 @@ MODEL = MODELS / "lama_fp32.onnx"
 SIDE = 512        # the piece the model sees
 INNER = 64        # a place this near the side of a piece waits for a piece of its own
 STANDS_OUT = 0.04  # of the scale: the least a pixel under a mark differs from the film around to be replaced
+LONG = 32         # pixels: a mark longer than twice this is judged piece by piece, against what stands out this near
+FAINT = 0.01      # ... and there down to this, where the film is even enough for a scratch so faint to be seen
 SHARE = 0.3       # ... and of the most any pixel under that mark differs
 REPAIR = 1        # the version of the repair: another number, and the kept patches are made again
 GEOMETRY = ("size", "mirror", "rotation", "window")  # of a frame, in its record: what the places of its marks hang on
@@ -193,7 +195,14 @@ def defects(picture: np.ndarray, marks: list) -> np.ndarray:
         inside = off[brush]
         if -inside.min() > inside.max():  # darker than the film around: turn it over
             off, inside = -off, -inside
-        core = brush & (off > max(STANDS_OUT, SHARE * float(inside.max())))
+        least = max(STANDS_OUT, SHARE * float(inside.max()))
+        if max(max(xs) - min(xs), max(ys) - min(ys)) > 2 * LONG:
+            # a scratch is strong over one part of the picture and faint over another: one threshold for all of it left the
+            # faint parts standing (issue 5, 2026-12-23: a quarter to a third of a scratch along the film was replaced)
+            strongest = infrared._dilate(np.where(brush, off, 0).astype(np.float32), LONG)
+            grain = np.sqrt(blur(off * off * clear, 10) / np.maximum(weight, 1e-6))
+            least = np.maximum(np.clip(3 * grain, FAINT, STANDS_OUT), SHARE * strongest)
+        core = brush & (off > least)
         if not core.any():
             core = brush
         mask[y0:y1, x0:x1] |= grow(core, 2) & grow(brush, 2)
@@ -378,6 +387,51 @@ def marked_in(entry: dict) -> bool:
     return bool(entry.get("marks") or entry.get("checked") or entry.get("review"))
 
 
+def inside(window, outer) -> bool:
+    """Whether a window (first line, line after, first pixel, pixel after) lies in another."""
+    return outer[0] <= window[0] and window[1] <= outer[1] and outer[2] <= window[2] and window[3] <= outer[3]
+
+
+def searched_in(entry: dict) -> list:
+    """The windows of the pass whose infrared marks a record has had, whatever became of them since."""
+    out, found = [list(w) for w in entry.get("searched", [])], entry.get("infrared")
+    if isinstance(found, dict):
+        w = found.get("window", entry.get("window"))
+        if w and list(w) not in out:
+            out.append(list(w))
+    return out
+
+
+def kept_of(entry: dict) -> dict:
+    """What a record hands on with its marks when the frame is cut anew: how the person set the infrared, and by which way of
+    looking its marks were found. Local addition."""
+    found = entry.get("infrared") if isinstance(entry.get("infrared"), dict) else {}
+    own = {k: found[k] for k in ("level", "grow") if found.get(k) is not None}
+    return {**({"infrared": {"window": None, **own}} if own else {}), "infrared_version": entry.get("infrared_version", 0)}
+
+
+def parted(points: list, within) -> tuple[list, list]:
+    """A stroke (points [x, y]) cut where it leaves a region: (the runs in it, the runs out of it), `within(x, y)` says which.
+    A stroke that lies on one side whole comes back as it is; one that crosses gets points close enough to be cut at."""
+    sides = {bool(within(x, y)) for x, y in points}
+    if len(sides) == 1:
+        return ([points], []) if sides.pop() else ([], [points])
+    fine = [points[0]]
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        k = max(1, int(np.ceil(max(abs(x1 - x0), abs(y1 - y0)) / 8)))
+        fine += [[x0 + (x1 - x0) * i / k, y0 + (y1 - y0) * i / k] for i in range(1, k + 1)]
+    runs = {True: [], False: []}
+    side, run = bool(within(*fine[0])), [fine[0]]
+    for p in fine[1:]:
+        now = bool(within(*p))
+        if now != side:
+            runs[side].append(run)
+            side, run = now, []
+        run.append(p)
+    runs[side].append(run)
+    return runs[True], runs[False]
+
+
 IDLE = {"step": "", "pieces": 0, "of": 0, "boxes": [], "at": 0.0, "piece_s": None}  # of a job that has not said more yet
 ENDED = {"stopping": False, "stopped": False, "batch": None}  # Stop was pressed; the job ended by it; what "Repair all" did so far
 # of "Repair all" and "Read all frames": how many frames it goes through and which of them it is at (1..), and the frames
@@ -480,13 +534,15 @@ class Marks:
                 out[home(e)] = e
                 rest.remove((n, e))
                 changed = True
+        rest, aside, recut = self.follow(out, rest, aside, place)
+        changed = changed or recut
         for n, e in rest:  # a record without a window, or of a window that is no more: it stays where there is room
             if n not in out:
                 out[n] = e
                 continue
             changed = True
             if marked_in(e):
-                aside.append({"frame": int(n), **e})
+                aside.append({"frame": int(n), **e, "left": True})
         for i in range(len(aside) - 1, -1, -1):  # the last put aside first
             n = home(aside[i])
             there = out.get(n, {})
@@ -494,7 +550,7 @@ class Marks:
                 continue
             if marked_in(there):
                 aside.append({"frame": int(n), **there})
-            out[n] = {k: v for k, v in aside.pop(i).items() if k != "frame"}
+            out[n] = {k: v for k, v in aside.pop(i).items() if k not in ("frame", "left")}
             changed = True
         if changed:
             self.data["frames"] = out
@@ -502,6 +558,66 @@ class Marks:
             if aside:
                 self.data["aside"] = aside
             self.save()
+
+    def follow(self, out: dict, rest: list, aside: list, place: dict) -> tuple[list, list, bool]:
+        """Marks follow the film when it is cut anew: every frame of `place` ({window: number}) that has no record of its own in `out`
+        gets one, of the marks that lie in its window now, out of the records of the windows that are no more: `rest` ((number,
+        record)) and those rehome put into `aside` before ("left"). So a frame made larger or smaller, two frames made one and one made
+        two keep their marks (asked for in issue 5, 2026-12-23). What lies in no frame waits in `aside`, and comes back when a
+        frame reaches it again. The places searched in the infrared go along ("searched"), so what was rubbed out stays out.
+        Returns what is left of `rest` and `aside`, and whether anything was done."""
+        whole = {tuple(e["window"]) for e in aside if isinstance(e.get("window"), list) and not e.get("left")}  # the old record of that very cut returns
+        free = {w: n for w, n in place.items() if n not in out and w not in whole}
+        known = lambda e: isinstance(e.get("window"), list) and all(k in e for k in GEOMETRY)  # noqa: E731
+        sources = [(n, e, False) for n, e in rest if known(e)] + [(str(e["frame"]), e, True) for e in reversed(aside) if e.get("left") and known(e)]
+        steps = frames.picture_steps(self.scan.dpi, self.scan.width)  # pixels across, lines along
+        shape = lambda w: develop.frame_size(w, self.scan.dpi, self.scan.width)  # noqa: E731
+        gone, left = [], []
+        for number, e, waited in sources:
+            w = e["window"]
+            near = [(v, n) for v, n in free.items() if min(v[1], w[1]) > max(v[0], w[0]) and min(v[3], w[3]) > max(v[2], w[2])]
+            if not near:
+                continue
+
+            def film(x, y, w=w, e=e):  # a point of the old frame -> (line, pixel) of the pass
+                r, c = develop.unoriented(shape(w), e["mirror"], e["rotation"], x, y)
+                return w[0] + c * steps[1], w[2] + r * steps[0]
+
+            marks, checked = e.get("marks", []), e.get("checked", [])
+            for v, n in near:
+                now = self.geometry(int(n))
+
+                def point(x, y, v=v, now=now):
+                    line, pixel = film(x, y)
+                    return develop.oriented(shape(v), now["mirror"], now["rotation"], (pixel - v[2]) / steps[0], (line - v[0]) / steps[1])
+
+                def within(x, y, v=v):
+                    line, pixel = film(x, y)
+                    return v[0] <= line < v[1] and v[2] <= pixel < v[3]
+
+                entry = out.setdefault(n, {**now, "marks": []})
+                stay, had = [], len(entry["marks"])
+                for m in marks:
+                    here, there = parted(m["points"], within)
+                    entry["marks"] += [{**m, "points": [[round(a, 1) for a in point(x, y)] for x, y in run]} for run in here]
+                    stay += [{**m, "points": [[round(a, 1) for a in p] for p in run]} for run in there]
+                marks, own = stay, kept_of(e)
+                if any(m.get("ir") for m in entry["marks"][had:]):  # of two frames made one, the older way of looking counts
+                    entry["infrared_version"] = min(entry.get("infrared_version", own["infrared_version"]), own["infrared_version"])
+                if "infrared" in own:
+                    entry.setdefault("infrared", own["infrared"])
+                for b in [b for b in checked if within(b[0], b[1]) and within(b[2] - 1, b[3] - 1)]:
+                    (xa, ya), (xb, yb) = point(b[0], b[1]), point(b[2], b[3])
+                    entry.setdefault("checked", []).append([round(min(xa, xb)), round(min(ya, yb)), round(max(xa, xb)), round(max(ya, yb))])
+                    checked = [c for c in checked if c is not b]
+                seen = entry.setdefault("searched", [])
+                seen += [s for s in searched_in(e) if s not in seen]
+            gone.append(id(e))
+            if marks or checked:
+                left.append({"frame": int(number), **{k: e[k] for k in GEOMETRY}, "marks": marks, "checked": checked, **kept_of(e), "left": True})
+        for n in {n for _, n in place.items() if n in out and not out[n].get("searched", True)}:
+            del out[n]["searched"]
+        return [(n, e) for n, e in rest if id(e) not in gone], [e for e in aside if id(e) not in gone] + left[::-1], bool(gone)
 
     # ---- the frame ----
     def settings(self, n: int) -> dict:
@@ -839,7 +955,9 @@ class Marks:
             y0, y1 = max(0, int(min(ys) - r) - 1), min(h, int(max(ys) + r) + 2)
             if x1 > x0 and y1 > y0:
                 under[y0:y1, x0:x1] |= brushed({**m, "r": r}, x0, y0, x1 - x0, y1 - y0)
-        return irmarks.replaced(depth, self.infrared_level(n) or look["level"], under, self.infrared_grow(n))
+        # marks that came along from another cut may be paler than the level found for this one
+        level = min([self.infrared_level(n) or look["level"], *(m["d"] for m in marks)])
+        return irmarks.replaced(depth, level, under, self.infrared_grow(n))
 
     def infrared_look(self, n: int, s: dict | None = None) -> dict:
         """What irmarks.look finds in frame n as it is developed now: {"marks": every place that may be dust, with "d", the
@@ -898,9 +1016,11 @@ class Marks:
         return self._infrared_of_cut(n, s) and not self.infrared_untouched(n)
 
     def _infrared_of_cut(self, n: int, s: dict | None = None) -> bool:
-        entry = self.entry(n)
+        entry, now = self.entry(n), self.geometry(n, s)["window"]
         done = entry.get("infrared")
-        return isinstance(done, dict) and done.get("window", entry.get("window")) == self.geometry(n, s)["window"]
+        if isinstance(done, dict) and done.get("window", entry.get("window")) == now:
+            return True
+        return entry.get("window") == now and any(inside(now, w) for w in entry.get("searched", []))
 
     def infrared_read(self, n: int, s: dict | None = None) -> bool | None:
         """Whether the infrared of frame n was read for the cut of now; None: there is none, or the film is black and white
@@ -936,9 +1056,13 @@ class Marks:
                 entry = self.data["frames"].setdefault(str(n), {})
                 if "size" not in entry:
                     entry.update(now)
-                entry["marks"] = [m for m in entry.get("marks", []) if not m.get("ir")] + found
-                grow = (entry.get("infrared") or {}).get("grow")  # the person's
-                entry["infrared"] = {"places": len(found), "window": now["window"], **({"grow": grow} if grow is not None else {})}
+                if entry.get("searched") and not self.infrared_old(n):  # the frame was cut anew and its marks came along: only what lies where nobody looked yet
+                    found = [m for m in found if not any(self.lies_in(m, now, w) for w in entry["searched"])]
+                    entry["marks"] = entry.get("marks", []) + found
+                else:
+                    entry["marks"] = [m for m in entry.get("marks", []) if not m.get("ir")] + found
+                was = entry.get("infrared") or {}  # what the person set stays
+                entry["infrared"] = {"places": len(found), "window": now["window"], **{k: was[k] for k in ("level", "grow") if was.get(k) is not None}}
                 entry["infrared_version"] = irmarks.VERSION
                 self.save()
             return len(found)
@@ -947,11 +1071,21 @@ class Marks:
         """The pictures of these frames were moved under their marks (strips.py): their infrared is to be read again. What
         the person set for it stays; reading puts the new marks in the place of the old."""
         with self.lock:
-            read = [e["infrared"] for e in map(self.entry, numbers) if isinstance(e.get("infrared"), dict)]
-            for done in read:
-                done["window"] = None
+            read = [e for e in map(self.entry, numbers) if isinstance(e.get("infrared"), dict) or e.get("searched")]
+            for e in read:
+                e.pop("searched", None)
+                if isinstance(e.get("infrared"), dict):
+                    e["infrared"]["window"] = None
             if read:
                 self.save()
+
+    def lies_in(self, mark: dict, now: dict, window) -> bool:
+        """Whether the middle of a mark of a frame (`now`: its geometry) lies in a window of the pass."""
+        across, along = frames.picture_steps(self.scan.dpi, self.scan.width)
+        x, y = mark["points"][len(mark["points"]) // 2]
+        r, c = develop.unoriented(develop.frame_size(now["window"], self.scan.dpi, self.scan.width), now["mirror"], now["rotation"], x, y)
+        line, pixel = now["window"][0] + c * along, now["window"][2] + r * across
+        return window[0] <= line < window[1] and window[2] <= pixel < window[3]
 
     def infrared_redo(self, n: int) -> None:
         """The job of "Redo from infrared": the marks found now, kept for the page to fetch (`redone`). The record
@@ -1118,7 +1252,8 @@ class Marks:
         in fills-N.npz under a hash of the piece and of what was hidden in it; asked with the very same piece
         again, the kept values are put into it and the fill is not called. Only the hidden pixels are kept, and
         only they are ever taken from what a fill gives (repair_picture). `keep()` writes the fills of this
-        repair, and no others: the file does not grow with the repairs."""
+        repair, and no others: the file does not grow with the repairs; `keep(True)`, of one that was stopped, those it
+        did not come to as well."""
         path = self.out / f"fills-{n}.npz"
         about = json.dumps([FILLS, REPAIR, SIDE, [model_file().stat().st_size, model_file().stat().st_mtime_ns] if self.fill is None else None])
         old, used = {}, {}
@@ -1141,11 +1276,11 @@ class Marks:
             out[hidden] = got
             return out
 
-        def keep() -> None:
+        def keep(stopped: bool = False) -> None:
             try:
                 self.out.mkdir(exist_ok=True)
                 with atomic.writing(path) as f:
-                    np.savez(f, about=np.array(about), **used)
+                    np.savez(f, about=np.array(about), **({**old, **used} if stopped else used))
             except OSError:  # no memory then: the next repair asks the fill for every piece
                 pass
 
@@ -1198,11 +1333,15 @@ class Marks:
                 def progress(done, total):
                     told and told(done, total)
                     halt()
-            if also is not None:  # the marks of the infrared are repaired by its own pixels, the others as ever
-                mask = also | defects(picture, marks_by_hand)
-                mend.repair(picture, mask, fill, n, progress, piece)
-            else:
-                mask = repair_picture(picture, marks, fill, n, progress, piece)
+            try:
+                if also is not None:  # the marks of the infrared are repaired by its own pixels, the others as ever
+                    mask = also | defects(picture, marks_by_hand)
+                    mend.repair(picture, mask, fill, n, progress, piece)
+                else:
+                    mask = repair_picture(picture, marks, fill, n, progress, piece)
+            except Stopped:
+                keep and keep(True)
+                raise
             keep and keep()
             rows, cols = np.nonzero(mask)
             words = np.round(np.clip(picture[rows, cols], 0, 1) * 65535).astype("<u2")

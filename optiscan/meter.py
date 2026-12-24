@@ -299,7 +299,7 @@ def frame_windows(samples, dpi: int, width: int = frames.WIDTH, holder: str = "a
     from . import framefind  # numpy: only where frames are looked for
     windows, about = framefind.frame_windows(samples, dpi, width, holder, negative)
     if about and about.get("grid") and model.profile.across != frames.ACROSS:
-        windows = frames.find_windows(samples, dpi, width, model.profile.across)
+        windows = frames.find_windows(samples, dpi, width, model.profile.across, about.get("along", 0))
     return windows, about
 
 

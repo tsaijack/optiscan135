@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -132,6 +133,53 @@ def develop_whole(out: Path, only=None) -> list:
         if average:
             atomic.remove(source)
     return whole
+
+
+class Noting:
+    """The record of a run of frames while it goes on, for a program that is killed or a computer that loses its power:
+    from the first data on the still lines and passes.json lie in the folder, "whole" naming the passes read to their
+    last line, "running" in place of Driver._note_whole's "stopped"; develop_whole makes frame-N.raw of them. When the
+    run ends in any other way the driver writes its own record over this one. The files are written by a thread of
+    their own, so that the reading of the scanner does not wait for the disk; nothing is raised."""
+
+    def __init__(self, driver, out: Path, run, passes: list, line_bytes: int, about: dict) -> None:
+        self.out, self.run, self.passes = out, run, passes
+        self.sizes = [p["lines"] * line_bytes for p in passes]
+        self.about = {**about, **({"widened": True} if driver._widened else {})}
+        self.rows = about.get("sensor_speed") == 1 and not driver._widened
+        self.whole, self.kept, self.failed = None, set(), False
+        self.writer = ThreadPoolExecutor(1, "passes noted")
+
+    def got(self, of_pass: list) -> None:
+        """So many bytes of every pass are in its file."""
+        whole = [n for n, (have, size) in enumerate(zip(of_pass, self.sizes), 1) if have == size]
+        if whole == self.whole or self.failed:
+            return
+        self.whole = whole
+        try:
+            files = {name: data for name, data in calibration_files(self.run).items() if name not in self.kept}
+            self.kept.update(files)
+            if self.rows:
+                files["sensor.json"] = (json.dumps(widescan.info(self.run), indent=1) + "\n").encode()
+            record = {**self.about, "passes": self.passes, "whole": whole, "running": True, "table_level": table_level(self.run)}
+            files["passes.json"] = (json.dumps(record, indent=1) + "\n").encode()  # the last: what it names is there
+            self.writer.submit(self._write, files)
+        except Exception as e:
+            self._gone(e)
+
+    def _write(self, files: dict) -> None:
+        try:
+            for name, data in files.items():
+                atomic.write(self.out / name, data)
+        except Exception as e:
+            self._gone(e)
+
+    def _gone(self, e: Exception) -> None:
+        self.failed = True
+        print("the passes are not noted while they come: %r" % e, file=sys.stderr)
+
+    def close(self) -> None:
+        self.writer.shutdown()
 
 
 class Busy(Exception):
@@ -610,10 +658,11 @@ class Driver:
         """The registers a report shows as they are after a pass."""
         return self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
 
-    def _recorded(self, out: Path, run, do, captured: list, of_lines: int, line_bytes: int, first: int = 0, on_data=None) -> tuple:
+    def _recorded(self, out: Path, run, do, captured: list, of_lines: int, line_bytes: int, first: int = 0, on_data=None, note=None) -> tuple:
         """What every pass and run of passes has in common: `do`, which has `run` make its passes, with the data of pass
         number `first` + i in the file captured[i], `of_lines` lines of `line_bytes` in all, and the still lines of the
-        calibration in `out`. `on_data(number, data)`: the data as it comes (it is in the file already). Returns
+        calibration in `out`. `on_data(number, data)`: the data as it comes (it is in the file already). `note` (Noting): is
+        told the bytes of every pass as they come, and closed before anything else is written. Returns
         (the run's result, the lines got). Raises Refused before anything is sent (no room, a file that cannot be
         opened), Stopped when the sequence stopped or the person cancelled, and whatever else went wrong as it is."""
         total, got, wish = of_lines * line_bytes, 0, None  # `wish`: why the pass is to be ended
@@ -629,6 +678,8 @@ class Driver:
             written(files[number - first], data)
             got += len(data)
             of_pass[number - first] += len(data)
+            if note:
+                note.got(of_pass)
             if on_data:
                 on_data(number, data)
             self._emit("scan", "data", got=got, total=total)
@@ -651,6 +702,8 @@ class Driver:
             stopped = e
         finally:
             close_all(files)
+            if note:
+                note.close()
         still_lines(out, run)
         kept = stopped is None and wish and not getattr(run, "open", False)  # to the last line, and the holder is home
         if stopped is not None or kept:
@@ -770,7 +823,8 @@ class Driver:
             of_lines = sum(p["lines"] for p in passes)
             more = {"sensor_speed": 1, "averaged": average} if wide else {}
             try:
-                r, lines = self._recorded(out, run, run.run, captured, of_lines, line_bytes, on_data=None if wide else on_data)
+                r, lines = self._recorded(out, run, run.run, captured, of_lines, line_bytes, on_data=None if wide else on_data,
+                                          note=Noting(self, out, run, passes, line_bytes, {"dpi": dpi, **more}))
             except Refused:  # nothing was begun
                 raise
             except Exception:  # stopped, a USB error, a full disk: the passes read whole before it are told of all the same
@@ -820,11 +874,11 @@ class Driver:
         last = self._strip[0].passes[-1]
         return bool(last.get("preview") and not last.get("reverse")) or self.strip_position >= session.pass_lines(3600)
 
-    def _strip_part(self, out: Path, run, do, captured: list, lines: int, first: int = 0, on_data=None):
+    def _strip_part(self, out: Path, run, do, captured: list, lines: int, first: int = 0, on_data=None, note=None):
         """One part of a strip's run (_recorded, at sensor speed 1). One that was begun and did not end well leaves no
         strip: the run is given up, and after a USB error or any other failure it is not known where the holder stands."""
         try:
-            return self._recorded(out, run, do, captured, lines, widescan.LINE_BYTES, first, on_data and (lambda number, data: on_data(data)))
+            return self._recorded(out, run, do, captured, lines, widescan.LINE_BYTES, first, on_data and (lambda number, data: on_data(data)), note)
         except Refused:
             raise
         except BaseException:
@@ -930,13 +984,14 @@ class Driver:
             paths = [out / f"frame-{n}.raw" for n in range(1, len(passes) + 1)]
             captured = [out / f"frame-{n}-sensor.raw" for n in range(1, len(passes) + 1)]
             of_lines = sum(p["lines"] for p in passes)
+            about = {"dpi": max(p.get("dpi", 3600) for p in passes), "sensor_speed": 1, "averaged": average, "from_far_end": True}
             try:
-                r, lines = self._strip_part(out, run, lambda: run.more(passes), captured, of_lines, len(run.passes))
+                r, lines = self._strip_part(out, run, lambda: run.more(passes), captured, of_lines, len(run.passes),
+                                            note=Noting(self, out, run, passes, widescan.LINE_BYTES, about))
             except Refused:  # nothing was begun
                 raise
             except Exception:  # stopped, or failed: the passes read whole before it are told of (the files are closed)
-                self._note_whole(out, run, passes, captured, widescan.LINE_BYTES,
-                                 {"dpi": max(p.get("dpi", 3600) for p in passes), "sensor_speed": 1, "averaged": average, "from_far_end": True})
+                self._note_whole(out, run, passes, captured, widescan.LINE_BYTES, about)
                 raise
             if not run.open:
                 self._strip = None

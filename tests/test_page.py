@@ -652,12 +652,25 @@ console.log(JSON.stringify(out));
         keys = js[js.index("function buildKeys()"):]
         keys = keys[:keys.index("\n}\n")]
         self.assertIn("const here = (f) => () => { if (!hidden()) f(); };", keys)
-        for name in ("plain", "fit", "cells", "layout", "mode"):
+        for name in ("plain", "before", "fit", "cells", "layout", "mode"):
             line = next(v for v in keys.splitlines() if f'action("{name}"' in v)
             self.assertIn("here(", line, name)
         for name in ("frame-next", "rotate-left"):  # these are for Cut too
             line = next(v for v in keys.splitlines() if f'action("{name}"' in v)
             self.assertNotIn("here(", line, name)
+
+    def test_the_frame_without_its_corrections_shows_only_while_it_is_held(self):
+        js = SCRIPTS["main.js"]
+        self.assertIn('{ up: () => setBefore(false) }', js)
+        for end in ('window.addEventListener("blur", () => { held = null; setBefore(false); });',
+                    'canvas.addEventListener("pointercancel", () => { down = null; setBefore(false); });'):
+            self.assertIn(end, js)
+        up = js[js.index('canvas.addEventListener("pointerup"'):]
+        self.assertIn("setBefore(false);", up[:up.index("if (!down")])
+        body = js[js.index("function setBefore(on)"):]
+        self.assertNotIn("settings", body[:body.index("\n}\n")])  # a look, not a change
+        self.assertIn("detailView.layout();", body[:body.index("\n}\n")])  # the detail preview goes out of its way
+        self.assertIn("has === key() && !h.state.before", SCRIPTS["detail.js"])
 
     def test_the_cut_view_keeps_the_old_picture_until_the_new_one_is_there(self):
         js = SCRIPTS["cutview.js"]

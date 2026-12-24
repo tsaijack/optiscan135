@@ -9,7 +9,7 @@ import { clampCentre } from "./ring.js";
 const $ = (id) => document.getElementById(id);
 const DELAY = 60;  // ms after the last change (250 once: every step of a slider was felt that much later)
 
-// h: { state, cur(), geom(), canvas, frameInfo(), moved() }
+// h: { state, cur(), geom(), canvas, frameInfo(), moved(), before(on) }
 export function createDetail(h) {
   const img = $("detail-img"), note = $("detail-note");
   let timer = 0, serial = 0, objectUrl = "", drag = null, asking = null;
@@ -29,7 +29,7 @@ export function createDetail(h) {
 
   function layout() {
     const g = h.geom();
-    const ready = on() && has === key();
+    const ready = on() && has === key() && !h.state.before;  // without corrections: the canvas under it shows that
     h.canvas.style.visibility = ready ? "hidden" : "";
     img.hidden = !ready;
     note.hidden = !on() || note.dataset.idle === "1";
@@ -93,7 +93,9 @@ export function createDetail(h) {
 
   // dragging the image moves the place (100 %), the picture follows at once and is re-rendered after
   img.addEventListener("pointerdown", (e) => {
-    if (mode() !== "100" || e.button !== 0) return;
+    if (e.button !== 0) return;
+    if (h.state.plain) { h.before(true); return; }  // held in the plain look: the frame without its corrections
+    if (mode() !== "100") return;
     img.setPointerCapture(e.pointerId);
     drag = { x: e.clientX, y: e.clientY, ox: 0, oy: 0 };
   });

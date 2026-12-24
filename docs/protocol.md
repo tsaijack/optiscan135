@@ -3991,6 +3991,16 @@ frame, forward; the round with its preview took 80.8 s). The other resolutions h
 - **Along** (2026-12-22): `infrared.along_shift` finds the holder's bars in the green of the colour as the scanner sent it,
   where green stands 12 lines after the picture's lines at 3600 (`frames.shift`). It is told so now (`green=12`); before, the
   infrared picture was laid 12 lines late.
+- **By the dust** (2026-12-24, on alfonscarpio's scan, issue 5; not run on a scanner): a panorama holder has no bars between
+  its frames, and `along_shift` left the infrared of four frames 126, 140, 118 and 103 lines of 3600 late (the colour read
+  backward, the infrared forward). `infrared.dust_place` finds the place by the specks both show, each measured against how
+  uneven the film is around it; the match must beat the best one elsewhere 2.5 times (3.7 to 64 on seven real frames of
+  a 135i and an 8200i, never reached with the infrared of another frame, 12 pairs tried). The film drifts by up to 17 lines within a frame, so
+  the lines follow a straight line. `joins.infrared_place` asks it first, then again near the other frames' place, then the
+  bars and edges (`infrared_along`, `infrared_across`); a frame the bars put more than 40 lines from its neighbours goes
+  where they lie. `infrared.json` says `"by": "dust"`. Marks with a speck under them went from 9-42 % to 90-100 %.
+- **A scratch along the whole film** holds back 8 to 10 % of the infrared, and the clear level taken per column took half of
+  that for the column's own: `_unscratched` gives such columns the level of their neighbours.
 - **The exposure of the preview stays 1.5** (reckoned 2026-12-19 at the author's word from what there is): 1.5 is
   the shortest at which the motor keeps up with a line of 300 dpi (22.5 s for the holder, the 135's line of 5.6 ms
   and its step periods). With our gain codes (white at half of full scale at exposure 1) open light then reads

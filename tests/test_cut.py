@@ -357,7 +357,11 @@ class Served(unittest.TestCase):
         code, d = self.j("/api/export", {"format": "jpeg", "frames": [1]})  # without a folder: beside the scan
         self.assertEqual((code, d["files"]), (200, ["export/jpeg/frame-1.jpg"]))
         code, d = self.j("/api/export", {"format": "instagram", "frames": [1], "folder": str(chosen)})
-        self.assertEqual((code, d["files"]), (200, [str(chosen / "my scan-frame-1.jpg")]))  # into the folder itself
+        self.assertEqual((code, d["files"]), (200, [str(chosen / "my scan-frame-1-v2.jpg")]))  # into the folder itself, beside the one there
+        first = (self.folder / "export" / "jpeg" / "frame-1.jpg").read_bytes()
+        names = [self.j("/api/export", {"format": "jpeg", "frames": [1]})[1]["files"] for _ in range(2)]
+        self.assertEqual(names, [["export/jpeg/frame-1-v2.jpg"], ["export/jpeg/frame-1-v3.jpg"]])  # no export writes over another
+        self.assertEqual((self.folder / "export" / "jpeg" / "frame-1.jpg").read_bytes(), first)
 
     def test_the_export_says_how_far_it_is_and_what_became_of_the_dust(self):
         self.j("/api/open", {"path": str(self.folder)})

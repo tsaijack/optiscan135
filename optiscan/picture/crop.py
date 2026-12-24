@@ -23,7 +23,9 @@ clear from side to side. So:
 3. across the film, the same over that stretch: only what is clear from the
    edge of the window inwards is taken off;
 4. at every side that is still the edge of the holder, SHADOW lines or pixels
-   are taken off: the half shadow of the holder's edge.
+   are taken off: the half shadow of the holder's edge. At the two ends along the
+   film as many lines as the shadow is seen to have, up to SHADOW_MOST: on an
+   8200i it is 24 to 28 lines, and what was left of it showed as a white line.
 
 A window whose longest stretch is under LEAST of it is left as it is: that is
 a frame of clear film, or a picture so dark that it cannot be told from one.
@@ -41,6 +43,9 @@ GAP = 40         # lines of 3600 per inch: the shortest run that counts as a gap
 END = 10         # and at an end of it
 REACH = 30       # a run is at an end when it begins within this many lines of it (the half shadow lies between)
 SHADOW = 12      # lines (pixels) taken off at an edge of the holder
+SHADOW_MOST = 45  # lines at the most, where the shadow is seen to go on
+LIT = 0.9        # of the light further in (SHADOW_MOST to BESIDE lines), from which a line is out of the shadow
+BESIDE = 65
 INSET = 6        # lines (pixels) of 3600 per inch taken off the picture at a gap
 LEAST = 0.5      # of the window: a shorter stretch is not taken for the picture
 STEP = 2         # every 2nd line and pixel of 3600 per inch is looked at
@@ -55,6 +60,23 @@ def _sampled(data, window, lag, dpi: int, width: int):
     rows = np.arange(x0, x1, sl)
     rows = rows[rows + max(lag) < data.shape[0]]
     return np.stack([data[rows + lag[c], y0:y1:sp, c] for c in range(3)], axis=-1).astype(np.float32), sl, sp
+
+
+def _shadow(part, scale: float, unit: int) -> int:
+    """Lines (of the pass) the holder's half shadow has at the first line of `part` (samples as _sampled gives them, a line
+    every `unit`): the last line whose green is under LIT of what the same pixels have further in, by the middle one of the
+    pixels, so that a dark thing in the picture is not taken for it. SHADOW at the least; and no more than that where the
+    light does not go up steadily to its full (then it is the picture, not a shadow)."""
+    least, most, beside = (max(1, round(v * scale / unit)) for v in (SHADOW, SHADOW_MOST, BESIDE))
+    if len(part) < beside + 1 or most <= least:
+        return max(1, round(SHADOW * scale))
+    green = part[:beside, part.shape[1] // 10 : -(part.shape[1] // 10) or None, 1]
+    light = np.median(green / np.maximum(green[most:].mean(axis=0), 1.0), axis=1)
+    dark = np.flatnonzero(light[:most] < LIT)
+    end = int(dark[-1]) + 1 if len(dark) else 0
+    if end <= least or end >= most or (np.diff(light[: end + 1]) < -0.05).any() or light[0] > 0.7:
+        return max(1, round(SHADOW * scale))
+    return max(1, round((end + 1) * unit))
 
 
 def _runs(flags) -> list:
@@ -99,5 +121,6 @@ def tighten(data, window, lag, dpi: int, width: int, base) -> tuple:
     if right - left < LEAST * clear.shape[1]:
         left, right, cut2, cut3 = 0, clear.shape[1], False, False
     off = lambda cut, k: max(1, round((INSET if cut else SHADOW) * k))
-    return (int(x0 + first * sl + off(cut0, kl)), int((x0 + last * sl if cut1 else x1) - off(cut1, kl)),
+    ends = [off(cut, kl) if cut else _shadow(part[::way], kl, sl) for cut, way in ((cut0, 1), (cut1, -1))]
+    return (int(x0 + first * sl + ends[0]), int((x0 + last * sl if cut1 else x1) - ends[1]),
             int(y0 + left * sp + off(cut2, kp)), int((y0 + right * sp if cut3 else y1) - off(cut3, kp))), True

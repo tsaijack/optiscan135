@@ -97,6 +97,22 @@ def writing(path: Path, mode: str = "wb"):
         raise
 
 
+@contextlib.contextmanager
+def changing(base: Path, path: Path, copy=shutil.copyfile):
+    """An open copy of the file `base` (made by `copy(base, tmp)`) that becomes `path` when the block ends without an
+    exception; otherwise it is removed."""
+    path = Path(path)
+    tmp = _beside(path)
+    try:
+        copy(base, tmp)
+        with open(tmp, "r+b") as fh:
+            yield fh
+        carry(tmp, path)
+    except BaseException:
+        remove(tmp, missing_ok=True, seconds=0)
+        raise
+
+
 def write(path: Path, data: str | bytes) -> None:
     """`data` (text or bytes) into `path`, whole or not at all."""
     with writing(path, "w" if isinstance(data, str) else "wb") as fh:

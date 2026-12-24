@@ -137,9 +137,9 @@ class WithoutMarks(Bed):
                 space = "prophoto" if fmt == "tiff-prophoto" else "srgb"
                 s.with_pass(lambda samples, data: develop.export_frame(data, s.windows[0], s.dpi, s.mirror, s.gains, s.numbers, 1, settings, want, space=space))
             elif fmt == "jpeg":
-                develop.save_jpeg(develop.to_8bit(words), want, 95)
+                develop.save_jpeg(develop.to_8bit(words), want, 95, develop.pitch_dpi(s.dpi, s.width), s.scanner_name())
             else:
-                develop.save_jpeg(develop.instagram_image(words, "white"), want, 92)
+                develop.save_jpeg(develop.instagram_image(words, "white"), want, 92, scanner=s.scanner_name())
             self.assertEqual(got.read_bytes(), want.read_bytes(), fmt)
             self.assertEqual(s.export_dust, {"repaired": [], "unrepaired": []})
         self.lama.assert_not_called()
@@ -398,39 +398,101 @@ class CutAnew(Bed):
         self.scan.put_cut([list(w) for w in windows], origin)
         self.scan = self.open()
 
-    def test_a_frame_cut_anew_is_written_without_the_repair_and_says_so(self):
-        self.marks.put(1, {"marks": [MARK]})
-        self.export("tiff")
-        made = self.calls
-        a = self.scan.windows[0]
-        self.cut([(a[0] + 20, a[1] - 20, a[2], a[3])] + self.scan.windows[1:], list(range(1, 7)))
-        was = self.marks.file.read_bytes()
-        got = self.picture("tiff")
-        s = self.scan
-        plain = s.with_pass(lambda samples, data: develop.developed(data, s.windows[0], s.dpi, s.mirror, s.gains, s.numbers, 1, s.look(s.settings(1)), None))
-        self.assertTrue(np.array_equal(got, plain))
-        self.assertEqual(self.calls, made)
-        self.assertEqual(s.export_dust["repaired"], [])
-        self.assertEqual(len(s.export_dust["unrepaired"]), 1)
-        self.assertEqual(s.export_dust["unrepaired"][0]["frame"], 1)
-        self.assertIn("cut anew", s.export_dust["unrepaired"][0]["why"])
-        self.assertEqual(self.marks.file.read_bytes(), was)
+    def on_film(self, n, x, y):
+        """The place in the pass (line, pixel) of a point of frame n as it is now."""
+        g = self.marks.geometry(n)
+        w, (across, along) = g["window"], frames.picture_steps(self.scan.dpi, self.scan.width)
+        r, c = develop.unoriented(develop.frame_size(w, self.scan.dpi, self.scan.width), g["mirror"], g["rotation"], x, y)
+        return w[0] + c * along, w[2] + r * across
+
+    def test_the_marks_go_with_the_film_when_a_frame_is_cut_anew(self):
+        far = {"kind": "dust", "r": 4, "points": [[8, 100]]}  # in the 20 lines the new cut leaves out
+        self.scan.put_settings(1, {"rotation": 90})
+        w = self.marks.geometry(1)["size"][0]
+        self.marks.put(1, {"marks": [{**MARK, "points": [[w - SPECK[1], SPECK[0]]]}, {**far, "points": [[w - 100, 8]]}], "checked": [[20, 60, 90, 120]]})
+        places = [self.on_film(1, *m["points"][0]) for m in self.marks.entry(1)["marks"]]
+        windows = list(self.scan.windows)
+        a = windows[0]
+        self.cut([(a[0] + 20, a[1] - 20, a[2] + 120, a[3])] + windows[1:], list(range(1, 7)))
         kept = self.marks.kept(1)
-        self.assertEqual((kept["marks"], kept["checked"], kept["review"], kept["repaired"]), ([], [], [], None))
-        self.assertIn("the 1 mark no longer fit", kept["misfit"])
-        self.assertEqual(self.marks.file.read_bytes(), was)  # looking at it changes nothing
-        h = Handler()
-        dust.route(h, "POST", ["repair", "1"], s)
-        self.assertEqual(h.sent[0], 409)
-        self.assertIn("cut anew", h.sent[1]["error"])
-        self.marks.frame(1)  # the picture is shown all the same
-        dust.route(Handler({"marks": [{"kind": "dust", "r": 4, "points": [[30, 40]]}]}), "PUT", ["marks", "1"], s)  # the first new mark
-        doc = self.kept_file()
-        self.assertEqual(doc["aside"][0]["frame"], 1)
-        self.assertEqual(doc["aside"][0]["marks"][0]["points"], [list(SPECK)])
-        self.assertEqual(doc["frames"]["1"]["marks"][0]["points"], [[30.0, 40.0]])
-        self.assertEqual(doc["frames"]["1"]["window"], list(s.windows[0]))
-        self.assertNotIn("misfit", self.marks.kept(1))
+        self.assertNotIn("misfit", kept)
+        self.assertEqual((len(kept["marks"]), len(kept["checked"])), (1, 1))
+        for got, want in zip(self.on_film(1, *kept["marks"][0]["points"][0]), places[0]):
+            self.assertAlmostEqual(got, want, delta=1.5)
+        self.assertEqual([len(e["marks"]) for e in self.kept_file()["aside"]], [1])  # waits for a frame that reaches it
+        self.export("tiff")
+        self.assertEqual(self.scan.export_dust, {"repaired": [1], "unrepaired": []})
+        self.cut(windows, list(range(1, 7)))  # cut back: both are there, where they were
+        back = sorted(self.on_film(1, *m["points"][0]) for m in self.marks.kept(1)["marks"])
+        for got, want in zip(back, sorted(places)):
+            self.assertAlmostEqual(got[0], want[0], delta=0.3)
+            self.assertAlmostEqual(got[1], want[1], delta=1.5)
+        self.assertEqual(len(back), 2)
+        self.assertNotIn("aside", self.kept_file())
+
+    def test_two_frames_made_one_and_one_made_two_keep_their_marks(self):
+        self.marks.put(1, {"marks": [MARK]})
+        self.marks.put(2, {"marks": [FAR]})
+        w = list(self.scan.windows)
+        places = [self.on_film(1, *SPECK), self.on_film(2, *FAR["points"][0])]
+        self.cut([(w[0][0], w[1][1], *w[0][2:])] + w[2:], [1, 3, 4, 5, 6])
+        self.assertEqual([tuple(round(v) for v in self.on_film(1, *m["points"][0])) for m in self.marks.kept(1)["marks"]],
+                         [tuple(round(v) for v in p) for p in places])
+        line = {"kind": "scratch", "r": 3, "points": [[5, 50], [800, 50]]}  # from the one picture into the other
+        self.marks.put(1, {"marks": [*self.marks.kept(1)["marks"], line]})
+        self.cut(w, [1, None, 2, 3, 4, 5])
+        one, two = (self.marks.kept(n)["marks"] for n in (1, 2))
+        self.assertEqual([m["kind"] for m in one + two], ["dust", "scratch"] * 2)
+        size = self.marks.geometry(2)["size"]
+        self.assertTrue(all(0 <= x <= size[0] and 0 <= y <= size[1] for m in two for x, y in m["points"]))
+
+    def test_a_record_of_another_cut_is_written_without_the_repair_and_says_so(self):
+        """A record that does not say its size and side cannot be carried over (one of an early version)."""
+        self.marks.out.mkdir()
+        a = self.scan.windows[0]
+        old = {"size": [427, 290], "window": [a[0] + 20, a[1] - 20, a[2], a[3]], "marks": [MARK]}
+        self.marks.file.write_text(json.dumps({"frames": {"1": old}}))
+        with mock.patch.object(dust, "_open", None):
+            self.scan = self.open()
+            was = self.marks.file.read_bytes()
+            self.export("tiff")
+            self.assertIn("cut anew", self.scan.export_dust["unrepaired"][0]["why"])
+            kept = self.marks.kept(1)
+            self.assertEqual((kept["marks"], kept["repaired"]), ([], None))
+            self.assertIn("the 1 mark no longer fit", kept["misfit"])
+            self.assertEqual(self.marks.file.read_bytes(), was)  # looking at it changes nothing
+            h = Handler()
+            dust.route(h, "POST", ["repair", "1"], self.scan)
+            self.assertEqual(h.sent[0], 409)
+            dust.route(Handler({"marks": [{"kind": "dust", "r": 4, "points": [[30, 40]]}]}), "PUT", ["marks", "1"], self.scan)
+            doc = self.kept_file()
+            self.assertEqual((doc["aside"][0]["frame"], doc["aside"][0]["marks"]), (1, [MARK]))
+            self.assertEqual(doc["frames"]["1"]["marks"][0]["points"], [[30.0, 40.0]])
+
+    def test_a_repair_that_is_stopped_leaves_the_frame_as_it_was_and_goes_on_from_there(self):
+        marks, h = self.marks, Handler()
+        marks.put(1, {"marks": [MARK, FAR]})
+        marks.remember = True
+        real = marks.fill
+
+        def fill(tile, hidden):  # Stop is pressed while the first piece is made
+            dust.route(h, "POST", ["stop"], self.scan)
+            return real(tile, hidden)
+
+        dust.route(h, "POST", ["stop"], self.scan)
+        self.assertEqual(h.sent, (200, {"stopping": False}))  # nothing runs
+        marks.fill = fill
+        with mock.patch.object(dust, "MODEL", Path(__file__)):
+            marks.job.update({"what": "repair", "frame": 1, "running": True, "stopping": False, "stopped": False, "error": None})
+            marks._run("repair", 1)
+            self.assertEqual((marks.job["stopped"], marks.job["error"], marks.job["running"], self.calls), (True, None, False, 1))
+            self.assertFalse((marks.out / "patch-1.npz").exists() or (marks.out / "repaired-1.jpg").exists())
+            self.assertEqual(len(marks.kept(1)["marks"]), 2)
+            marks.fill = real
+            marks.job.update({"running": True, "stopping": False, "stopped": False})
+            marks._run("repair", 1)
+        self.assertEqual((marks.job["stopped"], marks.job["error"], self.calls), (False, None, 2))  # only the second piece was asked for
+        self.assertTrue(marks.is_repaired(1))
 
     def test_marks_follow_their_frame_when_the_numbers_change(self):
         """A frame taken out on the Cut table: the frames after it are the same pictures under other numbers."""
@@ -453,17 +515,15 @@ class CutAnew(Bed):
         self.export("tiff")
         self.assertEqual(self.scan.export_dust, {"repaired": [1], "unrepaired": []})
 
-    def test_new_marks_of_a_new_cut_give_way_to_the_old_cut_when_it_comes_back(self):
+    def test_marks_made_on_the_new_cut_are_there_in_the_old_one_too(self):
         self.marks.put(1, {"marks": [MARK]})
         windows = list(self.scan.windows)
         a = windows[0]
         self.cut([(a[0] + 20, a[1] - 20, a[2], a[3])] + windows[1:], list(range(1, 7)))
         new = {"kind": "dust", "r": 4, "points": [[30, 40]]}
-        self.marks.put(1, {"marks": [new]})
+        self.marks.put(1, {"marks": [*self.marks.kept(1)["marks"], new]})
         self.cut(windows, list(range(1, 7)))
-        doc = self.kept_file()
-        self.assertEqual(doc["frames"]["1"]["marks"], [MARK])
-        self.assertEqual([(e["frame"], e["marks"]) for e in doc["aside"]], [(1, [new])])
+        self.assertEqual([m["points"] for m in self.kept_file()["frames"]["1"]["marks"]], [[list(SPECK)], [[50.0, 40.0]]])
 
     def test_an_old_record_without_a_window(self):
         self.marks.out.mkdir()

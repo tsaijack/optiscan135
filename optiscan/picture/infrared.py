@@ -110,8 +110,27 @@ def clear_level(ir, q=90.0, smooth=1, area=None):
     return _box(level, smooth, 0) if smooth > 1 else level
 
 
+SCRATCH_DIP, SCRATCH_REACH = 0.04, 50  # _unscratched: how far below its neighbours a column's level is no longer the light's
+
+
+def _unscratched(level):
+    """The clear level of the columns without the scratches that run the whole length of the film: a few columns whose
+    level lies more than SCRATCH_DIP below the middle one of the SCRATCH_REACH columns to either side take that one.
+    Left in, such a scratch counts half as clean film and is marked in pieces only (issue 5, 2026-12-23)."""
+    if len(level) < 2 * SCRATCH_REACH + 1:
+        return level
+    wide = np.lib.stride_tricks.sliding_window_view(np.pad(level, SCRATCH_REACH, mode="edge"), 2 * SCRATCH_REACH + 1)
+    around = np.median(wide, axis=1).astype(np.float32)
+    return np.where(level < (1 - SCRATCH_DIP) * around, around, level)
+
+
 def _clear(sample, inside, q=90.0, columns=512):
-    """clear_level of the lines `sample` (`inside`: which of their pixels are film), `columns` columns at a time."""
+    """clear_level of the lines `sample` (`inside`: which of their pixels are film), without the scratches along it."""
+    return _unscratched(_clear_columns(sample, inside, q, columns))
+
+
+def _clear_columns(sample, inside, q, columns):
+    """The level of every column by itself, `columns` columns at a time."""
     width = sample.shape[1]
     if inside is None:
         return np.concatenate([np.percentile(sample[:, a:a + columns].astype(np.float32), q, axis=0)
@@ -481,17 +500,25 @@ def of_pass(lines, shift, per: int = 1, backward: bool = False):
     return np.repeat(one, per, axis=0) if per > 1 else one
 
 
+COLOUR_HOLDER = 0.1  # of the way from the darkest line of a colour part to its lightest: below it a line is the holder's
+
+
 def along_shift(infra, colour, reach: int = 400, least: float = 0.5, green: int = 0) -> int:
     """Lines by which the infrared picture `infra` (lines x width) lies after the colour picture `colour` (lines x
     width x 3) of the same stretch: infra[y + d] is the place of the picture's line y. `green`: how many lines later
     than the picture's the green ones stand in `colour` (frames.shift, for lines as the scanner sent them). Found from where the holder's bars
     stand in both (dark in each; the film is light in both), by the brightness of every line across. 0 when the
-    two do not agree better than `least` anywhere within `reach` lines (no bar in the stretch, or no film)."""
+    two do not agree better than `least` anywhere within `reach` lines (no bar in the stretch, or no film), or only at
+    the very end of the reach.
+    The infrared goes through any picture, so half way between its darkest and its lightest line tells film from
+    holder. In the colour an ordinary picture lies below that half (the lightest lines are the clear film between two
+    frames), and dense frames were laid up to 400 lines off (found and repaired by sipkewoudstra, issue 28)."""
     step = max(1, infra.shape[1] // 256)
     a = np.asarray(infra[:, ::step], np.float32).mean(1)
     b = np.asarray(colour[green:, ::step, 1], np.float32).mean(1)
     n = min(len(a), len(b))
-    a, b = a[:n] > (a.max() + a.min()) / 2, b[:n] > (b.max() + b.min()) / 2  # film or holder, line by line
+    a, b = a[:n], b[:n]
+    a, b = a > (a.max() + a.min()) / 2, b > b.min() + COLOUR_HOLDER * (b.max() - b.min())  # film or holder, line by line
     if n < 4 * reach or a.all() or b.all() or not a.any() or not b.any():
         return 0
     best, at = least, 0
@@ -500,7 +527,111 @@ def along_shift(infra, colour, reach: int = 400, least: float = 0.5, green: int 
         score = 2 * same - 1
         if score > best or (score == best and abs(d) < abs(at)):
             best, at = score, d
-    return at
+    return at if abs(at) < reach else 0
+
+
+DUST_BOX = 6       # dust_place: half the box of film a speck is held against, in pairs of lines and pixels
+DUST_SURE = 2.5    # ... how many times the best match must exceed the best one elsewhere to be believed (3.7 to 60 on
+                   # eight frames of two scanners; 2.1 at most where the infrared was another frame's)
+DUST_BLOCKS = 3    # ... pieces along and across the frame its drift is measured in
+
+
+def _pairs(a):
+    """`a` at half its size, every value the mean of 2 x 2."""
+    h, w = a.shape[0] // 2 * 2, a.shape[1] // 2 * 2
+    a = np.asarray(a[:h, :w], np.float32)
+    return (a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2]) / 4
+
+
+def _specks(a, least):
+    """How far every pixel of `a` is darker than the film around it, in units of how uneven the film is there, above `least` of
+    them; 0 on the holder and beside it. Against the unevenness, because the edges of a picture are darker by far more than
+    dust in a plain place is, and outweighed it. A line of the film's whole length says nothing of where along it one is:
+    every column less its own mean."""
+    def mean(v, n):
+        return _box(_box(v, n, 0), n, 1)
+
+    box, wide = 2 * DUST_BOX + 1, 41
+    lit = a > np.percentile(a, 90) * 0.02
+    film = mean(lit.astype(np.float32), box) > 0.999
+    if not film.any():
+        return np.zeros(a.shape, np.float32)
+    v = np.log(np.maximum(a, np.float32(FLOOR)))
+    d = np.where(film, np.clip(mean(v, box) - v, -0.3, 0.3), 0).astype(np.float32)
+    d /= np.maximum(np.sqrt(mean(d * d, wide) / np.maximum(mean(film.astype(np.float32), wide), 0.05)), np.float32(0.004))
+    grain = 1.4826 * float(np.median(np.abs(d[film][::7])))
+    d = np.where(film, np.clip(d - least * grain, 0, 6), 0).astype(np.float32)
+    return d - d.mean(axis=0)
+
+
+def _match(a, b, along: int, across: int):
+    """Where `a` lies on `b` (same shape): (lines, pixels, sure) with a[y + lines, x + pixels] the place of b[y, x], to a
+    part of a pixel, within the reach given; `sure`: the match against the best one more than 8 lines or 4 pixels off."""
+    shape = (a.shape[0] + along + 1, a.shape[1] + across + 1)
+    c = np.fft.irfft2(np.fft.rfft2(a, shape) * np.conj(np.fft.rfft2(b, shape)), shape)
+    c = c[np.ix_(np.arange(-along, along + 1) % shape[0], np.arange(-across, across + 1) % shape[1])]
+    y, x = (int(v) for v in np.unravel_index(c.argmax(), c.shape))
+    top = float(c[y, x])
+    other = c.copy()
+    other[max(0, y - 8):y + 9, max(0, x - 4):x + 5] = 0  # the film drifts within a frame, which draws the match out along it
+    if top <= 0 or y in (0, 2 * along) or x in (0, 2 * across):  # at the end of the reach: the true place may be beyond it
+        return 0.0, 0.0, 0.0
+
+    def finer(lo, hi):  # the top of the parabola through the match and its neighbours
+        bend = lo - 2 * top + hi
+        return 0.5 * (lo - hi) / bend if bend < 0 else 0.0
+
+    return y - along + finer(c[y - 1, x], c[y + 1, x]), x - across + finer(c[y, x - 1], c[y, x + 1]), top / max(float(other.max()), 1e-9)
+
+
+def dust_place(infra, colour, red: int = 0, reach: int = 400):
+    """How the infrared picture `infra` (lines x width) lies on the colour one `colour` (lines x width x 3, its red stored
+    `red` lines later) by the dust both show, or None when too little of it agrees: {"late": (at line 0, more per line),
+    "shifts": as across_shifts gives them, "sure"}. infra[y + late(y)] is the place of the picture's line y.
+    Needs no bar of the holder in sight: a panorama holder has none between its frames, and there along_shift left the
+    infrared 104 to 140 lines off (issue 5, 2026-12-23). The film drifts too, by ten lines within a frame, so the place is
+    measured once for the frame and then in DUST_BLOCKS pieces each way, a straight line through what they say."""
+    n = min(len(infra), len(colour) - red)
+    if n < 4 * reach:
+        return None
+    a, b = _specks(_pairs(infra[:n]), 5), _specks(_pairs(colour[red:red + n, :, 0]), 3)  # the picture hides more in the colour
+    far = reach // 2
+    dy, _, sure = _match(a, b, far, 6)
+    if sure < DUST_SURE:
+        return None
+    k = round(dy)
+    lo, hi = max(0, -k), min(len(b), len(a) - k)  # the lines of the picture the infrared has too
+    a, b = a[lo + k:hi + k], b[lo:hi]
+    on = np.flatnonzero(np.abs(b).sum(axis=0) > 0)
+    if not len(on):
+        return None
+    left, right, rows, cols = int(on[0]), int(on[-1]) + 1, [], []
+    for i in range(DUST_BLOCKS):
+        y0, y1 = len(b) * i // DUST_BLOCKS, len(b) * (i + 1) // DUST_BLOCKS
+        d, _, good = _match(a[y0:y1], b[y0:y1], 12, 6)
+        if good >= DUST_SURE:
+            rows.append((lo + (y0 + y1) / 2, k + d))
+        x0, x1 = left + (right - left) * i // DUST_BLOCKS, left + (right - left) * (i + 1) // DUST_BLOCKS
+        _, d, good = _match(a[:, x0:x1], b[:, x0:x1], 12, 6)
+        if good >= DUST_SURE:
+            cols.append(((x0 + x1) / 2, d))
+
+    def line(points, plain):  # (value at 0, more per unit); two pieces next to each other say too little of a slope
+        if len(points) < DUST_BLOCKS:
+            return (float(np.mean([p[1] for p in points])) if points else plain), 0.0
+        more, at = np.polyfit([p[0] for p in points], [p[1] for p in points], 1)
+        return float(at), float(more)
+
+    (y_at, y_more), (x_at, x_more) = line(rows, dy), line(cols, 0.0)
+    ends = [(2.0 * x, -2 * (x_at + x_more * x)) for x in (left, right)]  # pixels the colour lies after the infrared
+    return {"late": (2 * y_at, y_more), "shifts": tuple(ends), "sure": round(sure, 2)}
+
+
+def moved_along(infra, late):
+    """`infra` with its lines on those of the picture: `late` as dust_place gives it. The nearest line is taken; past
+    the ends the last one there is."""
+    y = np.arange(len(infra))
+    return np.asarray(infra)[np.clip(np.rint(y + late[0] + late[1] * y).astype(np.int64), 0, len(infra) - 1)]
 
 
 ACROSS_REACH = 5.0  # pixels: an edge found farther than this from itself in the other picture is not believed
@@ -603,11 +734,16 @@ def window_mask(data, ir, window, shift=SHIFT, margin=64, band=None, levels=(0.9
     return out
 
 
+LONG_LINE, WIDEST = 600, 12.0  # shapes: pixels; how long a defect is cut by its width, and half the width its pieces may have
+
+
 def shapes(mask, min_pixels=3, pad=3.0):
     """The defects of `mask` as what a brush would paint over them: [{"points": [[x, y], ...], "r", "pixels"}], x =
     pixel, y = line (centres of pixels at whole numbers, as `places`). A compact defect is one point and the radius
     that covers it; a long one (a hair, a scratch) is a line of points along it with half its width as `r`; a hair
-    that folds back on itself is cut in two until the pieces are lines (at most three times). `pad` pixels are added
+    that folds back on itself is cut in two until the pieces are lines (at most three times).
+    A scratch along the whole film touches other defects and the frame's edge: one longer than LONG_LINE is cut until no
+    piece is wider than WIDEST, else one brush of a hundred pixels would cover it all. `pad` pixels are added
     to every radius: on the real frame the visible shadow of a speck lay up to 1.5 pixels beside its infrared one."""
     ys, x0, x1, lab = _runs(np.asarray(mask) > 0)
     if not len(ys):
@@ -622,11 +758,12 @@ def shapes(mask, min_pixels=3, pad=3.0):
     out = []
     for a, b in zip(np.concatenate([[0], ends[:-1]]), ends):
         if b - a >= min_pixels:
-            _brush(px[a:b], py[a:b], pad, 3, out)
+            long = max(np.ptp(px[a:b]), np.ptp(py[a:b])) > LONG_LINE
+            _brush(px[a:b], py[a:b], pad, 8 if long else 3, out, WIDEST if long else np.inf)
     return out
 
 
-def _brush(x, y, pad, depth, out):
+def _brush(x, y, pad, depth, out, widest=np.inf):
     cx, cy = x.mean(), y.mean()
     far = float(np.hypot(x - cx, y - cy).max()) + 0.5
     if far <= max(3.0, 1.8 * np.sqrt(len(x) / np.pi)):
@@ -643,11 +780,11 @@ def _brush(x, y, pad, depth, out):
     middle = np.zeros(len(count))
     middle[have] = ms
     half = float(np.abs(s - middle[cell]).max()) + 0.5
-    if half > max(3.0, 0.2 * (t.max() - t.min())) and depth and len(x) >= 16:
+    if half > max(3.0, min(widest, 0.2 * (t.max() - t.min()))) and depth and len(x) >= 16:
         low = t <= np.median(t)
         if 0 < low.sum() < len(x):
-            _brush(x[low], y[low], pad, depth - 1, out)
-            _brush(x[~low], y[~low], pad, depth - 1, out)
+            _brush(x[low], y[low], pad, depth - 1, out, widest)
+            _brush(x[~low], y[~low], pad, depth - 1, out, widest)
             return
     mt = np.concatenate([[t.min()], mt, [t.max()]])
     ms = np.concatenate([ms[:1], ms, ms[-1:]])

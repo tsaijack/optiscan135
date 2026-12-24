@@ -179,6 +179,20 @@ class APass(unittest.TestCase):
             self.assertLessEqual(max(abs(new[0] - was[0]), abs(new[1] - was[1])), 2)
             self.assertLessEqual(max(abs(new[2] - was[2]), abs(new[3] - was[3])), 16)
 
+    def test_a_holder_that_lies_off_along_the_film_takes_its_frames_with_it(self):
+        """find_windows looks 0.85 mm to either side; farther off the frames kept the usual lines (issue 29)."""
+        samples = a_pass(range(6))
+        usual = frames.find_windows(samples, 300)
+        for mm in (-2.0, 0.6, 1.3, 2.6):
+            with self.subTest(mm=mm):
+                n = round(mm * 300 / 25.4)
+                moved = np.roll(np.asarray(samples).reshape(-1, frames.WIDTH, 3), n, axis=0).ravel()
+                windows, about = framefind.frame_windows(frames.words(memoryview(np.ascontiguousarray(moved))), 300)
+                self.assertEqual(len(windows), 6)
+                self.assertEqual("along" in about, abs(mm) > 1)
+                for new, was in zip(windows, usual):
+                    self.assertLessEqual(max(abs(new[0] - n - was[0]), abs(new[1] - n - was[1])), 2)
+
     def test_a_window_too_dark_to_see_is_put_at_its_known_place(self):
         found = framefind.find_frames(a_pass([0, 1, 3, 4, 5]), 300)
         self.assertEqual(len(found.frames), 6)

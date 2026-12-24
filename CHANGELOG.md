@@ -3,6 +3,35 @@
 What changed for the people who use the program. The newest version is at the top; the version of a copy is in
 Settings › General › About and in `optiscan --version`.
 
+## Not released yet
+
+From what owners of an OpticFilm 8200i and a 135i sent. Nothing of this has run on a scanner yet.
+
+- **OpticFilm 135i: the infrared lay beside the picture on dense frames**, so the marks fell beside the dust. Found by
+  sipkewoudstra, with the repair.
+- **OpticFilm 135i: the infrared lay about a millimetre beside the picture in a panorama holder**, which has no bars to
+  place it by, and nearly every mark missed its dust. It is placed by the dust itself now, in every holder. Reported by
+  alfonscarpio. A scan already made keeps its old infrared: scan the frames again.
+- **A long scratch along the film was marked and repaired in pieces only.** It is marked along its whole length now, and
+  repaired where it is faint too, also when marked by hand.
+- **An export never writes over an earlier one**: a file that is there stays, the new one is called `frame-1-v2`, `-v3` and so on.
+- **Dust marks stay when a frame is cut anew**, also when two frames are made one or one is made two. What lies outside the
+  new frame comes back when the frame reaches it again.
+- **A dust repair can be stopped**; the next Repair goes on from the pieces already made. All three asked for by alfonscarpio.
+- Edit: hold `\` to see the frame without its corrections, or press the picture in the plain look (Space). By sipkewoudstra.
+- **Dark parts of a negative came out plain black** in frames the program makes darker (much sky over a dark street).
+  Their shadows are kept now: such frames look a little lighter in the dark places, on every scanner. The others are as before.
+- A white line at the end of a frame after the automatic crop, seen on an OpticFilm 8200i.
+- Frames cut beside the picture when the holder lay more than 0.85 mm off its usual place along the film.
+- Cmd+Q with a holder in the scanner and no scan open left the holder inside; the window now closes when it is out.
+- A picture too large for a TIFF (4 GB) is refused in words.
+- **A Mac that goes to sleep during a scan** (the lid closed, Sleep chosen) stops the scan first, as Stop does. A pass of
+  a 135i cannot be ended where it is and goes on.
+- Frames added to a scan or a preview: a full disk or a crash in the middle left a scan that looked whole and was not.
+- A program killed in a run of frames leaves beside the passes already read what they are developed with. The app does
+  not put them together by itself yet.
+- JPEG files name their resolution, the scanner and this program.
+
 ## 0.2.1 (2026-12-23)
 
 An owner ran an OpticFilm 135i on Windows 11 with this program (0.2.0 with changes of their own): preview, six frames

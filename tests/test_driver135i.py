@@ -880,6 +880,21 @@ class InfraredInTheEditorsScan(unittest.TestCase):
         self.assertEqual(infrared.along_shift(one, colour), 60)
         self.assertEqual(infrared.along_shift(one[400:2600], colour[400:2600]), 0)   # no bar in sight: left where it is
 
+    def test_a_dense_picture_is_not_taken_for_the_holder(self):
+        """Between two frames the film is clear, and a dense picture reads at a third of that and less: such lines were taken
+        for holder, and the infrared of an owner's frames lay 20 to 400 lines off (issue 28, the test is its finder's)."""
+        from optiscan.picture import infrared
+
+        one = np.full((3000, 64), 33000, np.uint16)                      # the infrared goes through the picture
+        one[:360], one[2760:] = 250, 250
+        colour = np.full((3000, 64, 3), 3200, np.uint16)                 # a dense frame
+        colour[300:340], colour[2660:2700] = 10800, 10800                # clear film beside it
+        colour[1200:1500] = 2500                                         # its densest lines
+        colour[:300], colour[2700:] = 20, 20                             # the bars, 60 lines earlier than in the infrared
+        self.assertEqual(infrared.along_shift(one, colour), 60)
+        far = np.roll(one, 400, axis=0)                                  # farther off than is looked for: not believed
+        self.assertEqual(infrared.along_shift(far, colour), 0)
+
     def test_the_infrared_on_the_lines_of_the_picture(self):
         """A colour part has its colours on the lines their sensors saw them, 24, 12 and 0 late (frames.SHIFT); of_pass has
         put the infrared on the last of these. The same strip in both: nothing is to be moved."""

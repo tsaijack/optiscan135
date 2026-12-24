@@ -192,6 +192,42 @@ class InTheRecord(unittest.TestCase):
             self.assertIsNone(m.infrared_mask(1))  # marks of the hand are repaired as ever
             self.assertEqual(m.infrared_way(1), [])
 
+    def test_a_new_cut_takes_the_marks_along_as_the_person_left_them(self):
+        """Upstream carries the marks to the new cut (dust.Marks.follow); what our reading keeps with them goes along too."""
+        with tempfile.TemporaryDirectory() as t:
+            m, _ = self.marks(t)
+            first = read(m)["marks"]
+            left = [k for k in first if k["points"][0][0] > 200 and k["points"][0][0] < 1200][:20]
+            m.put(1, {"marks": left, "level": 11, "grow": 7})  # the others are rubbed out
+            scan = self.Scan(m.dir)
+            scan.windows = [(WINDOW[0] + 50, WINDOW[1] - 50, *WINDOW[2:])]
+            with mock.patch.object(dust.Marks, "infrared_found", side_effect=AssertionError("looked again")):
+                m = dust.Marks(scan)
+                got = read(m)
+            self.assertEqual((len(got["marks"]), got["infrared_level"], got["infrared_grow"], got["infrared_old"], got["infrared_read"]), (20, 11.0, 7, False, True))
+            self.assertAlmostEqual(got["marks"][0]["points"][0][0], left[0]["points"][0][0] - 50, delta=0.2)
+            self.assertGreater(m.infrared_mask(1).sum(), 20 * 25)
+            m.put(1, {"marks": got["marks"], "level": 12})
+            self.assertEqual(m.kept(1)["infrared_level"], 12.0)
+            m.infrared_unread([1])  # the picture was moved under them (strips.py): nothing counts as read, and the old marks go
+            self.assertFalse(m.kept(1)["infrared_read"])
+            again = read(m)
+            self.assertGreater(len(again["marks"]), 30)
+            self.assertEqual((again["infrared_level"], again["infrared_grow"]), (12.0, 7))
+
+    def test_marks_of_an_earlier_way_of_looking_are_still_told_apart_after_a_new_cut(self):
+        with tempfile.TemporaryDirectory() as t:
+            m, _ = self.marks(t)
+            read(m)
+            m.entry(1)["infrared_version"] = irmarks.VERSION - 1
+            scan = self.Scan(m.dir)
+            scan.windows = [(WINDOW[0] - 20, WINDOW[1] + 20, *WINDOW[2:])]
+            m = dust.Marks(scan, m)
+            self.assertTrue(m.kept(1)["infrared_old"])
+            read(m)  # all of them anew, not only those of the new ends
+            self.assertFalse(m.kept(1)["infrared_old"])
+            self.assertTrue(all("d" in k for k in m.kept(1)["marks"]))
+
     def test_what_the_patch_holds_is_what_the_mask_says(self):
         with tempfile.TemporaryDirectory() as t:
             m, _ = self.marks(t)

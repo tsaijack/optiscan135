@@ -98,6 +98,7 @@ WAY_OUT = "Off 10 s, on, then Eject."
 # send it, switching off and on brings nothing out (driver135i.LEFT_INSIDE)
 WAY_OUT_BY_HAND = ("This build does not bring the holder out: take it out if it stands at the slot, else have QuickScan Plus "
                    "bring it out. Then off 30 s, on, and Connect.")
+STOPPABLE = ("load", "prepare", "scan", "calibrate")  # the jobs Stop ends (Station.cancel)
 KEPT_PLAN_HOURS = 3  # how long before a whole scan a preview may have been made and still give its frames (Station.plan)
 MORE_OUT = "Eject again, or hold Eject on the scanner: an inch a move."
 BY_THE_INCH = "an inch a press. Once it stands at the slot, take it out, then press Connect."  # a 135i: its button held repeats nothing
@@ -598,11 +599,27 @@ class Station(LivePicture):
         """Stops what runs. A pass: the chip brings the holder home and it stays inside, ready for the next Preview or
         Scan; with `eject` (the Eject button during a pass) it then comes out."""
         with self._lock:  # under the lock of _submit, so a Cancel cannot land on the next job after its reset
-            if self._driver is not None and self._busy in ("load", "prepare", "scan", "calibrate"):
+            if self._driver is not None and self._busy in STOPPABLE:
                 self._out_after, self._stopping = bool(eject) and not self._by_hand, True
                 self._driver.cancel()  # only sets an event: does not block
                 if self._busy == "scan" and self._key == models.OF135I.key:
                     self._tell_stop(HOME_FIRST)
+
+    def falls_asleep(self, seconds: float = 20.0) -> None:
+        """The computer is about to sleep (desktop.on_sleep): what Stop stops is stopped, so that the scanner is not left in
+        a pass nobody reads. Waits until it is over, `seconds` at the most: the system does not wait much longer. A
+        pass that cannot be ended where it is (a 135i's) goes on into the sleep."""
+        with self._lock:
+            if self._busy not in STOPPABLE:
+                return
+        self._logged("The computer goes to sleep: the scan is stopped")
+        self.cancel()
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            with self._lock:  # what the program does with the files afterwards goes on when the computer is awake again
+                if self._busy is None or self._activity and self._activity["stage"] == "joining":
+                    return
+            time.sleep(0.05)
 
     def _tell_stop(self, text: str) -> None:
         """What the person is told while a pass goes on although Stop was pressed: it cannot be ended where it is. Called

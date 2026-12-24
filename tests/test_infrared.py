@@ -1,12 +1,14 @@
 """Dust from an infrared pass (optiscan/picture/infrared.py), on synthetic film."""
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import numpy as np
 
-from optiscan.picture import infrared
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+from optiscan.picture import infrared  # noqa: E402
 
 H, W, BLOCK = 1200, 600, 300
 SHIFT = (5, 1)  # ir[y + 5, x + 1] belongs to rgb[y, x]
@@ -275,11 +277,81 @@ class Shapes(unittest.TestCase):
         self.assertFalse((mask > 0)[~painted].any())
         self.assertLess(painted.sum(), 8 * (mask > 0).sum())  # along the hair, not a disc over the whole U
 
+    def test_a_scratch_along_the_film_stays_narrow_where_it_touches_something_wide(self):
+        """As one line with a spur it became one brush of 135 pixels over the whole frame (issue 5, 2026-12-23)."""
+        mask = np.zeros((4000, 700), np.uint8)
+        mask[:, 400:406] = 255
+        mask[3990:, 100:600] = 255                    # the end of the film, across the frame
+        shapes = infrared.shapes(mask)
+        self.assertLess(max(s["r"] for s in shapes), 20)
+        self.assertGreater(((mask > 0) & self.painted(shapes, mask.shape)).sum() / (mask > 0).sum(), 0.99)
+
     def test_nothing_gives_nothing_and_small_places_are_left_out(self):
         mask = np.zeros((20, 20), np.uint8)
         self.assertEqual(infrared.shapes(mask), [])
         mask[5, 5] = 255
         self.assertEqual(infrared.shapes(mask, min_pixels=3), [])
+
+
+class ByTheDust(unittest.TestCase):
+    """The infrared laid on the colour by the dust in both, with no bar of a holder in sight (a panorama holder)."""
+
+    @staticmethod
+    def film(late=120, drift=0.0, dust=60, seed=5, lines=2400, width=512):
+        """(infrared, colour as the scanner sends it with red 24 lines late) of one stretch of film."""
+        rng = np.random.default_rng(seed)
+        ys, xs = rng.integers(40, lines - 40, dust), rng.integers(20, width - 20, dust)
+        yy, xx = np.mgrid[0:lines, 0:width]
+        picture = 15000 * (1.3 + 0.5 * np.sin(yy / 40.0) * np.cos(xx / 30.0)) * np.where((xx // 90 + yy // 170) % 2, 1.0, 0.5)
+        ir = np.full((lines, width), 45000.0)
+        for y, x in zip(ys, xs):
+            picture[y:y + 5, x:x + 5] *= 0.5
+            at = int(round(y + late + drift * y))
+            ir[max(0, at):max(0, at + 5), x:x + 5] *= 0.7
+        ir[:, 200:206] *= 0.9                          # a scratch along the film tells nothing of the lines
+        picture[:, 200:206] *= 0.6
+        colour = np.zeros((lines, width, 3))
+        for c, s in enumerate((24, 12, 0)):
+            colour[s:, :, c] = picture[:lines - s]
+        grain = lambda a: np.clip(a * rng.normal(1, 0.02, a.shape), 0, 65535).astype(np.uint16)  # noqa: E731
+        return grain(ir), grain(colour)
+
+    def test_found_with_the_drift_of_the_film(self):
+        place = infrared.dust_place(*self.film(late=110, drift=0.005), red=24)
+        for y in (200, 1200, 2200):
+            self.assertAlmostEqual(place["late"][0] + place["late"][1] * y, 110 + 0.005 * y, delta=2)
+        self.assertLess(max(abs(d) for _, d in place["shifts"]), 1.5)
+
+    def test_another_frames_dust_and_clean_film_are_not_believed(self):
+        ir, colour = self.film()
+        self.assertIsNone(infrared.dust_place(self.film(seed=6)[0], colour, red=24))
+        self.assertIsNone(infrared.dust_place(self.film(dust=0)[0], colour, red=24))
+        self.assertIsNone(infrared.dust_place(ir[:900], colour[:900], red=24))  # too short to look 400 lines either way
+
+    def test_the_editor_lays_every_frame_and_a_clean_one_as_its_neighbours(self):
+        import joins
+
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t)
+            for n, (late, dust) in enumerate(((118, 60), (126, 60), (122, 0)), 1):
+                ir, colour = self.film(late=late, dust=dust, seed=n)
+                ir.tofile(out / (joins.INFRARED_PART % n))
+                colour.tofile(out / f"part-{n}.raw")
+            late = joins.infrared_place(out, 3, 512)
+            self.assertEqual((late[1], late[2]), (0, 0))   # their parts were rewritten on the lines of the picture
+            self.assertAlmostEqual(late[3], 122, delta=2)
+            again = infrared.dust_place(np.fromfile(out / (joins.INFRARED_PART % 1), "<u2").reshape(-1, 512), self.film(late=118, seed=1)[1], red=24)
+            self.assertLess(abs(again["late"][0]), 2)
+            said = json.loads((out / "infrared.json").read_text())["frames"]
+            self.assertEqual(said["2"]["by"], "dust")
+
+    def test_a_scratch_of_the_films_whole_length_is_not_the_level_of_clean_film(self):
+        rng = np.random.default_rng(3)
+        ir = 45000 * (1 + 0.15 * np.cos(np.arange(400) / 200.0)) * rng.normal(1, 0.008, (1500, 400))
+        ir[:, 200:209] *= 0.91
+        mask = infrared.mask_in_bands(ir.astype(np.uint16)) > 0
+        self.assertGreater(mask[100:-100, 200:209].any(axis=1).mean(), 0.95)
+        self.assertLess(mask[100:-100, 30:180].mean(), 0.001)
 
 
 if __name__ == "__main__":

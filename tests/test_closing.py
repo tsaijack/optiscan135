@@ -61,6 +61,20 @@ class Shell(unittest.TestCase):
         self.assertTrue(self.app.on_closing())
         self.window.evaluate_js.assert_not_called()
 
+    def test_a_holder_inside_comes_out_before_the_window_closes(self):
+        now = {"busy": None, "connected": True, "holder": True, "by_hand": False}
+        self.station.snapshot = lambda: now
+        self.assertFalse(self.app.on_closing())
+        self.station.release.assert_called_once()
+        self.window.destroy.assert_called_once()
+        self.assertIn("optiscanLeaving", self.window.evaluate_js.call_args[0][0])
+        self.assertTrue(self.app.on_closing())
+        for other in ({"connected": False}, {"holder": False}, {"by_hand": True}):
+            self.app.Closing.allowed = self.app.Closing.finishing = False
+            self.station.snapshot = lambda other=other: {**now, **other}
+            self.assertTrue(self.app.on_closing(), other)
+        self.station.release.assert_called_once()
+
     def test_the_scanner_at_work_holds_the_close_back_and_the_page_asks(self):
         for scan in (None, object()):
             server.Handler.scan, self.busy = scan, "scan"

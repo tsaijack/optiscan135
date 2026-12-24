@@ -163,19 +163,35 @@ def finish() -> None:
     Api().quit()
 
 
+def leaving() -> None:
+    """The page says that the holder comes out and the window closes by itself (export.js)."""
+    try:
+        webview.windows[0].evaluate_js("window.optiscanLeaving && window.optiscanLeaving()")
+    except Exception:
+        pass  # a page that cannot say it does not keep the holder in
+
+
 def on_closing() -> bool:
     """The window is being closed. With the scanner at work or a scan open the close is held back and the page asks what
-    is to become of them; its answer closes the window (Api.finish, Api.quit). Else the window closes at once."""
+    is to become of them; its answer closes the window (Api.finish, Api.quit). With only a holder in the scanner the
+    window closes when it is out. Else the window closes at once."""
     if Closing.allowed:
         return True
     if Closing.finishing:  # the close button pressed again meanwhile
         return False
     try:
-        scan, busy = server.Handler.scan, server.Handler.station.snapshot().get("busy")
+        scan, now = server.Handler.scan, server.Handler.station.snapshot()
     except Exception:
         return True
-    if scan is None and not busy:
-        return True
+    if scan is None and not now.get("busy"):
+        if not (now.get("connected") and now.get("holder")) or now.get("by_hand"):
+            return True
+        # Cmd+Q ends the program as soon as this says yes, and what main does after the window would never run: the holder
+        # would stay in the scanner (issue 29). So it is brought out first, while the page says so.
+        Closing.finishing = True
+        threading.Thread(target=leaving, daemon=True).start()
+        threading.Thread(target=finish, daemon=True).start()
+        return False
 
     def ask() -> None:
         try:
@@ -348,6 +364,7 @@ def main() -> int:
     window.events.closing += on_closing
     window.events.loaded += no_toolbar_items  # the window's own menu bar is set once it is shown: tidied after that
     desktop.CHOOSER = lambda prompt: choose_in(window, prompt)
+    asleep = desktop.on_sleep(server.Handler.station.falls_asleep)  # noqa: F841  (kept until the program ends)
     storage = desktop.web_storage_dir()
     storage.mkdir(parents=True, exist_ok=True)
     if os.environ.get("OPTISCAN_SELFTEST"):

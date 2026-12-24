@@ -3,8 +3,11 @@
 added to a scan of the same film (app/scanner.py). A simulated driver and the driver over a model: no scanner."""
 
 import json
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -96,6 +99,39 @@ class TheDriverTellsOfWholePasses(unittest.TestCase):
             self.assertNotIn("whole", about)
             self.assertNotIn("stopped", about)
             self.assertEqual(driver.develop_whole(out), [])
+
+    def test_a_run_that_is_killed_has_noted_the_passes_read_whole(self):
+        # nothing of the driver runs after the kill: a process of its own that ends at once in the second pass
+        code = """if True:
+            import os, sys, time
+            from pathlib import Path
+            sys.path[:0] = sys.argv[2:]
+            from optiscan import driver, widescan
+            from test_driver import FRAME_PASSES, WideFramesModel
+            model, before = WideFramesModel(), FRAME_PASSES[0]["lines"] * widescan.LINE_BYTES
+            def report(e):
+                if e.get("event") == "data" and e["got"] > before:
+                    time.sleep(1)  # the thread that writes the record
+                    os._exit(9)
+            driver.Driver.over(model, sleep=model.sleep, clock=model.clock, report=report).scan_frames(Path(sys.argv[1]), FRAME_PASSES, sensor_speed=1)
+            """
+        here = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            ended = subprocess.run([sys.executable, "-c", code, directory, str(here), str(here.parent)], capture_output=True, text=True)
+            self.assertEqual(ended.returncode, 9, ended.stderr)
+            about = json.loads((out / "passes.json").read_text())
+            self.assertEqual((about["whole"], about["running"], about["passes"]), ([1], True, FRAME_PASSES))
+            self.assertEqual(driver.develop_whole(out), [1])
+            self.assertEqual((out / "frame-1.raw").stat().st_size, FRAME_PASSES[0]["lines"] * session.LINE_BYTES)
+
+    def test_a_record_that_cannot_be_written_stops_no_scan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out, model = Path(directory), WideFramesModel()
+            with mock.patch.object(driver.Noting, "_write", side_effect=OSError("disk full")), mock.patch.object(driver, "calibration_files", wraps=driver.calibration_files) as files:
+                driver.Driver.over(model, sleep=model.sleep, clock=model.clock).scan_frames(out, FRAME_PASSES, sensor_speed=1)
+                self.assertTrue(files.called)
+            self.assertNotIn("running", json.loads((out / "passes.json").read_text()))
 
     def test_nothing_is_raised_when_the_record_cannot_be_written(self):
         run = SimpleNamespace(lines={}, blocks={})
@@ -203,6 +239,29 @@ class Chain(Base):
 
         sim.scan_frames, sim._emit = spy, watch
         return made
+
+    def test_a_computer_that_falls_asleep_stops_the_chain_and_keeps_its_frames(self):
+        station = self.station()
+        station.falls_asleep()  # nothing at work: nothing is stopped
+        self.assertNotIn("goes to sleep", " ".join(station.snapshot()["log"]))
+        sim = station._driver
+        emit, slept = sim._emit, threading.Event()
+
+        def watch(step, event, **more):
+            emit(step, event, **more)
+            if event == "data" and more["got"] > (50 + 50) * 2 * session.LINE_BYTES and not slept.is_set():
+                slept.set()
+                sleeper.start()
+                while not sim.cancelled:
+                    time.sleep(0.01)
+
+        sleeper = threading.Thread(target=station.falls_asleep)
+        sim._emit = watch
+        station.scan_frames({"name": "preview", "exposures": [3, 2, 2], "mirror": False})
+        wait(station)
+        sleeper.join(5)
+        self.assertTrue(slept.is_set() and not sleeper.is_alive())
+        self.assertIn("goes to sleep", " ".join(station.snapshot()["log"]))
 
     def test_stop_keeps_the_frames_read_whole(self):
         station = self.station()

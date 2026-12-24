@@ -483,10 +483,12 @@ def steps(m: Model, program: str = "the scanning program", chosen: list | None =
         return [
             Step("scanner", "Find the scanner", "scanner", "Reads the model from the USB bus. Nothing is sent to the scanner."),
             Step("program", "Choose the scanning program", "program", "The tester listens while a program that already works with your scanner drives it, or tries OptiScan's own driver on it."),
+            Step("checks", "Choose the checks", "checks", "The ticked ones are what we need most for your scanner now. The others have gone through on a scanner of this "
+                 "model already, or come after the ticked ones; tick them if you want to try them too."),
             Step("cycle", "Start the scanner afresh", "cycle", "The driver's start is on record from a scanner that was just switched on.",
                  ("Quit every scanning program.", "Take the film holder out of the scanner.", "Switch the scanner off with its button or unplug its power.",
                   "Wait until this page tells you to switch it on again.")),
-            *[s for s in trials(m) if chosen is None or s.id in chosen],
+            *[s for s in trials(m) if (s.usual if chosen is None else s.id in chosen)],
             Step("pack", "Make the file to send", "pack", "Puts the logs of every command and your answers into one file."),
         ]
     return [

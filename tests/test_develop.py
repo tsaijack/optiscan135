@@ -192,12 +192,15 @@ class ExportWithDetail(unittest.TestCase):
         words = develop.developed(self.data, WINDOW, 3600, False, self.gains, self.numbers, 1, s)
         with tempfile.TemporaryDirectory() as d:
             full = Path(d) / "full.jpg"
-            develop.save_jpeg(develop.to_8bit(words), full, 95)
+            develop.save_jpeg(develop.to_8bit(words), full, 95, 3600, "OpticFilm 135")
             insta = Path(d) / "insta.jpg"
             develop.save_jpeg(develop.instagram_image(words, "white"), insta, 92)
             with Image.open(full) as f, Image.open(insta) as i:
                 self.assertEqual(f.size, (words.shape[1], words.shape[0]))
                 self.assertIn("icc_profile", f.info)
+                self.assertEqual(tuple(map(round, f.info["dpi"])), (3600, 3600))
+                self.assertEqual([f.getexif()[tag] for tag in (0x010F, 0x0110, 0x011A, 0x0128)], ["Plustek", "OpticFilm 135", 3600, 2])
+                self.assertEqual(i.info["jfif_unit"], 0)  # a post has no resolution on the film
                 self.assertEqual(i.size, (1080, 1350))  # the frame is turned: a portrait, padded
 
 
@@ -432,6 +435,17 @@ class AutoGrey(unittest.TestCase):
         light, dark = self.picture([0.0, 0.8, 0.9, 1.0, 1.1]), self.picture([0.0, 0.1, 0.2, 0.3, 1.1])
         n = develop.measure_auto([light, dark])
         self.assertLess(n["frames"][0]["shift"], n["frames"][1]["shift"])
+
+    def test_the_shadows_of_a_frame_made_darker_are_kept(self):
+        d = np.linspace(0.0, 1.0, 2001)
+        for shift in (-0.05, -0.24, -0.4):
+            out = develop.moved(d, shift)
+            self.assertEqual(out[0], 0.0)                                  # the film's base stays black
+            self.assertTrue((np.diff(out) > 0).all(), shift)               # nothing falls together (36 % of a frame did)
+            above = d >= develop.TOE * -shift
+            np.testing.assert_allclose(out[above], d[above] + shift, atol=1e-9)
+            self.assertLess(np.abs(np.diff(out, 2)).max(), 1e-5)           # no corner where the two meet
+        np.testing.assert_array_equal(develop.moved(d, 0.1), np.clip(d + 0.1, 0.0, 1.0))
 
     def test_the_purity_step_of_the_chain_is_undone(self):
         d = np.random.default_rng(1).uniform(0.0, 1.0, (4, 5, 3))

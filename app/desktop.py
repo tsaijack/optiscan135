@@ -85,7 +85,7 @@ def in_browser(url: str, busy) -> None:
 class Awake:
     """Keeps the computer from going to sleep by itself while the scanner works (app/scanner.py, Station.awake): asleep
     it answers no USB, and what the scanner does with a pass under way then is not known. The display may still go
-    dark, and closing the lid still sends a laptop to sleep.
+    dark, and closing the lid still sends a laptop to sleep (on_sleep).
 
     macOS: `caffeinate`, which ends with this process whatever becomes of it (-w). Linux: `systemd-inhibit` holding
     a `tail` that ends the same way; nothing where there is no systemd. Windows: a state of the calling thread, so
@@ -124,6 +124,20 @@ class Awake:
             held, self._held = self._held, None
             held.terminate()
             held.wait(5)
+
+
+def on_sleep(call) -> object | None:
+    """call() before this Mac goes to sleep (the lid closed, Sleep chosen); the system waits for it, half a minute at the
+    most. Called in the main thread of the application, whose window brings AppKit with it. Returns what is to be kept
+    for as long as the calls are wanted, None where there is no such notice."""
+    if not MAC:
+        return None
+    try:
+        import AppKit
+    except ImportError:  # the editor run from a checkout
+        return None
+    centre = AppKit.NSWorkspace.sharedWorkspace().notificationCenter()
+    return centre.addObserverForName_object_queue_usingBlock_(AppKit.NSWorkspaceWillSleepNotification, None, None, lambda notice: call())
 
 
 def show_folder(path: Path) -> None:

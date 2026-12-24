@@ -26,6 +26,11 @@ from locked import locked  # noqa: E402  (tests/locked.py)
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def every(run):
+    """Every check ticked, not only the usual ones."""
+    run.choose_checks([s.id for s in plan.trials(run.model())], "")
+
+
 class TesterCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -376,6 +381,7 @@ class TestOurDriverOnA135i(TesterCase):
         self.run_ = self.fresh()
         self.run_.choose_scanner(0x1436)
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        every(self.run_)
 
     def drive(self, step, command):
         self.run_.drive(step, command)
@@ -395,7 +401,7 @@ class TestOurDriverOnA135i(TesterCase):
 
     def test_the_steps(self):
         steps = self.run_.steps()
-        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "again", "backin", "slot", "slotted", "ejected", "cancel", "low", "twice", "stopagain", "next",
+        self.assertEqual([s.id for s in steps], ["scanner", "program", "checks", "cycle", "state", "moves", "again", "backin", "slot", "slotted", "ejected", "cancel", "low", "twice", "stopagain", "next",
                                                  "plain", "infrared", "strip", "previews", "frames", "six", "sweeps", "light", "stopstrip", "deep", "ultra", "stuck", "pack"])
         self.assertEqual([s.id for s in steps if s.kind == "drive" and s.usual],
                          ["state", "again", "backin", "slotted", "ejected", "cancel", "twice", "stopagain", "next", "previews", "frames", "six", "sweeps", "deep", "ultra"])
@@ -668,6 +674,7 @@ class TestEveryTrial(TesterCase):
         self.run_ = self.fresh()
         self.run_.choose_scanner(product)
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        every(self.run_)
         return self.run_
 
     def drive(self, step, command):
@@ -912,6 +919,7 @@ class TestOnOurOwnDrivers(TesterCase):
         self.run_ = Run(self.system, self.home / step, self.home, off_seconds=0, driver=real)
         self.run_.choose_scanner(product)
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        every(self.run_)
         command, pressed = "stage", []
         while command and len(pressed) < 12:
             self.run_.drive(step, command)
@@ -1050,6 +1058,7 @@ class TestOnOurOwnDrivers(TesterCase):
         self.run_ = Run(self.system, self.home / "gone", self.home, off_seconds=0, driver=self.real(io))
         self.run_.choose_scanner(0x1825)
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        every(self.run_)
         self.run_.drive("low", "scan8200:1200")
         self.wait(self.run_)
         run = self.run_.data["results"]["low"]["runs"][-1]
@@ -1097,6 +1106,7 @@ class TestThe8200i(TesterCase):
 
     def test_the_trials(self):
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        every(self.run_)
         steps = [s for s in self.run_.steps() if s.kind == "drive"]
         self.assertEqual([s.id for s in steps], ["state", "preview", "low", "cancel", "plain", "infrared", "restart", "middle", "longer", "home", "infraredlow", "quiet", "top"])
         self.assertEqual([s.id for s in steps if s.usual], ["state", "quiet", "top"])
@@ -1115,8 +1125,16 @@ class TestThe8200i(TesterCase):
         self.assertEqual((result["status"], result["stage"]["stage"]), ("check", "away"))
         self.assertIn("Scan at 3600 dpi, scan8200:3600: stopped", self.run_.report())
 
+    def test_only_what_is_needed_is_shown_until_more_is_ticked(self):
+        self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        self.assertEqual([s.id for s in self.run_.steps()], ["scanner", "program", "checks", "cycle", "state", "quiet", "top", "pack"])
+        self.assertEqual({c["id"] for c in self.run_.snapshot()["checks"] if c["on"]}, {"state", "quiet", "top"})
+        self.run_.choose_checks(["state", "low"], "")
+        self.assertEqual([s.id for s in self.run_.steps()][4:-1], ["state", "low"])
+
     def test_a_carriage_that_came_home_by_itself_is_sent_out_again(self):
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        every(self.run_)
         commands = self.run_.step("home").commands
         done = ["start8200", "scan8200:halt"]
         self.assertEqual(drive.due(commands, done, "ready"), "scan8200:halt")

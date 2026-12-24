@@ -555,6 +555,14 @@ $("closing-go").onclick = () => {
   scannerNow().then(tellClosing, () => {});
   window.pywebview?.api?.finish?.();
 };
+window.optiscanLeaving = () => {  // the app is closing with only a holder in the scanner: nothing to ask, only to say
+  finishing = true;
+  $("closing-ask-row").hidden = true;
+  $("closing-ask-text").textContent = "The holder is coming out. The window closes by itself.";
+  if (!leave.open) leave.showModal();
+  clearInterval(watch);
+  watch = setInterval(() => scannerNow().then(tellClosing, () => {}), 500);
+};
 window.optiscanClosing = () => { askClosing(); return true; };  // the app's window is closing with a scan open or the scanner at work
 $("ex-go").onclick = () => run(null, scan.frames.filter((f) => ticked.has(f.number)).map((f) => placeOf(f.number)));
 $("ex-add").onclick = () => {
