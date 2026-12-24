@@ -119,6 +119,19 @@ class Repaired(unittest.TestCase):
                             "Image.prototype.decode = async function () { if (/repaired/.test(this.src)) throw new Error('404'); }; store_['optiscan-dust-look'] = 'on';\n")
         self.assertEqual(got, ["Frame 1 · not repaired yet", True])
 
+    def test_marks_rubbed_out_after_a_repair_and_the_frame_repaired_again(self):
+        """Erase from the repaired frame goes to the marks at the same place; then "Repair this frame" is the next step."""
+        rub = "press_('e'); told_.push(mode); c.onpointerdown({ button: 0, pointerId: 1, clientX: (100 * zoom + ox), clientY: (100 * zoom + oy) }); c.onpointerup(); await rest_(60);"
+        kept = ("by('bar').children = by('ir-bar').children = [node()]; const two_ = [{ kind: 'dust', r: 5, points: [[100, 100]] }, { kind: 'dust', r: 5, points: [[2000, 1500]] }]; let sent_ = null, state_ = 'current'; const old_ = fetch;\n"
+                "globalThis.fetch = async (u, o) => { if (o?.method === 'PUT') { sent_ = JSON.parse(o.body).marks; state_ = sent_.length ? 'changed' : null; return { ok: true, json: async () => ({}) }; }\n"
+                "  if (o?.method === 'POST') { calls_.push('POST ' + u); return { ok: true, json: async () => ({ started: 1 }) }; }\n"
+                "  const r = await old_(u), d = await r.json(); return { ok: true, json: async () => (u.includes('marks/1') ? { ...d, marks: MARKS, repaired: { frame: 'k', marks: MARKS.length, pixels: 9 } } : u.endsWith('info') ? { ...d, states: { 1: state_ } } : d) }; };\n")
+        got = self.run_page("press_('w'); told_.push($('repair').on.has('primary'));" + rub
+                            + "told_.push(marks.length, sent_.length, $('repair').on.has('primary'), $('repair').disabled, $('repair-note').textContent); await repair(false); told_.push(calls_.filter(u => u.startsWith('POST')).length);", kept.replace("MARKS", "two_"))
+        self.assertEqual(got, [False, "whole", 1, 1, True, False, "Repaired with 2 marks, and changed since: press Repair this frame to have it repaired as it is marked now.", 1])
+        got = self.run_page("press_('w');" + rub + "press_('w'); told_.push(marks.length, ...redraw_(), $('badge').textContent);", kept.replace("MARKS", "two_.slice(0, 1)"))
+        self.assertEqual(got, ["whole", 0, "developed", False, "Frame 1 · nothing is marked any more: not repaired"])
+
     def test_nothing_repaired_nothing_shown(self):
         got = self.run_page("press_('w'); told_.push(mode, note);", "location.hash = '#frame=2';\n")
         self.assertEqual(got, ["whole", "Nothing is repaired in this frame yet: press Repair."])
@@ -200,6 +213,19 @@ class ToRepair(bed.Bed):
         m.job.update({"running": True, "stopping": False, "batch": dict(dust.BATCH)})
         m._run("repair", 0)
         self.assertEqual((m.job["batch"]["repaired"], self.left()), ([2, 3], []))
+
+    def test_a_mark_rubbed_out_is_gone_from_the_next_repair(self):
+        m = self.marks
+        m.put(1, {"marks": [bed.MARK, bed.FAR]})
+        m.repair(1)
+        both = len(m.patch(1, m.settings(1), lambda: m.words(1))["rows"])
+        m.put(1, {"marks": [bed.MARK]})
+        self.assertEqual(self.left(), [1])
+        m.repair(1)
+        self.assertEqual(self.left(), [])
+        patch, (x, y) = m.patch(1, m.settings(1), lambda: m.words(1)), bed.FAR["points"][0]
+        self.assertLess(len(patch["rows"]), both)
+        self.assertFalse(((abs(patch["rows"] - y) < 5) & (abs(patch["cols"] - x) < 5)).any())  # the picture is as it was there
 
     def test_not_marks_of_another_cut(self):
         self.marks.put(1, {"marks": [bed.MARK]})

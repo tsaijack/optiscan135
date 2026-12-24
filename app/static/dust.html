@@ -175,7 +175,7 @@ const ofScan = () => '?scan=' + encodeURIComponent(optiscanStrip.id || info.name
 const GAPS = [2, 4, 8, 16, 32, 64, 128], LINED = 'optiscan-dust-outline';
 let lined = true, outlines = {}, outlinesOf = '';
 try { lined = sessionStorage.getItem(LINED) != 'off'; } catch { /* no storage: shown */ }
-function outline() { const of = `${frame} ${repairedInfo?.frame} ${repairedInfo?.marks} ${repairedInfo?.pixels} ${repairedInfo?.grow} ${opening}`;
+function outline() { if (!marks.length) return; const of = `${frame} ${repairedInfo?.frame} ${repairedInfo?.marks} ${repairedInfo?.pixels} ${repairedInfo?.grow} ${opening}`;
   if (of != outlinesOf) { outlines = {}; outlinesOf = of; }
   const gap = GAPS.find(v => v >= 3 * devicePixelRatio / zoom) || GAPS[GAPS.length - 1];
   if (!(gap in outlines)) { outlines[gap] = null; const kept = outlines;
@@ -259,11 +259,13 @@ function draw() {
   $('piece').textContent = look ? `${lab(frame)} of ${row ? row.length : info.frames}` : p.length ? `${at} of ${p.length}` : '';
   const shown = picture || rough || (look ? repaired : null), d = dims();
   c.style.cursor = pan ? 'grabbing' : space || look ? 'grab' : shown && d ? 'none' : 'default';  // over the picture the ring of the brush is the pointer
-  $('repair').classList.toggle('primary', repairedInfo ? marks.length > repairedInfo.marks : marks.length > 0);  // the next step only while there is something to repair
+  const again = !!repairedInfo && info?.states?.[frame] == 'changed';  // marks were rubbed out or put in since: it can be repaired anew
+  $('repair').classList.toggle('primary', repairedInfo ? again || marks.length > repairedInfo.marks : marks.length > 0);  // the next step only while there is something to repair
   $('busy').hidden = !frame || !!picture || failed || look && !!repaired && !aDown; tick();
   if (!shown || !d) { g.fillStyle = '#bbb'; g.font = `${15 * devicePixelRatio}px -apple-system, sans-serif`; g.textAlign = 'center';
     if (failed || !frame || performance.now() - openedAt > 400) g.fillText(failed ? note : frame ? `Opening frame ${lab(frame)}… (about 15 seconds the first time)` : note, c.width / 2, c.height / 2); $('state').textContent = ''; $('badge').textContent = ''; return; }
-  const after = (mode == 'check' || look) && repaired && !aDown, pieced = !after && frame == mendedOf ? mended.filter(q => q.img) : [];
+  const none = !!repaired && !marks.length;  // every mark was rubbed out: what was repaired counts no more, in the export neither
+  const after = (mode == 'check' || look) && repaired && !none && !aDown, pieced = !after && frame == mendedOf ? mended.filter(q => q.img) : [];
   g.setTransform(zoom, 0, 0, zoom, ox, oy); g.imageSmoothingEnabled = zoom < 1 || !picture; const inIr = irView && !!irPicture && !aDown; if (inIr) g.drawImage(irPicture, 0, 0, d[0], d[1]); else g.drawImage(after ? repaired : shown, 0, 0, d[0], d[1]);
   g.imageSmoothingEnabled = zoom < 1; if (!inIr) for (const q of pieced) g.drawImage(q.img, q.box[0], q.box[1]);
   const done = m => mendedMarks.has(m) && pieced.some(q => m.points[0][0] >= q.box[0] && m.points[0][0] < q.box[2] && m.points[0][1] >= q.box[1] && m.points[0][1] < q.box[3]);
@@ -294,7 +296,7 @@ function draw() {
     g.strokeStyle = erasing() ? '#fff' : a ? '#4cd964' : `rgb(${COLOUR[kind]})`; g.stroke(); }
   const n = { dust: 0, scratch: 0 }; shownMarks().forEach(m => n[m.kind]++);
   const fresh = repairedInfo ? marks.length - repairedInfo.marks : marks.length;
-  $('badge').textContent = `Frame ${lab(frame)}` + (b ? ` · piece ${at} of ${p.length}` : '') + (inIr ? ' · INFRARED: dust is dark' : look && !repaired ? coming() ? ' · opening the repaired frame…' : (marks.length ? ' · not repaired yet' : ' · nothing is marked: not repaired') : mode == 'check' || look ? (aDown ? ' · BEFORE the repair' + (picture ? '' : ', a quick picture: the frame is being developed…') : ' · AFTER the repair') + (b && !marked(b) ? ' · nothing was marked here' : '')
+  $('badge').textContent = `Frame ${lab(frame)}` + (b ? ` · piece ${at} of ${p.length}` : '') + (inIr ? ' · INFRARED: dust is dark' : (mode == 'check' || look) && none ? ' · nothing is marked any more: not repaired' : look && !repaired ? coming() ? ' · opening the repaired frame…' : (marks.length ? ' · not repaired yet' : ' · nothing is marked: not repaired') : mode == 'check' || look ? (aDown ? ' · BEFORE the repair' + (picture ? '' : ', a quick picture: the frame is being developed…') : ' · AFTER the repair') + (b && !marked(b) ? ' · nothing was marked here' : '')
     : picture ? ' · as it is developed now' : failed ? '' : ' · a quick picture: the frame is being developed…');
   $('state').textContent = (note ? note + '   ' : '') + (picture || failed || look ? '' : 'Marking starts when the developed frame is there.   ') + `${n.dust} dust, ${n.scratch} ${n.scratch == 1 ? 'scratch' : 'scratches'} · ${Math.round(zoom / devicePixelRatio * 100)} %` + (saving ? ' · saving…' : '');
   const ir = shownMarks().filter(m => m.ir).length; aboutInfrared(inIr);
@@ -306,7 +308,7 @@ function draw() {
   $('repair-note').textContent = job && job.running && job.what != 'repair' ? 'Waiting for the infrared picture…' : job && job.running ? going()[1]
     : !marks.length ? 'Nothing is marked in this frame yet.' + (irRead === false ? ' Read its infrared first, or mark the dust by hand.' : '') : !repairedInfo ? `${some(marks.length)}, not repaired yet.`
     : repairedInfo.grow != null && grow != null && repairedInfo.grow != grow ? `Repaired with a width of ${repairedInfo.grow} px: press Repair for ${grow} px.`
-    : fresh > 0 ? `Repaired with ${some(repairedInfo.marks)}; ${fresh} newer ${fresh == 1 ? 'one waits' : 'ones wait'} for another Repair.` : `Repaired with ${some(repairedInfo.marks)}.`;
+    : fresh > 0 ? `Repaired with ${some(repairedInfo.marks)}; ${fresh} newer ${fresh == 1 ? 'one waits' : 'ones wait'} for another Repair.` : again ? `Repaired with ${some(repairedInfo.marks)}, and changed since: press Repair this frame to have it repaired as it is marked now.` : `Repaired with ${some(repairedInfo.marks)}.`;
   clearTimeout(keeping); keeping = setTimeout(remember, 250);
   $('good').classList.toggle('on', !!b && verdict(b) == 'good'); $('bad').classList.toggle('on', !!b && verdict(b) == 'bad');
 }
@@ -527,7 +529,7 @@ async function follow(check) { if (following) return; following = true;
   if (!await showRepaired(n) || !check || opening != begun) return;
   setMode(piecewise() ? 'check' : 'repaired'); }  // the piece that was marked, or the whole frame
 let telling = 0;
-async function told() { const turn = ++telling, i = await get('info').catch(() => null); if (i && !i.error && turn == telling) { info = i; cards(); window.optiscanRollWork?.buttons(); } }  // the marks and repairs of the frames, as the editor has them; the last answer asked for counts
+async function told() { const turn = ++telling, i = await get('info').catch(() => null); if (i && !i.error && turn == telling) { info = i; cards(); draw(); } }  // the marks and repairs of the frames, as the editor has them; the last answer asked for counts
 async function showRepaired(n) { const turn = opening, kept = await get('marks/' + n); if (turn != opening) return false;
   const after = await load(API + 'repaired/' + n + '.jpg?' + Date.now()); if (turn != opening) return false;
   mended = []; mendedOf = 0; review = kept.review; repairedInfo = kept.repaired; repaired = after; draw(); return true; }
