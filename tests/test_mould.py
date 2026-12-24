@@ -185,6 +185,14 @@ class InTheRepair(unittest.TestCase):
         states.append(self.m.repair_state(1))
         self.assertEqual(states, ["current", "current", "changed", "changed", "current", "changed", "changed"])
 
+    def test_switched_on_and_off_again_it_is_still_repaired_also_with_a_mark_at_minus_zero(self):
+        self.m.put(1, {"marks": [HAND]})
+        self.m.entry(1)["marks"][0]["points"] = [[700.0, -0.0], [700.0, 9.0]]  # as the infrared finds one at the edge; the page sends it back as 0
+        self.m.repair(1)
+        for on, state in ((True, "changed"), (False, "current")):
+            self.put(on, marks=[{**HAND, "points": [[700, 0], [700, 9]]}])
+            self.assertEqual(self.m.repair_state(1), state)
+
     def test_nothing_of_it_is_in_the_key_a_developed_frame_is_kept_under(self):
         self.assertEqual(list((ROOT / "optiscan" / "picture").glob("*mould*")), [])  # develop.code() reads that folder
         for path in (ROOT / "optiscan" / "picture").glob("*.py"):

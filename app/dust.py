@@ -1139,7 +1139,8 @@ class Marks:
                 entry.update(now)
             if body.get("read") is False and self._infrared_of_cut(n):  # read since the page got its marks: they are not lost to a stroke
                 marks += [m for m in entry.get("marks", []) if m.get("ir")]
-            entry["marks"] = marks
+            if marks != entry.get("marks"):  # else as they are written already: a browser sends 0 for -0.0, and the repair kept for them would not be known as theirs (patch_key)
+                entry["marks"] = marks
             if body.get("anew") is True:  # the page has put marks found now in the place of the old ones
                 entry["infrared_version"] = irmarks.VERSION
                 if not self._infrared_of_cut(n):  # black and white film: "Redo from infrared" is its first reading
