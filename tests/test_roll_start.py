@@ -458,7 +458,49 @@ class Shown(several.Several):
             self.assertEqual(self.ask("POST", f"/api/film-line?scan={name}", {"own": True}), (200, {"anew": True}))
         self.assertEqual({name: self.pictures(name) for name in (A, B)}, plain)
 
+    def test_the_plots_show_the_very_start_that_is_applied(self):
+        self.addCleanup(rollstart.samples.done)
+        files = lambda: {str(p): p.read_bytes() for p in self.scans.rglob("*") if p.is_file() and "app-cache" not in p.parts and p.suffix != ".raw"}  # noqa: E731
+        before, chosen = files(), self.frames()[1:]
+        with mock.patch.object(rollstart, "pictures", side_effect=rollstart.pictures) as read, \
+                mock.patch.object(openscan, "film_head", side_effect=openscan.film_head) as measured:
+            shown = {name: self.ask("POST", "/api/rolls/start/points", {"id": self.roll, "strip": name})[1]["points"] for name in (A, B)}
+            self.ask("POST", "/api/rolls/start/line", {"id": self.roll, "frames": self.frames()})
+            code, line = self.ask("POST", "/api/rolls/start/line", {"id": self.roll, "frames": chosen})
+            self.assertEqual((code, files()), (200, before))  # looking writes nothing
+            self.post(frames=chosen)
+            self.assertEqual((read.call_count, measured.call_count), (len(self.frames()), 2))  # each frame read once; Apply took what was measured for the line
+        numbers = json.loads((self.scans / "rolls" / f"{self.roll}.json").read_text())["start"]["numbers"]
+        self.assertEqual(line, rollstart.line(numbers))
+        self.assertEqual([[name, int(n)] for name in (A, B) for n in shown[name]], self.frames())
+        self.assertTrue(all(0 < len(p) <= 3 * rollstart.POINTS and len(p) % 3 == 0 for of in shown.values() for p in of.values()))
+        # a grey place of the line comes out grey: the three densities the picture is made of are one
+        light = 10 ** (np.array(line["base"]) / 1000 - np.array([line[c] for c in ("red", "green", "blue")]).T[5:25])
+        d = openscan.develop.auto_density(light[None], numbers)[0]
+        self.assertLess(float(np.ptp(d, axis=1).max()), 0.002)
+        self.ask("POST", "/api/rolls/start/done", {"id": self.roll})
+        self.assertEqual((rollstart.samples.of, rollstart.samples.last), ({}, (None, None)))
+        self.ready(A), self.ready(B)
+
+    def test_the_same_start_with_and_without_the_plots(self):
+        self.addCleanup(rollstart.samples.done)
+        with mock.patch.object(openscan, "film_head", side_effect=openscan.film_head) as measured:
+            plain = self.post(frames=self.frames())["start"]["key"]
+            args = measured.call_args.args
+        self.assertEqual(plain, rollstart.key_of("measured", 1, {k: openscan.film_head(*args, own=True)[k] for k in rollstart.NUMBERS}))  # and without threads
+        self.ready(A), self.ready(B)
+
+    def test_what_was_read_for_the_plots_is_of_the_cut_there_is(self):
+        self.addCleanup(rollstart.samples.done)
+        folder, scan = self.scans.resolve() / A, self.held(A)
+        rollstart.samples.read(folder, scan, [1])
+        with mock.patch.object(scan, "ckey", "another"), mock.patch.object(rollstart, "pictures", return_value=["new"]) as read:
+            self.assertEqual(rollstart.samples.read(folder, scan, [1]), ["new"])
+        self.assertEqual(read.call_count, 1)
+
     def test_nonsense_from_the_page_is_refused(self):
+        self.assertEqual(self.ask("POST", "/api/rolls/start/line", {"id": self.roll, "frames": []})[0], 400)
+        self.assertEqual(self.ask("POST", "/api/rolls/start/points", {"id": self.roll, "strip": "../x"})[0], 400)
         for body in ({}, {"frames": [["x"]]}, {"frames": [[A, 0]]}, {"frames": []}, {"frames": [[A, 1]], "method": "magic"}):
             self.assertEqual(self.ask("POST", "/api/rolls/start", {"id": self.roll, **body})[0], 400, body)
         self.assertEqual(self.ask("POST", "/api/rolls/start/use", {"id": self.roll, "strip": A})[0], 400)  # it has none yet
