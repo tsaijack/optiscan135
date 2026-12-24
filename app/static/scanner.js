@@ -489,6 +489,7 @@ function applyLimits(s) {
 }
 
 // ---------- the state ----------
+let waiting = false;
 let seenButton;  // the serial of the last press handled; the first snapshot only sets it
 let msgSince = Date.now(), msgLine = "";  // when the line of the scanner last changed
 const MSG_SECONDS = 20;  // how long an idle scanner's last line stays over the picture
@@ -558,7 +559,10 @@ function apply(s) {
   // of the frame before it: there the number of frames tells that the scan has grown. It is kept also when a pass after
   // its first failed: the scan is opened then with the error told.
   const infraredOn = busy === "scan" && s.activity?.stage === "infrared";  // an 8200i's preview is there, its infrared pass still runs
-  const opening = (infraredOn || (!busy && before?.busy === "scan")) && s.last_scan && (s.last_scan !== seenLast || s.last_frames !== seenFrames) && (!s.error || s.by_hand);
+  // With rolls in use (rolls.js) a scan that ends while another window is shown is opened when the person comes back to this one
+  const ended = infraredOn || (!busy && (before?.busy === "scan" || waiting));
+  waiting = ended && !!window.optiscanAway?.();
+  const opening = ended && !waiting && s.last_scan && (s.last_scan !== seenLast || s.last_frames !== seenFrames) && (!s.error || s.by_hand);
   // by hand the snapshot tells of the picture made last, also of one before this job (`handOld`), which is not shown again
   const hand = s.by_hand ? s.hand_picture : null;
   if (busy && !before?.busy) handOld = before?.hand_picture?.id;
@@ -968,6 +972,8 @@ function redrawLive() {
   live.ctx.fillRect(0, 0, live.canvas.width, live.canvas.height);
   if (live.shown) { paint(0, live.shown); painted(0, live.shown); }
 }
+
+window.addEventListener("optiscan:strip", () => { loadList().catch(() => {}); loadPlan(); });  // rolls.js opened another strip
 
 // ---------- start: one look at what the server stored; no scanner access ----------
 loadList().catch(() => {});

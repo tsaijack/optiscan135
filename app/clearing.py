@@ -74,8 +74,8 @@ def folder_of(scans: Path, name) -> Path:
 def needed_by(scans: Path) -> dict:
     """{name of a scan: the names of the scans that need it}. A scan of frames needs the preview it was made from (scan.json
     "of"): its colours start from that whole strip (openscan._film_numbers), and it is straightened against it, before and after
-    the passes are joined, which is what keeps double pictures out. What refers to a scan in another way later (a whole roll)
-    is to be added here: everything below asks this. Under None: the scans whose scan.json cannot be read, which may need any."""
+    the passes are joined, which is what keeps double pictures out. What needs a scan in another way later is to be added here:
+    everything below asks this. A roll (app/rolls.py) needs none: a strip deleted is taken out of its roll. Under None: the scans whose scan.json cannot be read, which may need any."""
     needs: dict = {}
     for folder in scans.iterdir():
         about = folder / "scan.json"

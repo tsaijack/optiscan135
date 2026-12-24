@@ -1,0 +1,91 @@
+/* The Rolls window (rolls.js): the binder at the left, what is chosen at the right. Local addition, not upstream. */
+#rolls-left, #rolls-head, #rolls-sheet { display: none; }
+#app.tab-rolls { grid-template-columns: minmax(430px, 42%) 0 minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) 0; }
+#app.tab-rolls > :not(#rolls-left, #rolls-head, #rolls-sheet) { display: none; }
+#app.tab-rolls #rolls-left { display: block; grid-column: 1; grid-row: 1 / 4; overflow: hidden auto; padding: 10px 16px 12px; border-right: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
+#app.tab-rolls #rolls-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; grid-column: 2 / 4; grid-row: 1; padding: 10px 16px 8px; background: var(--bg); }
+#app.tab-rolls:not(.rolls-frame, .rolls-raw) #rolls-sheet { display: grid; grid-column: 2 / 4; grid-row: 2 / 4; }
+.rolls-bar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.rolls-bar button { flex: none; }
+#rolls-left .note, #rolls-head .note { margin: 0; }
+#rolls-left > #rolls-note { position: sticky; top: -10px; z-index: 3; margin: 0 0 8px; padding: 8px 0; background: var(--panel); color: var(--text); }
+#rolls-left > #rolls-note.err { color: #e8a0a0; }
+#rolls-note:empty { display: none; }
+.gap { flex: 1; }
+
+/* a roll: a page of a negative binder, its holes along the left */
+.roll { position: relative; margin-bottom: 18px; padding: 0 14px 12px 40px; border: 1px solid #e9eff340; border-radius: 4px; background: linear-gradient(105deg, #e9eff32e, #e9eff316 38%, #e9eff328 70%, #e9eff318); box-shadow: 0 2px 8px #0005; }
+.roll::before { content: ""; position: absolute; left: 13px; top: 22px; bottom: 18px; width: 14px; background: radial-gradient(circle 6px, var(--panel) 92%, #0000) 0 0 / 14px 76px repeat-y; }
+.roll.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.roll-tab { display: flex; gap: 10px; align-items: center; height: 36px; cursor: grab; }
+.roll-tab strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; color: var(--text-hi); }
+.roll-tab .note { flex: none; }
+.roll-tab input { width: min(260px, 60%); padding: 2px 7px; border: 0; border-radius: 3px; background: #f7f4ea; color: #222; font: inherit; font-size: 15px; font-weight: 600; }
+.rolls-more { flex: none; padding: 0 8px; background: none; box-shadow: none; color: var(--dim2); font-size: 17px; line-height: 22px; }
+.rolls-more:hover:not(:disabled) { background: none; color: #fff; }
+.roll-empty { display: grid; place-items: center; height: 46px; border: 1px dashed #e9eff344; border-radius: 2px; }
+.over .roll-empty { border-color: var(--accent); }
+.rolls-loose { padding: 0 14px 8px 40px; border: 1px solid transparent; border-radius: 4px; }
+.rolls-loose h3 { margin: 4px 0 6px; font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--text); }
+.rolls-loose.over { border-color: var(--accent-line); }
+
+/* a strip: film with its holes, in its sleeve. Off the screen it is not laid out */
+.film-strip { position: relative; padding: 5px 4px; border-top: 1px solid #e9eff33d; background: #e9eff30f; cursor: grab; content-visibility: auto; contain-intrinsic-size: auto 74px; }
+.film-rows > .film-strip:last-child { border-bottom: 1px solid #e9eff33d; }
+.film { display: flex; gap: 3px; min-height: 46px; padding: 7px 5px; border-radius: 1px; background-color: #17110d;
+  background-image: repeating-linear-gradient(90deg, #0000 0 4px, #4b433b 4px 8px, #0000 8px 11px), repeating-linear-gradient(90deg, #0000 0 4px, #4b433b 4px 8px, #0000 8px 11px); background-size: 100% 3px, 100% 3px; background-position: 0 2px, 0 calc(100% - 2px); background-repeat: no-repeat; }
+.film-frame { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; background: #000; }
+.film-frame img { position: absolute; max-width: none; transform: translate(-50%, -50%) rotate(-90deg); pointer-events: none; }
+#app.bw .film-frame img { filter: none; }
+.film-says { align-self: center; padding: 0 6px; font-size: 12px; color: var(--dim2); overflow-wrap: anywhere; }
+.film-strip.on .film { outline: 2px solid var(--accent); }
+.film-strip.works:not(.on) .film { outline: 1px dashed var(--accent); }
+.film-strip.missing .film { background-color: #2a2420; }
+.film-strip .rolls-more { position: absolute; right: 8px; top: 10px; background: #000a; border-radius: 5px; opacity: 0; }
+.film-strip:is(:hover, :focus-within) .rolls-more { opacity: 1; }
+#rolls-quiet { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 18px; padding: 8px 0 0 40px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--dim2); }
+#rolls-quiet label { flex: 1 0 100%; }
+#rolls-quiet button { padding: 0; background: none; box-shadow: none; color: var(--dim2); font-size: 12px; text-decoration: underline; }
+#rolls-quiet button:hover { background: none; color: var(--text-hi); }
+#rolls-ins { position: fixed; z-index: 8; height: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+#rolls-ins[hidden] { display: none; }
+#rolls-menu { position: fixed; z-index: 20; min-width: 205px; max-width: 320px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: #3b3b3b; box-shadow: 0 8px 24px #0009; }
+#rolls-menu button { display: block; width: 100%; padding: 5px 10px; overflow: hidden; background: none; box-shadow: none; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+#rolls-menu button:is(:hover, :focus-visible):not(:disabled) { background: var(--ctl-hover); outline: none; }
+#rolls-menu button.danger { color: #ff9d94; }
+#rolls-menu .note { margin: 0; padding: 4px 10px 2px; }
+#rolls-menu hr { margin: 5px 0; border: 0; border-top: 1px solid #555; }
+
+/* right */
+#rolls-head h2 { margin: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; letter-spacing: 0; text-transform: none; color: var(--text-hi); }
+#rolls-sub { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rolls-works { flex: 1 0 100%; color: var(--text); }
+#rolls-works:empty, #rolls-glass[hidden] { display: none; }
+#rolls-sheet { grid-template-columns: repeat(var(--across, 2), minmax(0, 1fr)); gap: 8px; align-content: start; overflow: hidden auto; padding: 4px 16px 16px; background: var(--bg); }
+#rolls-sheet figure { position: relative; margin: 0; aspect-ratio: 3 / 2; background: #111; cursor: zoom-in; }
+#rolls-sheet :is(img, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#rolls-sheet figcaption { position: absolute; left: 6px; bottom: 5px; padding: 0 6px; border-radius: 4px; background: #000a; font-size: 12px; font-variant-numeric: tabular-nums; }
+#rolls-loupe { position: fixed; left: 0; top: 0; z-index: 7; width: 300px; height: 300px; overflow: hidden; border: 1px solid var(--text-hi); outline: 1px solid rgba(0, 0, 0, .7); background: var(--well); box-shadow: 0 6px 22px rgba(0, 0, 0, .55); pointer-events: none; }
+#rolls-loupe[hidden] { display: none; }
+#rolls-loupe canvas { display: block; width: 100%; height: 100%; }
+#rolls-loupe span { position: absolute; left: 0; bottom: 0; padding: 1px 6px; border-top-right-radius: 3px; background: rgba(24, 24, 24, .78); color: var(--text-hi); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* Frame: the view of the Cut window with the frames under it */
+#app.tab-rolls.rolls-frame { grid-template-rows: auto minmax(0, 1fr) 110px; }
+#app.tab-rolls.rolls-frame #cut-view { display: block; grid-column: 2 / 4; grid-row: 2; position: relative; overflow: hidden; background: var(--bg); border-bottom: 0; }
+#app.tab-rolls.rolls-frame #filmstrip { display: flex; grid-column: 2 / 4; grid-row: 3; }
+/* Negative: the view of the Scan window with its column (scanview.css) */
+#app.tab-rolls.rolls-raw { grid-template-columns: minmax(430px, 42%) clamp(96px, calc((100vh - 50px) * (121 / 842) + 20px), 150px) minmax(0, 1fr); }
+#app.tab-rolls.rolls-raw #strip { display: block; grid-column: 2; grid-row: 2 / 4; padding: 10px; overflow: hidden auto; scrollbar-width: none; background: var(--panel2); }
+#app.tab-rolls.rolls-raw #strip-box { width: 100%; height: auto; aspect-ratio: var(--sv-pass, 121 / 842); box-shadow: 0 0 0 1px var(--line); touch-action: none; }
+#app.tab-rolls.rolls-raw #strip-box .win { visibility: hidden; }
+#app.tab-rolls.rolls-raw #scan-view { display: block; grid-column: 3; grid-row: 2 / 4; position: relative; overflow: hidden; background: var(--ctl-off); border-bottom: 0; touch-action: none; }
+#app.tab-rolls.rolls-raw #sv-patch:not([hidden]) { display: block; }
+
+/* the bar at the top, and the Scan window */
+#rolls-now { margin-left: auto; align-self: center; min-width: 0; padding: 0 8px; overflow: hidden; color: var(--dim2); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+#rolls-now + #update-note { margin-left: 0; }
+html[data-look="contrast"] #rolls-now { color: #000; }
+#tabs button { flex: none; }
+#rolls-into-row { gap: 8px; }
+#rolls-into-row select { flex: 1; min-width: 0; max-width: 160px; height: 26px; padding: 0 4px; }
+html[data-look="contrast"] :is(.rolls-more, #rolls-quiet button, #rolls-menu button) { border-color: transparent; }

@@ -1,14 +1,4 @@
-/* The Strips side tab (strips.js). Local addition, not upstream. */
-#app:not(.tab-scan.side-strips) .strips-panel { display: none !important; }
-#app.tab-scan.side-strips :is(#scanner, #quality, #sc-frames, #sc-hand, #scans, #calibration) { display: none !important; }
-.strips-panel { padding-top: 8px; border-bottom: 0; }
-.strips-list { display: grid; gap: 6px; margin-bottom: 8px; }
-.strip-box { display: grid; gap: 4px; }
-.strip-box > button { width: 100%; min-width: 0; }
-.strip-acts { display: flex; flex-wrap: wrap; gap: 4px; }
-.strip-acts button { flex: 1 1 auto; min-width: 0; font-size: 12px; }
-.strips-old { width: 100%; margin-top: 8px; }
-.strips-old[hidden] { display: none; }
+/* The dialogs of strips.js. Local addition, not upstream. */
 .strips-ask { width: 440px; max-width: calc(100vw - 40px); box-sizing: border-box; padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
 .strips-ask::backdrop { background: rgba(0, 0, 0, .45); }
 .strips-ask h3 { margin: 0 0 6px; }
@@ -23,14 +13,3 @@
 .strip-what { font-size: 13px; }
 .strip-what span { display: block; color: var(--dim2); font-size: 11px; user-select: text; -webkit-user-select: text; }
 .strip-tick { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; font-size: 13px; }
-.strip-card { display: grid; grid-template-columns: 1fr; gap: 6px; height: auto; padding: 6px; text-align: left; white-space: normal; line-height: 1.35; }
-.strip-card.on { box-shadow: inset 0 0 0 1px var(--accent-line); background: var(--accent-wash); color: var(--text); }
-.strip-view { position: relative; height: 34px; border-radius: 3px; background: var(--well); overflow: hidden; }
-/* the stored picture stands upright, the first frame on top: laid down here, the first frame on the left */
-.strip-view img { position: absolute; left: 50%; top: 50%; height: var(--strip-long, 260px); transform: translate(-50%, -50%) rotate(-90deg); }
-.strip-words { display: grid; min-width: 0; }
-.strip-more { color: var(--dim2); font-size: 11px; }
-/* over the list, and in sight wherever it is scrolled to: what became of the last button pressed */
-.strips-note { position: sticky; top: -10px; z-index: 1; padding: 14px 0 6px; background: var(--panel); }
-.strips-note:empty { display: none; }
-.strips-panel .err { color: #e8a0a0; }

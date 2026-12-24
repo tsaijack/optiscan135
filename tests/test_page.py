@@ -165,11 +165,12 @@ class TopBarTests(unittest.TestCase):
         self.assertTrue(any(re.search(r"font-family[^;]*Impact", r) for r in rules))
 
     def test_tabs_follow_the_work(self):
-        """Scan, Cut table, Edit, Export: the order a film goes through; Dust before Export, a window of its own, always there (2026-12-13)."""
+        """Scan, Cut table, Edit, Export: the order a film goes through; Dust before Export, a window of its own, always there (2026-12-13).
+        Rolls after Scan: which strips belong together, and what the others work on (local addition, 2026-12-24)."""
         nav = need(self, "tabs")
         buttons = under(nav, "button")
-        self.assertEqual([b.attrs.get("data-tab") for b in buttons], ["scan", "cut", "edit", "dust", "export"])
-        self.assertEqual([b.text for b in buttons], ["Scan", "Cut", "Edit", "Dust", "Export"])
+        self.assertEqual([b.attrs.get("data-tab") for b in buttons], ["scan", "rolls", "cut", "edit", "dust", "export"])
+        self.assertEqual([b.text for b in buttons], ["Scan", "Rolls", "Cut", "Edit", "Dust", "Export"])
 
 
 class ScannerPanelTests(unittest.TestCase):
