@@ -18,7 +18,7 @@ import numpy as np
 from optiscan import atomic, frames, tiff
 
 from . import chain, colour, detail, negative
-from .threads import in_order
+from .threads import by_parts, in_order
 
 BLOCK = 256   # rows of the picture written at a time
 MARGIN = 48   # rows more on each side of a block: a streak of the sensor drawn from its neighbours looks across them
@@ -91,6 +91,15 @@ AUTO_FOOT = 0.08  # density of green over which the offsets b and d come in: at 
 AUTO_MIDDLE = 0.08  # where the middle of the strip is put: at 0.18 six frames came out lighter than a Frontier made them
 _LOW, _HIGH = np.full(3, 6000.0), np.full(3, 60000.0)  # a picture that reads as a given density (as_picture)
 _ONE = np.array([[0.0] * 3, [1.0] * 3])
+
+
+def sampled(work, p: np.ndarray) -> np.ndarray:
+    """work(p), which is of every pixel alone, only at the samples that are read when a frame is measured (negative.inner and
+    negative.every: about one in eight), and 0 elsewhere. Local addition."""
+    out = np.zeros(p.shape)
+    for part in (negative.inner, negative.every):
+        part(out)[...] = work(np.ascontiguousarray(part(p)))
+    return out
 
 
 def as_picture(d: np.ndarray) -> np.ndarray:
@@ -188,25 +197,25 @@ def measure_auto(pictures, strip: dict | None = None, own: bool = False) -> dict
     pics = [negative.film_only(p) for p in pictures]
 
     def exposure_of(ds):
-        return float(negative.look([as_picture(d) for d in ds], _LOW, _HIGH, chain.RANGE, AUTO_MIDDLE, False, None, False)[1])
+        return float(negative.look([sampled(as_picture, d) for d in ds], _LOW, _HIGH, chain.RANGE, AUTO_MIDDLE, False, None, False)[1])
 
     if strip and strip.get("auto"):
         out = {k: strip[k] for k in ("auto", "low", "high", "balance", "exposure")}
-        ds = [auto_density(p, out) for p in pics]
+        ds = [sampled(lambda q: auto_density(q, out), p) for p in pics]
     else:
         low, high = negative.levels(pics)
         low = np.minimum(low, np.asarray(high) / 2.0)  # a strip with nothing on it: a span all the same
         out = {"auto": True, "low": np.asarray(low).tolist(), "high": np.asarray(high).tolist(),
                "balance": film_balance(low, high, own_line(pics, low, high) if own else None).tolist()}
-        ds = [auto_density(p, out) for p in pics]
+        ds = [sampled(lambda q: auto_density(q, out), p) for p in pics]
         out["exposure"] = exposure_of(ds)
     out["frames"] = []
     for d in ds:
         shift = float(np.log10(exposure_of([d]) / out["exposure"]) / chain.RANGE)
-        x = negative.linear(as_picture(moved(d, shift)), _LOW, _HIGH, chain.RANGE, _ONE, out["exposure"], 0.0)
+        x = sampled(lambda q: negative.linear(as_picture(moved(q, shift)), _LOW, _HIGH, chain.RANGE, _ONE, out["exposure"], 0.0), d)
         black, white = negative.ends(x)
         out["frames"].append({"black": black, "white": white, "shift": shift,
-                              "pivot": negative.middle(negative.finish(x, black, white, chain.SATURATION, 1.0))})
+                              "pivot": negative.middle(sampled(lambda q: negative.finish(q, black, white, chain.SATURATION, 1.0), x))})
     return out
 
 
@@ -249,6 +258,7 @@ def measure(pictures, strip: dict | None = None, positive: bool = False, stock: 
             "exposure": float(exposure), "frames": per_frame}
 
 
+@by_parts
 def density(picture: np.ndarray, numbers: dict, frame_number: int | None = None) -> np.ndarray:
     """Samples of the film -> the balanced density 0..1 (float32) of the strip; for the numbers of a positive film
     (measure_slide) what stands for it there (slide_density). For numbers of measure_auto frame
@@ -275,6 +285,7 @@ def render_wide(d: np.ndarray, numbers: dict, frame_number: int, settings: dict)
     return chain.render_wide(d, settings, numbers["exposure"], f["black"], f["white"], f["pivot"])
 
 
+@by_parts
 def burn(v: np.ndarray, space: str | None) -> np.ndarray:
     """Extended values -> 0..1 in the space of a file: "prophoto", else sRGB (None too)."""
     return colour.to_prophoto(v) if space == "prophoto" else colour.to_srgb(v)
@@ -358,13 +369,16 @@ def render_region(data: np.ndarray, window, dpi: int, gains, numbers: dict, fram
     rows, cols = frame_size(window, dpi, data.shape[1])
     r0, r1, c0, c1 = region or (0, rows, 0, cols)
 
+    @by_parts  # only the streaks look across the margin: all after them is per pixel
+    def made(picture):
+        v = render_wide(density(picture, numbers, frame_number), numbers, frame_number, settings)
+        return finish(v) if finish else v
+
     def one(first):
         last = min(r1, first + block)
         lo, hi = max(0, first - MARGIN), min(rows, last + MARGIN)
         picture = negative.window(data, x0 + c0 * along, x0 + c1 * along, y0 + lo * across, y0 + hi * across, dpi, False, gains)
-        picture = picture[first - lo : last - lo]  # only the streaks look across the margin: all after them is per pixel
-        v = render_wide(density(picture, numbers, frame_number), numbers, frame_number, settings)
-        return first, last, finish(v) if finish else v
+        return first, last, made(picture[first - lo : last - lo])
 
     yield from in_order(one, range(r0, r1, block))
 
@@ -396,9 +410,13 @@ def burn_rows(v: np.ndarray, space: str | None = None, words: bool = False, bloc
     """`burn` of a picture (rows, columns, 3), done `block` rows at a time on threads (`in_order`): the burn is per
     pixel, so the values are those of burn(v, space). `words`: rounded to 16 bits as a file has them.
     `progress(rows done, rows in all)` as in render_float."""
+    @by_parts
+    def burned(v):
+        b = burn(v, space)
+        return np.round(b * 65535).astype("<u2") if words else b
+
     def one(first):
-        b = burn(v[first : first + block], space)
-        return first, np.round(b * 65535).astype("<u2") if words else b
+        return first, burned(v[first : first + block])
 
     out = None
     for first, b in in_order(one, range(0, len(v), block)):

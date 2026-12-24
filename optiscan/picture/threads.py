@@ -3,14 +3,38 @@ the rows of the sensor brought together (wide.py), the passes of a frame joined 
 
 from __future__ import annotations
 
+import functools
 import os
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
 
+import numpy as np
+
 WORKERS = min(4, os.cpu_count() or 2)  # beyond 4 nothing was gained (memory traffic), and the page needs a core
+PART = 20000  # pixels of a picture gone through at a time (by_parts): 480 kB in three colours of 8 bytes. Windows takes anything over 508 kB from the system anew each time; at 10000 the threads wait for each other
 _pool = None
 _pool_lock = threading.Lock()
+
+
+def by_parts(work):
+    """`work(picture, ...)`, whose every pixel hangs on that pixel alone, done a few rows at a time and put together: the same
+    bits in two thirds of the time. For a large picture numpy takes new memory from the system at every step, and much of the time
+    went there; what is made for a few rows is used again. Local addition."""
+    @functools.wraps(work)
+    def parts(picture, *args, **named):
+        if picture.ndim != 3 or picture.shape[0] * picture.shape[1] <= PART:
+            return work(picture, *args, **named)
+        (height, width), out = picture.shape[:2], None
+        rows = max(1, PART // width)
+        for at in range(0, height, rows):
+            made = work(picture[at : at + rows], *args, **named)
+            if out is None:  # laid in memory as the whole would be: a mean taken of it later is added up in that order (negative.binned)
+                turned = abs(made.strides[0]) < abs(made.strides[1])
+                out = np.empty((width, height, *made.shape[2:]), made.dtype).swapaxes(0, 1) if turned else np.empty((height, *made.shape[1:]), made.dtype)
+            out[at : at + rows] = made
+        return out
+    return parts
 
 
 def in_order(work, items):

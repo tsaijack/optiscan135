@@ -127,6 +127,8 @@ def window(data: np.ndarray, x0: int, x1: int, y0: int, y1: int, dpi: int = fram
     ).astype(np.float32)
     if gains is not None:  # streaks of the sensor, a factor per pixel and colour (optiscan/picture/stripes.py)
         stripes.apply(picture, gains[y0:y1])
+    if across == along == 1:  # nothing to average
+        return picture[::-1] if mirror else picture
     rows = len(picture) // across * across
     picture = picture[:rows].reshape(rows // across, across, (x1 - x0) // along, along, 3).mean(axis=(1, 3))
     return picture[::-1] if mirror else picture
@@ -136,7 +138,19 @@ def binned(picture: np.ndarray, n: int) -> np.ndarray:
     if n == 1:
         return picture
     h, w = picture.shape[0] // n * n, picture.shape[1] // n * n
-    return picture[:h, :w].reshape(h // n, n, w // n, n, 3).mean(axis=(1, 3))
+    along, across, colours = (abs(v) for v in picture.strides)
+    if picture.dtype.kind != "f" or min(along, across) < colours:
+        return picture[:h, :w].reshape(h // n, n, w // n, n, 3).mean(axis=(1, 3))
+    out = None  # the same mean and the same bits, sooner: added up in the order of the memory, as numpy does it
+    for i in range(n * n):
+        r, c = (i // n, i % n) if along >= across else (i % n, i // n)
+        part = picture[r:h:n, c:w:n]
+        if out is None:
+            out = part.copy(order="K")
+        else:
+            out += part
+    out /= n * n
+    return out
 
 
 def levels(pictures) -> tuple[np.ndarray, np.ndarray]:
@@ -280,11 +294,16 @@ def curve(v: np.ndarray, contrast: float, pivot: float) -> np.ndarray:
     return np.where(v < pivot, below, above)
 
 
+def every(v: np.ndarray) -> np.ndarray:
+    """The samples of a picture that `middle` reads."""
+    step = 4 if min(v.shape[:2]) > 400 else 1
+    return v[::step, ::step]
+
+
 def middle(v: np.ndarray) -> float:
     """The brightness the contrast curve of a picture turns around: the median
     of its encoded brightness, kept between 0.25 and 0.6."""
-    step = 4 if min(v.shape[:2]) > 400 else 1
-    return float(np.clip(np.median(v[::step, ::step] @ LUMA), 0.25, 0.6))
+    return float(np.clip(np.median(every(v) @ LUMA), 0.25, 0.6))
 
 
 def finish(x: np.ndarray, black: float = 0.0, white: float = 1.0, saturation: float = 1.0,
