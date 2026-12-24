@@ -862,6 +862,14 @@ class Marks:
     def repair_states(self) -> dict:
         return {n: self.repair_state(n) for n in range(1, self.count + 1)}
 
+    def to_repair(self, states: dict) -> list:
+        """The frames "Repair all" would repair now: marked, and not repaired as they are marked and developed now. Not one whose marks
+        are of another cut (`fit` says so, and this writes nothing). `states`: `repair_states`. Local addition."""
+        def of_now(n):
+            window = self.entry(n).get("window")
+            return window is None or list(window) == self.geometry(n)["window"]
+        return [n for n, state in states.items() if state != "current" and self.marked(n) and of_now(n)]
+
     def kept(self, n: int) -> dict:
         s = self.settings(n)
         try:
@@ -1529,12 +1537,12 @@ def route(h, method: str, parts: list, scan) -> None:
 
     if method == "GET" and parts == ["info"]:
         frames = m.data["frames"]
-        now = {n: m.settings(n) for n in range(1, m.count + 1)}
+        now, states = {n: m.settings(n) for n in range(1, m.count + 1)}, m.repair_states()
         return h.json({"name": m.dir.name, "frames": m.count, "labels": list(scan.labels) or list(range(1, m.count + 1)),
                        "marked": {n: len(f.get("marks", [])) for n, f in frames.items()},
                        "checked": {n: len(f.get("checked", [])) for n, f in frames.items()},
                        "repaired": [n for n, s in now.items() if m.is_repaired(n, s)],
-                       "states": m.repair_states(),
+                       "states": states, "to_repair": m.to_repair(states),
                        "infrared_read": {n: m.infrared_read(n, s) for n, s in now.items()},
                        # for the page to lay a quick picture out before the frame is developed, and to know a frame it has shown before
                        "sizes": {n: m.geometry(n, s)["size"] for n, s in now.items()},
@@ -1545,7 +1553,8 @@ def route(h, method: str, parts: list, scan) -> None:
         job["since"] = round(max(0.0, time.monotonic() - job.pop("at")), 2)  # in the step or the piece it is at
         return h.json(job)
     if method == "GET" and parts == ["states"]:  # for the frames of Edit and Export (repaired.js; local addition)
-        return h.json({"states": m.repair_states(), "infrared_read": {n: m.infrared_read(n) for n in range(1, m.count + 1)}, "running": m.job["running"] and m.job["what"] != "infrared"})
+        states = m.repair_states()
+        return h.json({"states": states, "to_repair": m.to_repair(states), "infrared_read": {n: m.infrared_read(n) for n in range(1, m.count + 1)}, "running": m.job["running"] and m.job["what"] != "infrared"})
     if method == "POST" and parts == ["repair"]:  # every frame of the scan (local addition)
         if not m.start_all():
             return h.json({"error": "a repair or a search is running"}, 409)

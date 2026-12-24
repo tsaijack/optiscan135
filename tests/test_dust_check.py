@@ -6,11 +6,18 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT / "tests"))
+import dust  # noqa: E402
+import test_dustexport as bed  # noqa: E402
+
+STATIC = ROOT / "app" / "static"
 
 DUMMIES = r"""
 const store_ = {}, drawn_ = [];
@@ -116,20 +123,91 @@ class Repaired(unittest.TestCase):
         got = self.run_page("press_('w'); told_.push(mode, note);", "location.hash = '#frame=2';\n")
         self.assertEqual(got, ["whole", "Nothing is repaired in this frame yet: press Repair."])
 
-    def words(self, roll: str) -> list:
+    def words(self, own, others=None, then="") -> dict:
+        """What the two buttons say, and the small ones under them, on the page of strip A. `own`, `others` {strip}: (frames to repair,
+        frames not read, frames repaired) of six each; None: the program does not say yet. `others` None: a strip alone."""
+        def told(s):
+            return None if s is None else {"frames": 6, "to_repair": s[0], "infrared_read": {n: n not in s[1] for n in range(1, 7)}, "states": {n: "current" if n in s[2] else None for n in range(1, 7)}}
+        strips = ["A", *(others or {})]
+        roll = "" if others is None else (f"window.optiscanMany = {{ active: true, name: 'Summer', strips: () => {json.dumps(strips)}, ready: Promise.resolve(),"
+                                          f" list: {{ length: {6 * len(strips)}, strips: {json.dumps([{'id': s, 'missing': False} for s in strips])}, of: () => 0, text: n => n }} }};")
         text = (STATIC / "rollwork.js").read_text(encoding="utf-8")
-        return self.node(DUMMIES + "document.createElement = () => { const b = node(3); b.children.forEach(k => k.children.push(node())); return b; };\n"
-                         + f"by('cards').children = [1, 2, 3, 4]; {roll}\n" + text + "\nawait rest_(); optiscanRollWork.buttons(); for (const k of ['repair-all', 'ir-read-all']) told_.push(by(k).textContent, by(k).title); console.log(JSON.stringify(told_)); process.exit(0);")
+        return self.node(DUMMIES + "document.createElement = () => { const b = node(3); b.children.forEach(k => k.children.push(node())); made_.push(b); return b; }; const made_ = [], begun_ = [];\n"
+                         + f"const info_ = {json.dumps({s: told(v) for s, v in {'A': own, **(others or {})}.items()})};\n"
+                         + "optiscanStrip.url = (u, s) => `${u}?scan=${s}`; globalThis.fetch = async (u, o) => { const s = /states.scan=(.*)/.exec(u); if (o?.method === 'POST') begun_.push(JSON.parse(o.body));\n"
+                         + "  return { ok: s ? !!info_[s[1]] : true, json: async () => (s ? info_[s[1]] : { running: false, strips: [], done: [] }) }; };\n"
+                         + f"window.optiscanDust = {{ info: () => info_.A, running: () => false, told() {{}}, say() {{}} }}; by('cards').children = [1, 2, 3, 4, 5, 6]; {roll}\n" + text
+                         + "\nawait rest_(); const all_ = () => Object.fromEntries(Object.entries(own).map(([k, b]) => [k, { text: b.textContent, title: b.title, off: b.disabled, only: only[k].hidden ? '' : only[k].firstChild.textContent }]));\n"
+                         + (then or "told_.push(all_());") + "\nconsole.log(JSON.stringify(told_)); process.exit(0);")
 
-    def test_the_buttons_have_the_same_words_with_a_strip_and_with_a_roll(self):
-        strip = self.words("")
-        roll = self.words("window.optiscanMany = { active: true, name: 'Summer', strips: () => ['A', 'B'], list: { length: 9, of: () => 0, text: n => n }, ready: Promise.resolve() };")
-        self.assertEqual((strip[0], strip[2]), ("Repair all (4)", "Read all frames (4)"))
-        self.assertEqual((roll[0], roll[2]), ("Repair all (9)", "Read all frames (9)"))
-        self.assertIn("every frame of this strip, 4 frames, one after the other", strip[1])
-        for hint in (roll[1], roll[3]):
-            self.assertIn('every frame of the roll "Summer", 9 frames on 2 strips', hint)
-        self.assertNotIn("the roll", strip[1] + strip[3])
+    def test_the_buttons_say_what_is_left_of_a_strip(self):
+        got, = self.words([[2, 5], [6], [1]])
+        self.assertEqual([(got[k]["text"], got[k]["off"], got[k]["only"]) for k in ("repair", "read")], [("Repair 2 frames", False, ""), ("Read 1 new frame", False, "")])
+        self.assertIn("2 of the 6 frames of this strip are marked and not repaired yet, or changed since the repair.", got["repair"]["title"])
+        self.assertNotIn("roll", got["repair"]["title"] + got["read"]["title"])
+        got, = self.words([[], [], [1, 2, 3]])
+        self.assertEqual([(got[k]["text"], got[k]["off"]) for k in ("repair", "read")], [("All frames repaired", True), ("All frames read", True)])
+        got, = self.words([[], [4, 5], [1, 2, 3]])  # nobody has looked for dust in two of them
+        self.assertEqual((got["repair"]["text"], got["repair"]["off"]), ("Nothing to repair", True))
+        self.assertIn("The infrared of 2 frames has not been read yet", got["repair"]["title"])
+        got, = self.words(None)
+        self.assertEqual([(got[k]["text"], got[k]["off"]) for k in ("repair", "read")], [("Repair frames", False), ("Read new frames", False)])
+
+    def test_the_buttons_say_what_is_left_of_a_roll_and_where(self):
+        every, none = list(range(1, 7)), []
+        got, = self.words([none, none, every], {"B": [none, none, every], "C": [[3], every, none]})  # a new strip beside two that are done
+        self.assertEqual([(got[k]["text"], got[k]["only"]) for k in ("repair", "read")], [("Repair 1 frame", ""), ("Read 6 new frames", "")])
+        self.assertIn('The infrared of 6 of the 18 frames of the roll "Summer" has not been read yet, on strip 3.', got["read"]["title"])
+        got, = self.words([[1, 2], none, every], {"B": [none, none, every], "C": [every, every, none]})
+        self.assertEqual([(got[k]["text"], got[k]["only"]) for k in ("repair", "read")], [("Repair 8 frames", "This strip only (2)"), ("Read 6 new frames", "")])  # to read: on one strip alone
+        self.assertIn("on strips 1 and 3.", got["repair"]["title"])
+        got, = self.words([none, none, every], {"B": [every, none, none], "C": [every, none, none]})
+        self.assertEqual((got["repair"]["text"], got["repair"]["only"]), ("Repair 12 frames", ""))  # none of the strip shown
+
+    def test_no_number_while_a_strip_is_not_known(self):
+        got, = self.words([[1], [2], []], {"B": None})
+        self.assertEqual([(got[k]["text"], got[k]["off"], got[k]["only"]) for k in ("repair", "read")], [("Repair frames", False, ""), ("Read new frames", False, "")])
+
+    def test_after_a_read_the_number_to_repair_follows_and_this_strip_only_is_this_strip_only(self):
+        got = self.words([[], [1, 2, 3], []], {"B": [[1], [], []]}, "told_.push(all_().repair.text); info_.A.to_repair = [1, 2]; info_.A.infrared_read = {}; optiscanRollWork.buttons(); told_.push(all_().repair.text, all_().repair.only);"
+                         " only.repair.firstChild.onclick(); await rest_(); told_.push(begun_);")
+        self.assertEqual(got, ["Repair 1 frame", "Repair 3 frames", "This strip only (2)", [{"what": "repair", "strips": ["A"]}]])
+
+
+class ToRepair(bed.Bed):
+    """The number on the button is of the frames "Repair all" then repairs."""
+
+    def left(self) -> list:
+        said = []
+        for what in ("states", "info"):
+            h = bed.Handler()
+            dust.route(h, "GET", [what], self.scan)
+            said.append(h.sent[1]["to_repair"])
+        self.assertEqual(*said)
+        return said[0]
+
+    def test_marked_and_not_repaired_as_it_is_now(self):
+        m = self.marks
+        self.assertEqual(self.left(), [])  # nothing is marked
+        for n in (1, 2, 3):
+            m.put(n, {"marks": [bed.MARK]})
+        self.assertEqual(self.left(), [1, 2, 3])
+        m.repair(1)
+        m.repair(2)
+        self.assertEqual(self.left(), [3])
+        self.scan.put_settings(2, {**self.scan.settings(2), "brightness": 7})  # "Repair again"
+        self.assertEqual(self.left(), [2, 3])
+        m.job.update({"running": True, "stopping": False, "batch": dict(dust.BATCH)})
+        m._run("repair", 0)
+        self.assertEqual((m.job["batch"]["repaired"], self.left()), ([2, 3], []))
+
+    def test_not_marks_of_another_cut(self):
+        self.marks.put(1, {"marks": [bed.MARK]})
+        self.assertEqual(self.left(), [1])
+        record = self.marks.data["frames"]["1"]
+        record["window"] = [record["window"][0] + 20, *record["window"][1:]]
+        self.assertIn("cut anew", self.marks.kept(1)["misfit"])
+        self.assertEqual(self.left(), [])  # the repair would only say that they do not fit
 
 
 if __name__ == "__main__":
