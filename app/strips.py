@@ -37,11 +37,6 @@ def picture(folder: Path) -> Path | None:
     return max(made, key=lambda p: p.stat().st_mtime) if made else None
 
 
-def _exported(folder: Path) -> bool:
-    import rollfolder  # it needs what needs this
-    return rollfolder.exported(folder)
-
-
 def listed(scans: Path, entries: list) -> list:
     """`entries` (server.scan_list, newest first) with what the list shows of each. "first": shown without asking for all:
     the newest scan of every strip loaded, or its preview when nothing else was made of it."""
@@ -54,7 +49,7 @@ def listed(scans: Path, entries: list) -> list:
         # those of several passes, straightened before the join (joins.straight_passes): there is nothing to undo
         by_pass = {f["number"] for f in about.get("frames") or [] if isinstance(f, dict) and f.get("number") and f.get("straightened")}
         out.append({**e, "dpi": dpi, "frames": numbers, "of": about.get("of"), "preview": dpi == 300 and not numbers,
-                    "exported": any((folder / "export").glob("*/*")) or _exported(folder), "edited": (folder / "edit.json").exists(),
+                    "exported": any((folder / "export").glob("*/*")) or clearing.exported_outside(folder), "edited": (folder / "edit.json").exists(),
                     "straightened": sorted({f["number"] for f in drift.state(folder)} | by_pass), "undo": bool(drift.state(folder)), "picture": int(made_at.stat().st_mtime) if (made_at := picture(folder)) else None})
     used = {e["of"] for e in out if e["of"]}
     for e in out:

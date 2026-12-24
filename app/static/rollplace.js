@@ -19,8 +19,9 @@ const show = make("button", { textContent: "Show", title: "Show this folder" });
 const other = make("button", { textContent: "Change…", title: "Choose the folder in which the folders of all rolls are made" });
 const usual = make("button", { textContent: "Default", title: "Back to the folder beside the scans folder" });
 const through = make("input", { type: "checkbox" });
-const box = make("div", { id: "ex-roll", hidden: true }, make("div", { className: "row" }, make("span", { className: "lab", textContent: "Roll" }), title, make("span", { className: "gap" }), show, other, usual), path, say,
+const box = make("div", { hidden: true }, make("div", { className: "row" }, make("span", { className: "lab", textContent: "Roll" }), title, make("span", { className: "gap" }), show, other, usual), path, say,
   make("label", { title: "The files are named by strip and by the number of the frame on it, which stay the same when the strips are put in another order. Ticked: the number in the roll comes before that, as in 05_20261223-233244-frame-5" }, through, " Number of the roll first in the names"));
+box.id = "ex-roll";
 document.getElementById("ex-targets").after(box);
 
 function draw() {

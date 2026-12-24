@@ -37,10 +37,9 @@ import framelist  # noqa: E402  (app/framelist.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import rolls  # noqa: E402  (app/rolls.py)
 import scanner  # noqa: E402  (app/scanner.py)
-from clearing import No  # noqa: E402
+from clearing import RECORD, No, record  # noqa: E402
 
 PREF = "roll-exports"  # editor.json: {"folder": the place chosen (none: beside the scans), "numbers": "strip" or "roll"}
-RECORD = "exports.json"
 NUMBERS = "strip"  # the names to begin with: "strip", or "roll" for the number in the roll in front
 NAME_MOST = 60
 PICTURES = ("jpeg", "tiff", "tiff-prophoto", "instagram")  # a finished picture; a DNG is the negative
@@ -237,21 +236,10 @@ def checksum(data: bytes) -> str:
 
 
 # ---- what is remembered ----
-def record(folder: Path) -> list:
-    """The files exported of the strip in `folder`, the oldest first."""
-    files = jsonfile.read(folder / RECORD).get("files")
-    return [f for f in files if isinstance(f, dict) and isinstance(f.get("path"), str)] if isinstance(files, list) else []
-
-
 def remember(folder: Path, entry: dict) -> None:
     with _writing:
         files = [f for f in record(folder) if f["path"] != entry["path"]] + [entry]
         atomic.write(folder / RECORD, json.dumps({"version": 1, "files": files}, indent=1))
-
-
-def exported(folder: Path) -> bool:
-    """Whether a file that was exported of the strip is still where it was put."""
-    return any(os.path.isfile(f["path"]) for f in record(folder))
 
 
 class Files:

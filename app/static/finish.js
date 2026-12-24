@@ -7,7 +7,8 @@ const make = (tag, props = {}, ...inside) => { const e = Object.assign(document.
 const size = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const title = make("h3", { id: "finish-title" }), body = make("div"), wrong = make("div", { className: "note err" }), row = make("div", { className: "row" });
-const ask = make("dialog", { id: "finish-ask", className: "strips-ask" }, title, body, wrong, row);
+const ask = make("dialog", { className: "strips-ask" }, title, body, wrong, row);
+ask.id = "finish-ask";
 ask.setAttribute("aria-labelledby", "finish-title");
 document.body.append(ask);
 
