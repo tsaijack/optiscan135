@@ -32,6 +32,8 @@ import numpy as np
 
 from optiscan import frames
 
+from .threads import in_order
+
 BLOCK = 256        # lines of a pass at 3600 in a block
 STEP = 3           # every third line of a block is read
 REACH = 15         # pixels on each side that make the neighbourhood
@@ -64,14 +66,17 @@ def streaks(data: np.ndarray, dpi: int = frames.DPI, film: tuple | None = None) 
     scale = max(1, dpi // frames.DPI)
     k = max(1, data.shape[1] // frames.WIDTH)  # a wide pass has k times the pixels across
     a, b = (v * k for v in film or frames.ACROSS)
-    found = []
-    for first in range(0, data.shape[0] - BLOCK * scale + 1, BLOCK * scale):
+
+    def one(first):
         block = data[first : first + BLOCK * scale : STEP * scale]
         film = block[:, a + 300 * k : b - 300 * k : 16 * k, frames.GREEN].mean(axis=1) >= frames.THRESHOLD
         if film.sum() < len(block) * 0.9:
-            continue  # a bar of the holder is in the block
+            return None  # a bar of the holder is in the block
         level = np.log(np.clip(block.astype(np.float32), 1.0, None)).mean(axis=0)
-        found.append(level - smooth(level))
+        return level - smooth(level)
+
+    blocks = in_order(one, range(0, data.shape[0] - BLOCK * scale + 1, BLOCK * scale))  # on threads: most of it is waiting for the disk
+    found = [level for level in blocks if level is not None]
     if len(found) < LEAST_BLOCKS:
         return None
     out = np.median(np.array(found), axis=0)

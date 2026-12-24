@@ -25,6 +25,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, editor8200i, framefind, frames, meter, models  # noqa: E402
 from optiscan.picture import chain, colour, crop, defects, detail, develop, fill, negative, noise, sharpness, stripes  # noqa: E402
+from optiscan.picture.threads import by_parts  # noqa: E402
 import joins  # noqa: E402  (app/joins.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import orient  # noqa: E402  (app/orient.py)
@@ -260,7 +261,7 @@ def head_of(low, high, pics: list, each=map, own: bool = False) -> dict:
     not for a film fed by hand, whose frames come one by one."""
     low = np.minimum(low, np.asarray(high) / 2.0)
     out = {"auto": True, "low": np.asarray(low).tolist(), "high": np.asarray(high).tolist(), "balance": develop.film_balance(low, high, develop.own_line(pics, low, high) if own else None).tolist()}
-    as_read = list(each(lambda p: develop.as_picture(develop.auto_density(p, out)), pics))
+    as_read = list(each(lambda p: develop.sampled(lambda q: develop.as_picture(develop.auto_density(q, out)), p), pics))
     out["exposure"] = float(negative.look(as_read, develop._LOW, develop._HIGH, chain.RANGE, develop.AUTO_MIDDLE, False, None, False)[1])
     out["frames"] = []
     return out
@@ -834,7 +835,8 @@ class Scan(Exports):
             self.stage = "measuring the frames"
             passes = self._frame_passes()
             # the same as self.fill per frame, from the samples of the pass itself (as the meter of a preview reads them)
-            self.fills = self.with_pass(lambda samples, data: {n: self._frame_fill(data, n, passes) for n in sorted(previews)})
+            with ThreadPoolExecutor(8, thread_name_prefix="open-") as pool:  # a few lines here and there: waiting for the disk
+                self.fills = dict(zip(sorted(previews), self.with_pass(lambda samples, data: list(pool.map(lambda n: self._frame_fill(data, n, passes), sorted(previews))))))
             self.start.ahead(self, {n: self._measured_on(n, p) for n, p in previews.items()})
             for n in sorted(previews):  # every frame can be shown from here; its density is made when it is asked for
                 self.offer(n, previews[n])
@@ -1470,8 +1472,9 @@ class Scan(Exports):
         """The picture burned for an output: "srgb" (previews, thumbnails), "p3" (Display P3, what a P3 canvas
         shows), "p3proof" (the sRGB burn re-expressed in P3: what the sRGB file looks like on a P3 canvas)."""
         black, white, pivot = self.stats[n]
-        wide = chain.render_wide(d, self.look(self.settings(n) if settings is None else chain.clean(settings)), self.numbers_of(n)["exposure"], black, white, pivot)
-        return {"srgb": colour.to_srgb, "p3": colour.to_display_p3, "p3proof": colour.srgb_proof_in_p3}[space](wide)
+        look, exposure = self.look(self.settings(n) if settings is None else chain.clean(settings)), self.numbers_of(n)["exposure"]
+        burn = {"srgb": colour.to_srgb, "p3": colour.to_display_p3, "p3proof": colour.srgb_proof_in_p3}[space]
+        return by_parts(lambda d: burn(chain.render_wide(d, look, exposure, black, white, pivot)))(d)
 
     def grain_level(self, n: int, settings: dict) -> dict:
         """The grain level of frame n by tone (detail.measure_grain), measured on the centre of the

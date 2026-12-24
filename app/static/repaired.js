@@ -10,43 +10,50 @@ const SIGNS = {
 const app = document.getElementById("app"), rows = ["filmstrip", "ex-frames"].map((id) => document.getElementById(id));
 const cards = () => rows.flatMap((r) => [...r.querySelectorAll("[data-n], .mate:has(img[src])")]);
 const seen = () => app.style.display !== "none" && (app.classList.contains("tab-edit") || app.classList.contains("tab-export"));
-const stripOf = (card) => card.dataset.strip || window.optiscanShows?.() || optiscanStrip.id, key = (card) => `${stripOf(card)}/${card.dataset.own || card.dataset.n}`;  // cards of other strips too (manystrips.js)
-let states = {}, read = {}, timer = 0, asked = 0;  // both by `key`
+const here = () => window.optiscanShows?.() || optiscanStrip.id, stripOf = (card) => card.dataset.strip || here();  // cards of other strips too (manystrips.js)
+const known = {};  // strip -> what the server said of it
+const said = (what, card) => known[stripOf(card)]?.[what]?.[card.dataset.own || card.dataset.n];
+let timer = 0, asked = 0, wanted = 1, had = 0;  // wanted, had: how often every strip was to be asked for, not only the one shown, and up to which of these it was
 
 function paint() {
   for (const card of cards()) {
-    const sign = SIGNS[states[key(card)]];
+    const state = said("states", card), sign = SIGNS[state];
     let el = card.querySelector(".mended");
     if (!sign) { el?.remove(); continue; }
     if (!el) { el = document.createElement("em"); card.append(el); }
-    const name = `mended ${states[key(card)]}`;
+    const name = `mended ${state}`;
     if (el.className !== name) { el.className = name; [el.textContent, el.title] = sign; }
   }
 }
 function tell() {
   const line = document.getElementById("ex-unread");
-  const out = [...rows[1].querySelectorAll(".ex-card.on")].filter((c) => read[key(c)] === false).map((c) => (c.dataset.strip ? c.dataset.n : window.optiscanLabel?.(c.dataset.n)) ?? c.dataset.n);
+  const out = [...rows[1].querySelectorAll(".ex-card.on")].filter((c) => said("infrared_read", c) === false).map((c) => (c.dataset.strip ? c.dataset.n : window.optiscanLabel?.(c.dataset.n)) ?? c.dataset.n);
   const text = !out.length ? "" : `Infrared not read in frame${out.length > 1 ? "s" : ""} ${out.join(", ")}: dust is not repaired there, except where you marked it. To have it repaired, read it in the Dust window first.`;
   if (line.textContent !== text) line.textContent = text;
   line.hidden = !text;
 }
 async function ask() {
   if (!seen() || !cards().length) return;
-  const turn = ++asked;
-  const strips = [...new Set(cards().map(stripOf))];
-  const got = await Promise.all(strips.map((id) => fetch(optiscanStrip.url("/api/dust/states", id)).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
-  if (turn !== asked) return;
-  const by = (what) => Object.fromEntries(got.flatMap((g, i) => Object.entries(g?.[what] || {}).map(([n, v]) => [`${strips[i]}/${n}`, v])));
-  states = by("states");
-  read = by("infrared_read");
-  paint();
-  tell();
-  if (got.some((g) => !g || g.running)) later(2000);  // the scan is still being opened, or a repair goes on: looked at again
+  const turn = ++asked, whole = wanted;
+  // One after another, the one shown first: all at once took every connection the browser has to the program, and the picture waited behind them.
+  const strips = [...new Set([here(), ...(whole > had ? cards().map(stripOf) : [])])];
+  let again = false;
+  for (const id of strips) {
+    const got = await fetch(optiscanStrip.url("/api/dust/states", id)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (turn !== asked) return;
+    known[id] = got;
+    again ||= !got || got.running;
+    paint();
+    tell();
+  }
+  had = whole;
+  if (again) later(2000);  // the scan is still being opened, or a repair goes on: looked at again
 }
-function later(ms = 300) { clearTimeout(timer); timer = setTimeout(ask, ms); }
+function later(ms = 300, all = true) { if (all) wanted++; clearTimeout(timer); timer = setTimeout(ask, ms); }
 
 for (const r of rows) new MutationObserver((changes) => { if (changes.some((c) => c.target === r)) { paint(); later(); } }).observe(r, { childList: true });  // cards made anew
 new MutationObserver(tell).observe(rows[1], { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });  // ticked or not
 new MutationObserver(() => later(0)).observe(app, { attributes: true, attributeFilter: ["class", "style"] });  // another window is shown
-for (const name of ["optiscan:opened", "optiscan:frame"]) window.addEventListener(name, () => later());  // another scan; a correction was saved
+window.addEventListener("optiscan:opened", () => later());  // another scan
+window.addEventListener("optiscan:frame", () => later(300, false));  // a correction was saved: of the strip shown
 later();
