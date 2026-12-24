@@ -26,8 +26,15 @@ nothing changes. **Another way to measure is one more entry in `rollstart.METHOD
 The frames of all strips are put together as they are: a scan's samples are reckoned back to one exposure already (base of the same film at exposure 3.1 to 8 and in its
 preview at 1 to 1.5: within 4 %). Bringing each strip to its own base first was tried and left out: a strip without a clear place reads its base up to 0.35 of density wrong.
 
+## The plots while frames are ticked
+Red against green and blue against green, as density above the film base: up to 240 places of each ticked frame (4000 in all), and the line on which a place
+comes out grey. The line is the table `balance` of the start that Apply gives (`rollstart.line`), not a fit of its own: `measure` does both, and Apply takes what was measured for the
+line (`Samples`). Each frame is read once while the person chooses (1.4 MB a frame) and let go at Cancel or Apply, or after five minutes without a question.
+A tick redraws the points at once (5 ms); the line follows in 0.25 s with 6 frames, 0.45 with 12, about 1.2 with 36, and is pale until then. Ticks made meanwhile are measured
+together. The line of red need not go through the middle of the points: `develop.own_line` takes red halfway only.
+
 ## Undo
-One step back for the roll: the last of Measure, "Change n corrected too", Roll for a strip and for one frame. It is kept in the files, so it works after the program was started
+One step back for the roll: the last of Measure, Apply to all frames, Roll for a strip and for one frame. It is kept in the files, so it works after the program was started
 anew. Frames corrected since stay as they are. Two files of a strip change together (`edit.json`, `roll-start.json`): the new filters stand in the
 second until the first has them, and `mend` ends a change that was cut off.
 

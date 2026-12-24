@@ -49,7 +49,8 @@ def _measured(pictures: list) -> dict:
     are reckoned back to one exposure by the scan already, so they are put together as they are: the base read in a strip without a
     clear place is up to 0.35 of density off, more than strips of one film differ (0.05)."""
     import openscan
-    return openscan.film_head(pictures, None, False, own=True)
+    with openscan.ThreadPoolExecutor(openscan.workers(8.0 * 24e6)) as pool:
+        return openscan.film_head(pictures, None, False, each=pool.map, own=True)
 
 
 METHODS = {"measured": Method("Measured", 1, _measured)}
@@ -446,33 +447,105 @@ def pictures(scan, wanted: list) -> list:
     return out
 
 
+class Samples:
+    """What was read of the frames while the person chooses among them: each frame once, about 1.4 MB, and the start measured last. A tick
+    then costs the measuring alone, and Apply takes the very start whose line was drawn. Let go when the choosing ends (`done`), or
+    after KEEP seconds in which nobody asked: the page was closed."""
+    KEEP = 300.0
+
+    def __init__(self):
+        self.lock, self.of, self.last, self.timer = threading.RLock(), {}, (None, None), None  # of: (strip's folder, frame) -> (its cut and side, picture)
+
+    def read(self, folder: Path, scan, wanted: list) -> list:
+        """The pictures of the frames `wanted`, read when they are not here yet, or were of another cut."""
+        import openscan
+        with self.lock:
+            mark = scan.tag()
+            todo = [n for n in wanted if self.of.get((folder, n), (None,))[0] != mark]
+            with openscan.ThreadPoolExecutor(openscan.workers(8.0 * 24e6)) as pool:
+                self.of.update(((folder, n), (mark, p[0])) for n, p in zip(todo, pool.map(lambda n: pictures(scan, [n]), todo)))
+            self._wait()
+            return [self.of[folder, n][1] for n in wanted]
+
+    def start(self, name, measure) -> dict:
+        """`measure()`, or what it gave the last time when that was for the same `name`."""
+        with self.lock:
+            if self.last[0] != name:
+                self.last = (name, measure())
+            self._wait()
+            return self.last[1]
+
+    def _wait(self) -> None:
+        if self.timer:
+            self.timer.cancel()
+        self.timer = threading.Timer(self.KEEP, self.done)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def done(self) -> None:
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+            self.of, self.last, self.timer = {}, (None, None), None
+
+
+samples = Samples()
+
+
+def _negative(folder: Path, desk):
+    """The strip in `folder`, open and read; None for a slide or a film fed by hand: they keep their own start."""
+    import rollwork
+    scan = rollwork.opened(folder, desk)
+    until = time.time() + 120
+    while not (scan.ready and scan.kept.is_set()):
+        if scan.error and not scan.dropped or time.time() > until:
+            raise ValueError(f"Strip {folder.name} could not be read: {scan.error or 'it took too long'}")
+        time.sleep(0.05)
+        scan = desk.of(folder) or scan
+    return None if scan.positive or scan.by_hand else scan
+
+
 def measure(scans: Path, roll: dict, chosen: list, method: str, desk) -> dict:
     """The start of the roll from the frames `chosen` ([[strip, frame], ...])."""
-    import openscan
-    import rollwork
-    how, got, used = METHODS[method], [], []
+    how, got, used, marks = METHODS[method], [], [], []
     for name in roll["strips"]:
         wanted = sorted({n for s, n in chosen if s == name})
-        if not wanted:
-            continue
-        scan = rollwork.opened(scans / name, desk)
-        until = time.time() + 120
-        while not (scan.ready and scan.kept.is_set()):
-            if scan.error and not scan.dropped or time.time() > until:
-                raise ValueError(f"Strip {name} could not be read: {scan.error or 'it took too long'}")
-            time.sleep(0.05)
-            scan = desk.of(scans / name) or scan
-        if scan.positive or scan.by_hand:
+        scan = _negative(scans / name, desk) if wanted else None
+        if scan is None:
             continue
         wanted = [n for n in wanted if n <= len(scan.windows)]
-        with openscan.ThreadPoolExecutor(openscan.workers(8.0 * 24e6)) as pool:
-            got += [p for some in pool.map(lambda n, scan=scan: pictures(scan, [n]), wanted) for p in some]
+        got += samples.read(scans / name, scan, wanted)
         used += [[name, n] for n in wanted]
+        marks.append((name, scan.tag(), *wanted))
     if not got:
         raise ValueError("Tick at least one frame of a colour negative.")
-    head = how.measure(got)
+    head = samples.start((str(scans), method, how.version, *marks), lambda: how.measure(got))
     numbers = {k: head[k] for k in NUMBERS}
     return {"key": key_of(method, how.version, numbers), "method": method, "version": how.version, "numbers": numbers, "frames": used, "strips": list(roll["strips"]), "made": time.strftime("%Y-%m-%d %H:%M:%S")}
+
+
+# ---- the plots while frames are chosen ----
+POINTS = 240  # of a frame at most; the page draws fewer of each the more are ticked
+
+
+def points(scans: Path, name: str, desk) -> dict:
+    """{frame: [red, green, blue, red, ...]} of the strip `name`: places spread over what is measured of each frame, as 1000 times the
+    logarithm of their light. The density of one is the logarithm of the film base (`line`) less that. Read once (Samples)."""
+    scan, out = _negative(scans / name, desk), {}
+    wanted = range(1, len(scan.windows) + 1) if scan is not None else []
+    for n, p in zip(wanted, samples.read(scans / name, scan, wanted) if scan is not None else []):
+        there = negative.inner(p).reshape(-1, 3)
+        some = there[np.random.default_rng(n).permutation(len(there))[:POINTS]]  # the same places every time
+        out[n] = np.round(1000 * np.log10(np.maximum(some, 1.0))).astype(int).reshape(-1).tolist()
+    return out
+
+
+def line(numbers: dict) -> dict:
+    """What the plots show of the numbers of a start: the film base, and the densities of red and of blue that are grey at each density of
+    green, up to the densest place measured. It is their table `balance` (develop.film_balance) as densities, nothing fitted anew."""
+    low, high = np.asarray(numbers["low"]), np.asarray(numbers["high"])
+    red, green, blue = np.round(np.asarray(numbers["balance"]) * np.log10(high / low), 4).T.tolist()
+    return {"base": np.round(1000 * np.log10(high)).astype(int).tolist(), "green": green, "red": red, "blue": blue}
 
 
 # ---- what the page is told ----
@@ -514,7 +587,9 @@ def about(scans: Path, roll: dict) -> dict:
 
 def route(handler, method: str, parts: list, query: dict, scans: Path) -> None:
     """GET /api/rolls/start?id= or ?strip=: `about`, {"id": null} for a strip in no roll. POST {"id", "frames": [[strip, n], ...], "every", "method"}: measures and gives; .../use {"id", "strip",
-    "frame"}; .../every {"id"}: the start there is for all frames, corrected ones too; .../undo {"id"}. Each answers `about` after it."""
+    "frame"}; .../every {"id"}: the start there is for all frames, corrected ones too; .../undo {"id"}. Each answers `about` after it.
+    While frames are chosen, none of which writes anything: .../points {"id", "strip"}: `points`; .../line {"id", "frames", "method"}: `line` of the start they
+    would give; .../done: what was read for it is let go."""
     import rolls
     body = handler.body() if method == "POST" else query
     find = lambda: rolls._roll(rolls.listed(scans), body.get("id"))  # noqa: E731
@@ -523,14 +598,23 @@ def route(handler, method: str, parts: list, query: dict, scans: Path) -> None:
             return handler.json({"id": None})
         return handler.json(about(scans, next(r for r in rolls.listed(scans) if query["strip"] in r["strips"]) if "strip" in query else find()))
     roll = find()
-    if method != "POST" or parts not in ([], ["use"], ["every"], ["undo"]):
+    if method != "POST" or parts not in ([], ["use"], ["every"], ["undo"], ["points"], ["line"], ["done"]):
         return handler.json({"error": "not found"}, 404)
     try:
-        if not parts:
+        if parts == ["done"]:
+            samples.done()
+            return handler.json({})
+        if parts == ["points"]:
+            if body.get("strip") not in roll["strips"]:
+                return handler.json({"error": "Which strip?"}, 400)
+            return handler.json({"points": points(scans, body["strip"], handler.desk)})
+        if parts in ([], ["line"]):
             chosen, how = body.get("frames"), body.get("method") or DEFAULT_METHOD
             if how not in METHODS or not isinstance(chosen, list) or not all(isinstance(c, list) and len(c) == 2 and isinstance(c[0], str) and type(c[1]) is int and c[1] > 0 for c in chosen):
                 return handler.json({"error": "Which frames?"}, 400)
             start = measure(scans, roll, chosen, how, handler.desk)
+            if parts:
+                return handler.json(line(start["numbers"]))
             with handler.cut_lock:
                 give(scans, find(), start, body.get("every") is True, "measure")
         else:
