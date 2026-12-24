@@ -711,6 +711,9 @@ console.log(JSON.stringify(out));
         self.assertIn('window.optiscanStale === true && tab !== now', SCRIPTS["tabs.js"])
         self.assertNotIn("location.reload", SCRIPTS["tabs.js"] + SCRIPTS["cut.js"])
         self.assertNotIn("location.reload", SCRIPTS["main.js"].split("const again = ")[1].split("const frameInfo")[0])  # Measured and Standard: the frame shown stays
+        press = SCRIPTS["main.js"].split("const again = ")[1].split("const frameInfo")[0]  # and a correction made meanwhile is not taken: it had the filters of the other start with it
+        self.assertLess(press.index("optiscanSave"), press.index('new Event("optiscan:opening")'))
+        self.assertLess(press.index('new Event("optiscan:opening")'), press.index("fetch(`/api/film-line"))
 
 
     def test_the_look_is_chosen_in_the_settings(self):

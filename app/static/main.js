@@ -74,11 +74,11 @@ const again = () => {  // the strip shown was opened anew by the server: into th
 document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.addEventListener("click", async () => {
   if (between || !state.scan?.ready || (!state.scan.start?.on && !state.scan.start?.frames?.[state.frame] && (b.dataset.own === "1") === (state.scan.own === true))) return;
   const name = state.scan.name;
-  await window.optiscanSave();  // the filters set just now belong to the start they were set on
-  if (between || state.scan?.name !== name) return;
+  if ((await window.optiscanSave()) === false || between || state.scan?.name !== name) return;  // the filters set just now belong to the start they were set on
+  window.dispatchEvent(new Event("optiscan:opening"));  // no correction is taken until the frames are here with that start: it would carry the filters of this one over
   fetch(`/api/film-line?scan=${encodeURIComponent(state.scan.id)}`, { method: "POST", body: JSON.stringify({ own: b.dataset.own === "1" }) })
-    .then((r) => r.json()).then((said) => { if (said.error) $("message").textContent = said.error; else if (said.anew) again(); })
-    .catch(() => { $("message").textContent = "The server did not take the start of the colours"; });
+    .then((r) => r.json()).then((said) => said.error, () => "The server did not take the start of the colours")
+    .then((wrong) => { again(); if (wrong) $("message").textContent = wrong; });
 }));
 const frameInfo = () => state.scan.frames[state.frame - 1];
 const sectors = () => state.scan.sectors[state.mode];
