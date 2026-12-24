@@ -79,6 +79,7 @@ import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 import backtest as bt  # noqa: E402
+import closer  # noqa: E402
 from optiscan.picture.threads import in_order  # noqa: E402
 
 FULL = 65535.0
@@ -302,10 +303,12 @@ def lay(ref: np.ndarray, other: np.ndarray) -> tuple:
         else:
             at, lines = np.arange(n) + more, np.arange(n)
             turn = turned + (0 if turn is None else np.interp(at, lines, turn))
-            laid, valid = resample(other, more + np.interp(at, lines, dy), aside + np.rint(np.interp(at, lines, dx)).astype(int), n, turn)
+            dy, dx = more + np.interp(at, lines, dy), aside + np.rint(np.interp(at, lines, dx)).astype(int)
+            laid, valid = resample(other, dy, dx, n, turn)
         if apart := lies_apart(ref, laid, valid):
             raise MergeError("it does not lie on the other pass (%s)" % apart)
-    return laid, valid, rows, good
+    del laid
+    return *closer.closer(ref, other, dy, dx, turn), rows, good
 
 
 def lies_apart(ref: np.ndarray, laid: np.ndarray, valid: np.ndarray, most: float = OFF) -> str:
@@ -500,14 +503,15 @@ class Joiner:
         self.any = [np.ones(ref.shape[:2], np.uint8) for c in range(3)]    # passes with w > 0
         self.full = [np.ones(ref.shape[:2], np.uint8) for c in range(3)]   # passes with w = 1
 
-    def add(self, other: np.ndarray, valid: np.ndarray, fits: list, e: float) -> np.ndarray:
-        """Add a pass already on the reference's grid; returns its weights (n, w, 3)."""
+    def add(self, other: np.ndarray, valid: np.ndarray, fits: list, e: float, share: np.ndarray | None = None) -> np.ndarray:
+        """Add a pass already on the reference's grid; returns its weights (n, w, 3). `share`: how much it counts (closer.share)."""
         wts = np.zeros(other.shape, np.float32)
         for c in range(3):
             a, b, _, clip = fits[c]
             # a pass no longer exposed than the reference is no nearer its
             # ceiling than the reference, which is used everywhere
             wt = valid.astype(np.float32) if e <= self.e_ref else weight(other[:, :, c], valid, clip)
+            wt = wt if share is None else wt * share
             self.num[c] += wt * np.float32(e) * ((other[:, :, c] - np.float32(b)) / np.float32(a))
             self.den[c] += wt * np.float32(e)
             self.any[c] += (wt > 0).astype(np.uint8)
@@ -709,7 +713,10 @@ def join_group(frame, recs: list, log=print, whole: bool = False, lines_of: int 
             entry["dropped"].append({"pass": r["number"], "reason": str(e)})
             entry["passes"].append(info)
             continue
-        j.add(otherr, valid, fits, r["exposure"])
+        share = closer.share(ref, otherr, valid) if whole else None
+        j.add(otherr, valid, fits, r["exposure"], share)
+        if share is not None:
+            info["counts"] = round(float(share.mean()), 4)
         del otherr
         shifts = [rw[1] for rw in rows if rw[3] >= GOOD] or [0.0]
         info.update(used=True, blocks_matching=len(good), shift_lines=[float(min(shifts)), float(max(shifts))],
