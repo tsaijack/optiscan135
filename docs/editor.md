@@ -218,6 +218,8 @@ and their mean probability is at least `SURE`.
   and the drawing of them before 2026-12-22.
 - Moving and zooming the view does not end the one step back of Reset frame and Copy to all frames.
 - The keys of the cells, the zoom and the steps work in Edit only; in another window they changed it unseen.
+- Held `\` shows the frame without its corrections, as Reset frame would leave it (its turn and its place in the view stay),
+  and so does the picture pressed in the plain look (Space). A look only: no setting is changed (`setBefore`, 2026-12-24).
 - The shader is checked against `optiscan/picture/chain.py` in all three layouts (`/?check`, or `await selfCheck()`).
 
 ## Export
@@ -228,6 +230,8 @@ and their mean probability is at least `SURE`.
   as its place on the screen; a click loads the frame at full size and shows it pixel for pixel (without the
   detail settings, as every preview). `GET /api/export/preview?size=` (0: full size). The same frame in the same format
   made again (the window shown again) does not go soft first; a tick changes the line under the picture only.
+- An export never writes over an earlier one: with `frame-1.tif` in the folder the next is `frame-1-v2.tif`, then `-v3`
+  (`Exports.unused`, 2026-12-24).
 - The panel is three steps: the frames, the formats (each with its folder and options), Export.
 - **OptiSave** (TIFF): a frame is written no larger than its detail needs. `Scan.optisave` takes the frame's
   measured sharpness (`optiscan/picture/sharpness.py`, the sharper of the two axes), keeps 15 % above it, never
@@ -248,7 +252,11 @@ and their mean probability is at least `SURE`.
   frame, the marks and the view as they were (`dustShown`, asked by `tabs.js`); it opens a frame anew only when another
   one is chosen or this one is developed otherwise since, and loads anew only for another scan. Before, every visit
   fetched the developed frame again (12 MB, 2 s).
-- A repair goes on while another window is shown, and its bar is found again.
+- A repair goes on while another window is shown, and its bar is found again. Stop (in the place of Repair while it runs) ends
+  it after the piece in work: the frame stays as it was, and the pieces already made are kept for the next Repair.
+- The marks go with the film when a frame is cut anew, also into two frames or one (`Marks.follow` in `app/dust.py`). Those
+  outside every frame wait in marks.json and come back when a frame reaches them; the infrared picture is looked through only
+  where it was not before.
 - `infrared.raw` of a scan stays when frames are added to it without infrared. The lines of those frames are 65535, clear
   film: no marks come from them.
 

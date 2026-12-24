@@ -188,9 +188,9 @@ function draw() {
   if (!entry || !entry.tex || hidden()) return;
   const t0 = performance.now();
   const dpr = canvas.width / canvas.clientWidth;
-  const s = look(cur()), info = frameInfo(), scan = state.scan;
+  const s = look(shown()), info = frameInfo(), scan = state.scan;
   // another frame, turn, layout, view or step: the new picture comes over the one on the screen, not in its place at once
-  const scene = [scan.name, state.frame, s.rotation, state.layout, state.cells, state.plain, state.view, state.mode, state.step, state.range, state.preview, film].join();
+  const scene = [scan.name, state.frame, s.rotation, state.layout, state.cells, state.plain, state.view, state.mode, state.step, state.range, state.preview, film, !!state.before].join();
   if (scene !== state.scene) { if (state.scene) pass(FADE); state.scene = scene; }
   const [dw, dh] = displayed(info, s.rotation);
   geom = layout();
@@ -276,7 +276,7 @@ function updateStatus() {
     const where = state.range === "all" ? "" : ` in ${state.range}`;
     text = `→ ${sec.name}${where}: ${modeText(s, state.mode, state.range)} → ${modeText(sectorSettings(s, sec, state.step, state.range), state.mode, state.range)}`;
   }
-  text += ` · ${renderer.space === "p3" ? "display P3" : "sRGB"}${state.preview === "proof" ? ", sRGB proof" : ""}${state.plain ? " · Space: back to corrections" : ""}`;
+  text += ` · ${renderer.space === "p3" ? "display P3" : "sRGB"}${state.preview === "proof" ? ", sRGB proof" : ""}${state.before ? " · without corrections" : state.plain ? " · Space: back to corrections · press the picture: without corrections" : ""}`;
   if ($("status").textContent !== text) $("status").textContent = text;
 }
 
@@ -549,7 +549,7 @@ function buildControls() {
   };
   buildCanvasInput();
   buildKeys();
-  window.addEventListener("blur", () => { held = null; });
+  window.addEventListener("blur", () => { held = null; setBefore(false); });
   window.addEventListener("resize", () => {  // tabs.js sends it too, when a window of the editor is shown
     resize();
     if (hidden()) { state.scene = ""; return; }  // shown again: no fade from the picture of before
@@ -587,6 +587,7 @@ function buildKeys() {
   action("frame-prev", "Previous frame", "ArrowLeft", () => show(state.frame - 1), { repeat: true });
   STEPS.forEach((v, i) => action(`step-${v}`, `Step ${v} (held: only while held)`, `Digit${i + 1}`, here(() => stepKey(v, true)), { up: () => stepKey(v, false) }));
   action("plain", "Plain look, no cells", "Space", here(() => setPlain(!state.plain)));
+  action("before", "Without corrections (while held)", "Backslash", here(() => setBefore(true)), { up: () => setBefore(false) });
   action("fit", "Whole frame", "Digit0", here(() => setView("whole")));
   ZOOMS.forEach((z) => action(`zoom-${z * 100}`, `Zoom ${z * 100} %`, z === 1 ? "KeyZ" : "", here(() => setScale(z))));
   action("cells", "Cells on or off", "KeyC", here(click("#cells")));
@@ -698,9 +699,20 @@ function buildNavigator() {
   }, { passive: false });
 }
 
+// The frame in the middle without its corrections, as Reset frame would leave it, while the picture is pressed in the
+// plain look or the key is held: a look at what the corrections have done. Nothing of the settings is changed.
+const shown = () => (state.before ? clean({ patch: cur().patch, rotation: cur().rotation }) : cur());
+function setBefore(on) {
+  if (!!state.before === on) return;
+  state.before = on;
+  detailView.layout();  // the detail preview lies over the canvas: away while this is held
+  requestRedraw();
+}
+
 // Space: a plain look at the photo; back to exactly the previous state (the view, the cells, the patch are untouched)
 function setPlain(on) {
   state.plain = on;
+  state.before = false;
   state.hover = -1;
   canvas.style.cursor = "";
   updateUi();
@@ -736,8 +748,9 @@ function buildCanvasInput() {
     if (k !== state.hover) { state.hover = k; canvas.style.cursor = k >= 0 ? "pointer" : ""; requestRedraw(); }
   };
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || !geom || state.plain) return;
+    if (e.button !== 0 || !geom) return;
     canvas.setPointerCapture(e.pointerId);
+    if (state.plain) { setBefore(true); return; }  // held: the frame without its corrections
     down = { id: e.pointerId, x: e.offsetX, y: e.offsetY, lx: e.offsetX, ly: e.offsetY, moved: false };
   });
   canvas.addEventListener("pointermove", (e) => {
@@ -753,6 +766,7 @@ function buildCanvasInput() {
     moved();
   });
   canvas.addEventListener("pointerup", (e) => {
+    setBefore(false);
     if (!down || e.pointerId !== down.id) return;
     const moved = down.moved;
     down = null;
@@ -765,7 +779,8 @@ function buildCanvasInput() {
     state.settings[state.frame] = sectorSettings(cur(), sectors()[k], state.step, state.range);
     changed();
   });
-  canvas.addEventListener("pointercancel", () => { down = null; });
+  canvas.addEventListener("pointercancel", () => { down = null; setBefore(false); });
+  for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => setBefore(false));  // pressed on the detail preview
   canvas.addEventListener("pointerleave", () => { if (!down) hover(-1, -1); });
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
@@ -820,7 +835,7 @@ async function start() {
   buildControls();
   buildNavigator();
   renderer = createRenderer(canvas);
-  detailView = createDetail({ state, cur, geom: () => geom, canvas, frameInfo, moved });
+  detailView = createDetail({ state, cur, geom: () => geom, canvas, frameInfo, moved, before: setBefore });
   resize();
   await openScan();
 }

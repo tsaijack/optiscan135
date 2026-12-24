@@ -19,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import frames, framescan, meter, models, session  # noqa: E402
 from optiscan.picture import fill, wide  # noqa: E402
 import jsonfile  # noqa: E402  (app/jsonfile.py)
-from joins import (INFRARED_PART, across_window, anew, cut_windows, forward_preview, frames_text, infrared_across, infrared_along,  # noqa: E402
-                   infrared_parts, join_frames, join_infrared, join_passes, join_preview, made_at, model_of, own_fills, preview_place,
+from joins import (INFRARED_PART, across_window, anew, cut_windows, forward_preview, frames_text, infrared_parts, infrared_place,  # noqa: E402
+                   join_frames, join_infrared, join_passes, join_preview, made_at, model_of, own_fills, preview_place,
                    scale_for, station_model, straight_passes, table_level, told)
 from livepicture import (ALIGN_REACH, ALIGN_ROWS, FINE, FINE_PIXELS, FINE_WIDTH, STRIP_PIXELS, STRIP_WIDTH, film_columns,  # noqa: E402
                          fine_step, strip_step, thin)
@@ -366,8 +366,7 @@ def put_together(job: FramesJob, scans: Path) -> dict:
             chosen, placed = [{**f, "first_line": a} for f, a in zip(chosen, at)], True
         except (OSError, ValueError):
             part = None  # let go: it is rewritten or removed below. The frames stay where the arithmetic puts them
-    infrared_late = infrared_along(out, len(chosen), width, job.dpi, chosen, straight if placed else None)
-    infrared_across(out, len(chosen), width, infrared_late)
+    infrared_late = infrared_place(out, len(chosen), width, job.dpi, chosen, straight if placed else None)
     if job.half:  # each frame at 1800 dpi: its pairs of lines averaged, its place and window in those lines
         for n in range(1, len(chosen) + 1):
             wide.halve(out / f"part-{n}.raw", width)

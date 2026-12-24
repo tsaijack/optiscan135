@@ -426,30 +426,104 @@ def infrared_parts(out: Path, passes: list, width: int) -> None:
         one.tofile(out / (INFRARED_PART % p["frame"]))
 
 
+def infrared_by_dust(out: Path, count: int, width: int, dpi: int = frames.DPI, near: int | None = None, skip=(),
+                     chosen: list | None = None, seen=None) -> dict:
+    """The infrared parts of `out` laid on their colour parts by the dust both show (infrared.dust_place), along and across:
+    INFRARED_PART is rewritten. {frame: what was found} for those where it was sure; the others are left as they are.
+    `near`: only within NEIGHBOUR lines of being so late, which leaves less to be mistaken for the place.
+    Local addition: so is a frame with too little dust to be sure of (DOUBTFUL) that the holder's bars put elsewhere (BARS_OFF);
+    `chosen` with `seen`: infrared_along."""
+    found = {}
+    for n in range(1, count + 1):
+        if n in skip:
+            continue
+        try:
+            one = np.fromfile(out / (INFRARED_PART % n), dtype="<u2").reshape(-1, width)
+            part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+        except (OSError, ValueError):
+            continue
+        if near is None:
+            place = infrared.dust_place(one, part, frames.shift(dpi)[0])
+        else:
+            place = infrared.dust_place(infrared.moved_along(one, (near, 0.0)), part, frames.shift(dpi)[0], NEIGHBOUR)
+            if place:
+                place["late"] = (place["late"][0] + near, place["late"][1])
+        if place is None:
+            continue
+        laid = infrared.moved_across(infrared.moved_along(one, place["late"]), place["shifts"])
+        if place["sure"] < DOUBTFUL and any(abs(d) > BARS_OFF for _, d, _ in _bars_say(laid, part, n, width, dpi, chosen, seen)):
+            continue
+        anew(out / (INFRARED_PART % n), laid)
+        middle = round(place["late"][0] + place["late"][1] * len(one) / 2)
+        found[n] = {"shifts": place["shifts"], "late": middle, "drift": place["late"][1], "by": "dust", "sure": place["sure"]}
+    return found
+
+
+NEIGHBOUR = 40  # lines: how far the bars may put a frame from where the dust put the other frames of the run
+# Local addition: "sure" of infrared.dust_place was 13 and more on 50 frames of our 135i, and 3.9 to 5.6 on five of a film with some
+# 20 specks a frame, whose drift along the frame it told 15 lines wrong; the edges of the bars lay within 7.4 lines of the sure ones
+DOUBTFUL, BARS_OFF = 8.0, 10.0
+
+
+def infrared_place(out: Path, count: int, width: int, dpi: int = frames.DPI, chosen: list | None = None, seen=None) -> dict:
+    """Every infrared part of `out` laid on its colour part: by the dust where it is sure (or sure near
+    the place of the other frames of the run), else by the holder's bars
+    (infrared_along, infrared_across). A holder without bars gives those nothing or something wrong: next to frames laid
+    by their dust such a frame is laid as the middle one of them. Returns {frame: lines it still lies late by}, and keeps
+    what was done in infrared.json of `out`.
+
+    Local addition (Film-scanner): the edges of the bars, where they are seen (infrared_along), are believed whatever the
+    other frames say. Nothing of ours moves a frame that the dust has placed: tried on 55 stored frames, laying it by the
+    bars once more made it worse (2026-12-24). What is left there is found speck by speck when the infrared is read
+    (irmarks.look). `chosen` with `seen`: infrared_along."""
+    dust = infrared_by_dust(out, count, width, dpi, chosen=chosen, seen=seen)
+    if dust:
+        usual = round(float(np.median([d["late"] for d in dust.values()])))
+        dust.update(infrared_by_dust(out, count, width, dpi, near=usual, skip=set(dust), chosen=chosen, seen=seen))
+    edges = set()
+    late = infrared_along(out, count, width, dpi, chosen, seen, skip=dust, edges=edges)
+    if dust:
+        late = {n: d if n in edges or abs(d - usual) <= NEIGHBOUR else usual for n, d in late.items()}
+    laid = {**infrared_across(out, count, width, late), **dust}
+    if laid:
+        atomic.write(out / "infrared.json", json.dumps({"frames": {n: laid[n] for n in sorted(laid)}}, indent=1))
+    return {**late, **{n: 0 for n in dust}}
+
+
 INFRARED_BENT = 4.0  # lines the infrared may lie otherwise than it does as a whole, at an end or a side: what the dust finds by itself (irmarks.bend)
 
 
-def infrared_along(out: Path, count: int, width: int, dpi: int = frames.DPI, chosen: list | None = None, seen=None) -> dict:
+def _bars_say(one, part, n: int, width: int, dpi: int, chosen: list | None, seen) -> list:
+    """drift.infrared_nodes of frame `n` of the chosen ones. Local addition."""
+    if dpi != frames.DPI or width != frames.WIDTH:
+        return []
+    f = chosen[n - 1] if chosen and seen is not None else None
+    at = f["first_line"] - (f["cut"][0] - f["window"][0] if f.get("cut") else 0) if f else 0
+    return drift.infrared_nodes(one, part, green=frames.shift(dpi)[1], seen=seen if f else None, at=at)
+
+
+def infrared_along(out: Path, count: int, width: int, dpi: int = frames.DPI, chosen: list | None = None, seen=None, skip=(), edges: set | None = None) -> dict:
     """{frame: lines by which its infrared part lies after its colour part} for the frames of `out` that have both
     (infrared.along_shift: by the holder's bars; a pass the other way, or at another speed, lies a little off).
 
     Local addition (Film-scanner, 2026-12-24): by the edges of the bars themselves first (drift.infrared_nodes), which are found
     beside a negative too; where these say that the infrared lies turned, or is longer, by more than INFRARED_BENT, its part is
-    laid anew. `chosen` with `seen`: the frames as they were placed by that preview."""
+    laid anew. `chosen` with `seen`: the frames as they were placed by that preview. `edges` is given the frames these said it of."""
     late = {}
     for n in range(1, count + 1):
+        if n in skip:
+            continue
         try:
             one = np.memmap(out / (INFRARED_PART % n), dtype="<u2", mode="r").reshape(-1, width)
             part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
         except (OSError, ValueError):
             continue
-        nodes, f = [], chosen[n - 1] if chosen and seen is not None else None
-        if dpi == frames.DPI and width == frames.WIDTH:
-            at = f["first_line"] - (f["cut"][0] - f["window"][0] if f.get("cut") else 0) if f else 0
-            nodes = drift.infrared_nodes(one, part, green=frames.shift(dpi)[1], seen=seen if f else None, at=at)
+        nodes = _bars_say(one, part, n, width, dpi, chosen, seen)
         if not nodes:
             late[n] = infrared.along_shift(one, part, green=frames.shift(dpi)[1])
             continue
+        if edges is not None:
+            edges.add(n)
         late[n] = round(sum(d for _, d, _ in nodes) / len(nodes))
         if max(abs(d - late[n]) + abs(turn) * drift.SIDE for _, d, turn in nodes) > INFRARED_BENT:
             laid = drift.infrared_laid(one, nodes, late[n])
@@ -469,7 +543,9 @@ def infrared_across(out: Path, count: int, width: int, late: dict) -> dict:
             part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
         except (OSError, ValueError):
             continue
-        d = late.get(n, 0)
+        if n not in late:
+            continue
+        d = late[n]
         a, b = max(0, -d), min(len(part), len(one) - d)
         if b - a < 64:
             continue
@@ -493,11 +569,10 @@ def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int =
     parts = {n: out / (INFRARED_PART % n) for n in range(1, len(at) + 1) if (out / (INFRARED_PART % n)).exists()}
     whole, size = session.pass_lines(dpi), width * 2
     before = base / infrared.FILE if base is not None else None
-    if before is not None and before.exists() and before.stat().st_size == whole * size:
-        copy(before, out / infrared.FILE)
-    elif not parts:
+    there = before is not None and before.exists() and before.stat().st_size == whole * size
+    if not there and not parts:
         return False
-    with open(out / infrared.FILE, "r+b" if (out / infrared.FILE).exists() else "wb") as dst:
+    with atomic.changing(before, out / infrared.FILE, copy) if there else atomic.writing(out / infrared.FILE) as dst:
         dst.truncate(whole * size)
         for n, first in enumerate(at, 1):
             one = np.fromfile(parts[n], dtype="<u2").reshape(-1, width) if n in parts else np.zeros((0, width), "<u2")
@@ -508,8 +583,8 @@ def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int =
             if hi > lo:
                 dst.seek((first + lo) * size)
                 dst.write(block[lo:hi].tobytes())
-            if n in parts:
-                atomic.remove(parts[n])
+    for path in parts.values():
+        atomic.remove(path)
     return True
 
 
@@ -807,9 +882,8 @@ def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = 
     off too. `windows` (of every frame of the holder) go to cut.json. Returns the lines each frame came late by."""
     size, whole = width * 6, session.pass_lines(dpi)
     before = np.memmap(base / "pass.raw", dtype="<u2", mode="r").reshape(whole, width, 3)
-    copy(base / "pass.raw", out / "pass.raw")
     late = []
-    with open(out / "pass.raw", "r+b") as dst:
+    with atomic.changing(base / "pass.raw", out / "pass.raw", copy) as dst:
         for n, f in enumerate(chosen, 1):
             part = np.fromfile(out / f"part-{n}.raw", dtype="<u2").reshape(-1, width, 3)
             late.append(0 if placed else late_lines(part, before, f["first_line"]))

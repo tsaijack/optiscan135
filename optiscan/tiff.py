@@ -14,6 +14,9 @@ def header(width: int, height: int, dpi: int, dpi_down: int | None = None, icc: 
     """Everything before the pixel data: little-endian, one strip. `dpi_down`
     is the resolution down the picture where it differs from the one across.
     `icc` is an ICC profile to embed (tag 34675); without it the header is as it always was."""
+    if width * height * 6 > MOST - (1 << 20):
+        raise ValueError(f"a TIFF holds 4 GB at the most, and {width} x {height} pixels are {width * height * 6 / 1e9:.1f} GB: "
+                         "export the frames one by one, or at 3600 dpi")
     tags = [  # (tag, type, count, value or None for "stored after the directory")
         (256, _LONG, 1, width),
         (257, _LONG, 1, height),
@@ -43,6 +46,9 @@ def header(width: int, height: int, dpi: int, dpi_down: int | None = None, icc: 
         packed = struct.pack("<H", value) + b"\x00\x00" if kind == _SHORT and count == 1 else struct.pack("<L", value)
         out += struct.pack("<HHL", tag, kind, count) + packed
     return out + struct.pack("<L", 0) + extra
+
+
+MOST = 0xFFFFFFFF  # bytes: the offsets of a TIFF have 32 bits
 
 
 def write(path, width: int, height: int, rows, dpi: int, dpi_down: int | None = None, icc: bytes | None = None) -> None:

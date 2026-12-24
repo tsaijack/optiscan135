@@ -124,7 +124,7 @@
       <h2>Repair</h2>
       <div class="row"><button id="repair" class="big" title="Replace everything marked in this frame; then the repaired pieces are shown to check">Repair this frame</button>
         <button id="repair-all" class="big" title="Repair every frame of the scan, one after the other. Frames that are repaired as they are marked now are passed over. Only what is marked is repaired: the infrared is not read by it">Repair all</button></div>
-      <div class="row" id="stop-row" hidden><button id="stop" class="big" title="End the repair in a few seconds. The frame it is at stays as it was before; the frames already repaired are kept">Stop</button></div>
+      <div class="row" id="stop-row" hidden><button id="stop" class="big" title="End the repair in a few seconds. The frame it is at stays as it was before, and its next repair goes on from the pieces already made; the frames already repaired are kept">Stop</button></div>
       <div id="bar" hidden><i></i></div>
       <div id="repair-note" class="text note"></div>
       <div id="all-note" class="text note"></div>
@@ -490,7 +490,7 @@ async function follow(check) { if (following) return; following = true;
   clearInterval(clock); following = false; const end = job, n = end.frame;  // another may be started while this one is shown
   if (end.what == 'read' && !end.batch) { await told(); if (end.error) note = 'The infrared picture could not be read: ' + end.error; else if (frame == n) await showRead().catch(() => {}); }
   if (end.what != 'repair') { draw(); return; }
-  if (end.error || end.stopped) { mended = []; mendedOf = 0; if (end.error) note = 'The repair failed: ' + end.error; else if (!end.batch) note = `Stopped: frame ${lab(n)} is as it was before.`; draw(); return; }
+  if (end.error || end.stopped) { mended = []; mendedOf = 0; if (end.error) note = 'The repair failed: ' + end.error; else if (!end.batch) note = `Stopped: frame ${lab(n)} is as it was before. Repair goes on from the pieces already made.`; draw(); return; }
   if (end.batch) { mended = []; mendedOf = 0; draw(); return; }
   await told();
   if (frame != n) return;  // another frame was opened meanwhile: the opening of this one shows the repair

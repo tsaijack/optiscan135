@@ -60,6 +60,15 @@ AT_WORK: list = []  # the folders of the scans being exported, whichever is open
 
 
 class Exports:
+    @staticmethod
+    def unused(path: Path) -> Path:
+        """`path`, or with "-v2", "-v3"... before its ending when such a file is there: an export never writes over the one before."""
+        k, free = 1, path
+        while free.exists():
+            k += 1
+            free = path.with_name(f"{path.stem}-v{k}{path.suffix}")
+        return free
+
     def optisave(self, n: int) -> dict:
         """How large OptiSave writes frame n: {"scale" (1: at full size), "dpi" (of the file), "detail_dpi" (what the
         sharper axis of the frame holds, None when not measured), "why"}. A frame whose sharpness could not be measured,
@@ -148,7 +157,7 @@ class Exports:
                     s = self.look(self.settings(n))  # read once: an edit made while the frame is written does not part the picture from its key
                     label = self.labels[n - 1] if n <= len(self.labels) else n  # the number on the film
                     window = self.windows[n - 1]
-                    path = {id(j): j["folder"] / f"{j['stem']}-{label}.{j['ext']}" for j in jobs}
+                    path = {id(j): self.unused(j["folder"] / f"{j['stem']}-{label}.{j['ext']}") for j in jobs}
 
                     def done(job, p):
                         job["out"]["files"].append(str(p.relative_to(self.dir)) if p.is_relative_to(self.dir) else str(p))
@@ -165,10 +174,10 @@ class Exports:
                                        max(1, round(pitch * min(1.0, scale))), None, develop.tiff_profile(job["space"]))
                             saved(job, scale, (width, height))
                         elif fmt == "jpeg":
-                            develop.save_jpeg(develop.to_8bit(words), p, 95)
+                            develop.save_jpeg(develop.to_8bit(words), p, 95, pitch, self.scanner_name())
                         else:
                             o = job["options"]
-                            develop.save_jpeg(develop.instagram_image(words, o.get("border", "white"), o.get("fit"), o.get("margin", 0), o.get("margin_colour", "white")), p, 92)
+                            develop.save_jpeg(develop.instagram_image(words, o.get("border", "white"), o.get("fit"), o.get("margin", 0), o.get("margin_colour", "white")), p, 92, scanner=self.scanner_name())
                         done(job, p)
 
                     def saved(job, scale, size):
@@ -254,7 +263,11 @@ class Exports:
                            default=lambda v: v.tolist() if hasattr(v, "tolist") else str(v))
         height, width = words.shape[:2]
         dng.write(path, width, height, (row.tobytes() for row in words), develop.pitch_dpi(self.dpi, data.shape[1]), preview, notes,
-                  self.model.name.removesuffix(" Ai"))  # an 8200i Ai and an SE answer alike
+                  self.scanner_name())
+
+    def scanner_name(self) -> str:
+        """The scanner a file names as the one that made it: an 8200i Ai and an SE answer alike."""
+        return self.model.name.removesuffix(" Ai")
 
     def export_progress(self) -> dict:
         """export_state for the page, with the time: "started" (epoch s), "elapsed", "file" (being written), "part"

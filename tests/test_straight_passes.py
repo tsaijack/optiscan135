@@ -423,6 +423,27 @@ class InfraredByTheBars(unittest.TestCase):
         self.assertEqual([round(late / 5) for _, late, _ in nodes], [4, 8])
 
 
+@unittest.skipIf(cv2 is None, "cv2 is not installed")
+class DustAndBars(unittest.TestCase):
+    """joins.infrared_place: upstream's place by the dust, and what our edges of the bars say beside it."""
+
+    def test_the_bars_stand_against_dust_that_is_not_sure_and_against_the_other_frames(self):
+        part = InfraredByTheBars().part
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t)
+            for n in (1, 2, 3):  # the infrared comes 50 lines late in every one of them
+                np.repeat(part()[:, :, None], 3, 2).astype("<u2").tofile(out / f"part-{n}.raw")
+                np.roll((18 * part()).astype("<u2"), 50, axis=0).tofile(out / (joins.INFRARED_PART % n))
+            said = [{"late": (120.0, 0.0), "shifts": ((880.0, 0.0), (4300.0, 0.0)), "sure": sure} for sure in (30.0, 4.0)]
+            with mock.patch.object(joins.infrared, "dust_place", new=lambda *_: said.pop(0) if said else None):  # a Mock would hold the files open
+                late = joins.infrared_place(out, 3, WIDTH)
+            kept = json.loads((out / "infrared.json").read_text())["frames"]
+        self.assertEqual((late[1], kept["1"]["by"]), (0, "dust"))  # sure: laid, and nothing of ours moves it again
+        for n in (2, 3):  # not sure and 70 lines off the bars; none, and the other frame lies 70 lines elsewhere
+            self.assertNotIn("by", kept[str(n)])
+            self.assertLess(abs(late[n] - 50 - frames.shift(3600)[1]), 2)  # the green of a scan is stored that many lines later
+
+
 class Places(unittest.TestCase):
     """tools/merge.py: where a pass lies on the reference."""
 

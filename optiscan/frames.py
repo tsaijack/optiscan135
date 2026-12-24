@@ -154,12 +154,13 @@ def film_place(samples, dpi: int = DPI, width: int = WIDTH, film: tuple | None =
     return _edges(level, *film, PLACE_PIXELS)
 
 
-def find_windows(samples, dpi: int = DPI, width: int = WIDTH, film: tuple | None = None) -> list[tuple[int, int, int, int]]:
+def find_windows(samples, dpi: int = DPI, width: int = WIDTH, film: tuple | None = None, off: int = 0) -> list[tuple[int, int, int, int]]:
     """(first line, line after the last, first pixel, pixel after the last) of
     each window that lies within the data, lines counted after the colour shift.
     `film`: the pixels between which the film lies in the holder of the model
     that made the pass (models.Profile.across), looked for around there
-    (film_place); the 135's when not said."""
+    (film_place); the 135's when not said. `off`: lines by which the holder is
+    seen to lie after its usual place (framefind.off_along)."""
     lines = line_count(samples, width)
     k = _across(width)
     a, b = (v * k for v in film_place(samples, dpi, width, film))
@@ -172,7 +173,7 @@ def find_windows(samples, dpi: int = DPI, width: int = WIDTH, film: tuple | None
         return sum(part) / len(part)
 
     found = []
-    for first, last in _windows(dpi):
+    for first, last in ((max(0, v + off), w + off) for v, w in _windows(dpi)):
         if last + reach + lag[0] >= lines:
             break
         x0, x1 = _edges(along, first, last, reach)

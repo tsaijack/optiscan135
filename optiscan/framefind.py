@@ -434,6 +434,21 @@ def _is_grid(found: Finding, known: list, dpi: int) -> bool:
     return all(any(abs(w[0] - f.first) <= near and abs(w[1] - f.last) <= near for w in known) for f in found.frames)
 
 
+def off_along(found: Finding, dpi: int) -> int:
+    """Lines by which the holder lies after its usual place along the film, by the edges `found`, where that is farther
+    than frames.find_windows looks for an edge (SEARCH_LINES, 0.85 mm): it kept the usual lines then, though the finder
+    had seen the true ones (issue 29). 0 where it finds them by itself, and where the frames do not agree."""
+    usual = frames._windows(dpi)
+    off = [min((a - w[i] for w in usual), key=abs) for f in found.frames for i, a, edge in ((0, f.first, f.start), (1, f.last, f.end)) if edge == "holder"]
+    if len(off) < 2:
+        return 0
+    middle = sorted(off)[len(off) // 2]
+    close = 0.4 * dpi / 25.4
+    if abs(middle) <= 0.9 * frames.SEARCH_LINES * dpi / frames.DPI or sum(abs(v - middle) <= close for v in off) < 0.75 * len(off):
+        return 0
+    return middle
+
+
 def frame_windows(samples, dpi: int = frames.DPI, width: int = frames.WIDTH, holder: str = "auto",
                   negative: bool = True) -> tuple:
     """(windows, about) of the pass `samples`: the windows (first line, line after the last, first pixel, pixel after
@@ -464,8 +479,11 @@ def frame_windows(samples, dpi: int = frames.DPI, width: int = frames.WIDTH, hol
         return grid(known(), "grid", True, [f"the frame finder failed ({type(e).__name__}: {e})"])
     if found.fallback or not found.frames:
         return grid(known(), "grid", True, list(found.notes))
-    windows = known()
+    windows, along = known(), 0
     if holder == "auto" and _is_grid(found, windows, dpi):
+        along = off_along(found, dpi)
+        if along:
+            windows = frames.find_windows(samples, dpi, width, off=along)
         out, near = windows, GRID_NEAR * dpi / 25.4
         seen = lambda w: next((f for f in found.frames if abs(w[0] - f.first) <= near and abs(w[1] - f.last) <= near), None)  # noqa: E731
         marks = [{"start": f.start, "end": f.end, "confidence": f.confidence} if f else {"start": "grid", "end": "grid", "confidence": 0.3}
@@ -473,5 +491,5 @@ def frame_windows(samples, dpi: int = frames.DPI, width: int = frames.WIDTH, hol
     else:
         out = found.windows()
         marks = [{"start": f.start, "end": f.end, "confidence": f.confidence} for f in found.frames]
-    return out, {"holder": found.holder, "chosen": holder, "fallback": False, "grid": out is windows, "holes": found.holes,
+    return out, {"holder": found.holder, "chosen": holder, "fallback": False, "grid": out is windows, **({"along": along} if along else {}), "holes": found.holes,
                  "confidence": found.holder_confidence, "notes": list(found.notes), "frames": marks}

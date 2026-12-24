@@ -212,8 +212,8 @@ class Served(Bed):
             self.assertEqual(img.format, "JPEG")
             self.assertLessEqual(max(img.size), 720)
             opts = exports.export_options({k: v for k, v in (p.split("=") for p in query.split("&") if p)})
-            self.scan.export([1], "instagram", opts["border"], None, opts["fit"], opts["margin"], opts["margin_colour"])
-            with Image.open(self.folder / "export" / "instagram" / "frame-1.jpg") as real:
+            file, = self.scan.export([1], "instagram", opts["border"], None, opts["fit"], opts["margin"], opts["margin_colour"])
+            with Image.open(self.folder / file) as real:
                 self.assertAlmostEqual(img.size[0] / img.size[1], real.size[0] / real.size[1], delta=0.02, msg=query)
             self.assertNotIn("X-Dust", headers)
         status, body, _ = self.call("/api/export/preview?frame=1&format=jpeg")

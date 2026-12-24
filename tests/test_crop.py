@@ -40,6 +40,24 @@ class Tighten(unittest.TestCase):
     def test_a_picture_that_fills_the_window_loses_only_the_shadow_of_the_holder(self):
         self.assertEqual(self.cut(a_pass()), ([crop.SHADOW] * 4, True))
 
+    def test_a_wide_shadow_of_the_holder_is_taken_off_whole(self):
+        """On an 8200i it is 24 to 28 lines at one end, and what was left of it was a white line (issue 15)."""
+        data = a_pass().astype(np.float32)
+        for c in range(3):
+            end = WINDOW[1] + LAG[c]
+            data[end - 28 : end, :, c] *= np.linspace(0.85, 0.05, 28)[:, None]
+        taken, found = self.cut(data.astype("<u2"))
+        self.assertTrue(found)
+        self.assertAlmostEqual(taken[1], 30, delta=3)
+        self.assertEqual(taken[0], crop.SHADOW)
+
+    def test_a_dark_edge_of_the_picture_is_no_shadow(self):
+        data = a_pass().astype(np.float32)
+        for c in range(3):
+            end = WINDOW[1] + LAG[c]
+            data[end - 200 : end, :, c] *= 0.2   # a dark foreground that goes on farther than any shadow
+        self.assertEqual(self.cut(data.astype("<u2"))[0][1], crop.SHADOW)
+
     def test_a_sliver_of_the_gap_at_either_end(self):
         taken, found = self.cut(a_pass(gap_at_start=48, gap_at_end=30))
         self.assertTrue(found)
