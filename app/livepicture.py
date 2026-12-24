@@ -70,6 +70,15 @@ def film_rows(dpi: int, first_row: int, count: int, k: int, found=None) -> np.nd
     return inside
 
 
+def shown_until(passes: list, p: dict) -> int | None:
+    """The line of the scan from which the stretch of a pass of a frame is a later frame's too, or None when it meets no
+    other. Such lines are shown from the later frame's passes, whichever ran last, as joins.join_frames writes them: the
+    pictures of two passes may lie lines apart. Local addition (2026-12-24): only the last frame of a strip by passes
+    forward (framescan.from_where, `forward_last`) has a stretch that reaches into the one before; others meet half way."""
+    return min((q["at_line"] for q in passes if q["frame"] > p["frame"] and q["pass_of_frame"] == 0 and not q.get("crossing")
+                and p["at_line"] <= q["at_line"] < p["at_line"] + p["lines"]), default=None)
+
+
 ALIGN_ROWS = 60  # fine rows of a later pass of a frame (600 lines at 3600 dpi) held to find where it lies against the first
 ALIGN_REACH = 360  # lines at 3600 dpi either way within which it is looked for
 
@@ -117,6 +126,8 @@ class LivePicture:
         self._only = None  # (colours shown, factor) of a later pass of a frame while it runs: see _scan_frames
         self._align = None  # a later pass of a frame while its place against the first is found: see _over
         self._base = []  # the fine rows as the first pass of the frame left them (a later pass is placed on them)
+        self._until = None  # (frame, coarse row, fine row): the pass under way is not shown from there on (shown_until)
+        self._behind: dict = {}  # frame -> {fine row: what its first pass has there, not shown}: its later passes are placed on it
         self._shift_lines = 0  # lines by which the running pass lies off its planned place in the live picture
         self._back = None  # (first line, lines) of the strip a backward pass covers while it runs: its lines count down
         self._line_bytes = session.LINE_BYTES
@@ -193,7 +204,8 @@ class LivePicture:
         (the crop is worth asking for again). A frames job at sensor speed 1 while it runs (raw_lines has nothing of
         it): the first pass of each frame from frame-N-sensor.raw as the driver flushes it, the two rows brought
         together and averaged as optiscan/picture/wide.py does after the run, with the levels of the still lines when
-        they are on the disk (`levels_in`; else the samples as the sensor gave them). Of the region, the longest run
+        they are on the disk (`levels_in`; else the samples as the sensor gave them). Lines in the stretches of two frames
+        are the later frame's (shown_until). Of the region, the longest run
         of lines without a line still to come is given: a backward pass fills a region from its far side."""
         with self._lock:
             raw = self._raw
@@ -212,8 +224,10 @@ class LivePicture:
                 continue
             lo, end, n = p["at_line"], p["at_line"] + p["lines"], min(got[number], p["lines"])
             a, b = (end - n, end) if p.get("reverse") else (lo, lo + n)  # a backward pass: its first line is the last of its region
-            mine = (index >= a) & (index < b)
-            coming |= (index >= lo) & (index < end) & ~mine
+            until = shown_until(raw["passes"], p)
+            own = (index >= lo) & (index < (end if until is None else until))
+            mine = own & (index >= a) & (index < b)
+            coming |= own & ~mine
             if mine.any():
                 here |= mine
                 parts.append((number, p, n, mine))
@@ -386,7 +400,8 @@ class LivePicture:
                 align["rows"] += len(fine)
                 if align["rows"] < align["need"]:
                     return
-                align["shift"] = place_shift(align, self._base)
+                behind = self._behind.get(self._until[0]) if self._until else None
+                align["shift"] = place_shift(align, [behind.get(n, row) for n, row in enumerate(self._base)] if behind else self._base)
                 self._shift_lines = align["shift"] * align["kf"]
                 held = align.pop("held")
             else:
@@ -404,7 +419,8 @@ class LivePicture:
                 self._put(fine_at, fine, rows_at, rows)
 
     def _put(self, fine_at: list, fine: list, rows_at: list, rows: list) -> None:
-        """Rows of a later pass of a frame in their places of the fine and the coarse picture (strip_changes tells the page)."""
+        """Rows of a later pass of a frame in their places of the fine and the coarse picture (strip_changes tells the page);
+        those in the stretch of a later frame are not shown (shown_until)."""
         only = self._only
 
         def shown(row: np.ndarray, was: np.ndarray) -> np.ndarray:
@@ -420,6 +436,14 @@ class LivePicture:
             return out
 
         with self._lock:
+            if self._until:
+                frame, *ends = self._until
+                behind = self._behind.setdefault(frame, {})
+                for n, row in zip(fine_at, fine):
+                    if n >= ends[1]:
+                        behind.setdefault(n, row)  # the first pass's stay
+                # the numbers go up, so what is left out are the last rows, and zip below leaves out theirs
+                rows_at, fine_at = [n for n in rows_at if n < ends[0]], [n for n in fine_at if n < ends[1]]
             revision, rewrote = self._revision + 1, False
             for kind, now, numbers, made in (("coarse", self._rows, rows_at, rows), ("fine", self._fine, fine_at, fine)):
                 put = [(n, shown(row, now[n])) for n, row in zip(numbers, made) if 0 <= n < len(now)]
