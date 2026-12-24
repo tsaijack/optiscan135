@@ -22,7 +22,7 @@ nothing changes. **Another way to measure is one more entry in `rollstart.METHOD
 `develop` and `gl.js` too. The page asks for `DEFAULT_METHOD`; it has no choice of method yet.
 
 The frames of all strips are put together as they are: a scan's samples are reckoned back to one exposure already (base of the same film at exposure 3.1 to 8 and in its
-preview at 1.5: within 3 %). Bringing each strip to its own base first was tried and left out: a strip without a clear place reads its base up to 0.35 of density wrong.
+preview at 1 to 1.5: within 4 %). Bringing each strip to its own base first was tried and left out: a strip without a clear place reads its base up to 0.35 of density wrong.
 
 ## Undo
 One step back for the roll: the last of Measure, "Change n corrected too", Roll for a strip and for one frame. It is kept in the files, so it works after the program was started
