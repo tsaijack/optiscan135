@@ -60,6 +60,8 @@ AT_WORK: list = []  # the folders of the scans being exported, whichever is open
 
 
 class Exports:
+    export_halt = False  # Stop was pressed (export_stop); local addition
+
     @staticmethod
     def unused(path: Path) -> Path:
         """`path`, or with "-v2", "-v3"... before its ending when such a file is there: an export never writes over the one before."""
@@ -154,6 +156,8 @@ class Exports:
             def work(samples, data):
                 pitch = develop.pitch_dpi(self.dpi, data.shape[1])
                 for i, n in enumerate(numbers, 1):
+                    if self.export_halt:  # Stop of the page: the files of the frames before are whole and stay; local addition
+                        break
                     s = self.look(self.settings(n))  # read once: an edit made while the frame is written does not part the picture from its key
                     label = self.labels[n - 1] if n <= len(self.labels) else n  # the number on the film
                     window = self.windows[n - 1]
@@ -235,9 +239,15 @@ class Exports:
                 self.export_dust[kind] = list(first.values())
             return [j["out"] for j in jobs]
         finally:
-            self.export_state = {"running": False}
+            self.export_state, self.export_halt = {"running": False}, False
             AT_WORK.remove(self.dir)
             self.export_lock.release()
+
+    def export_stop(self) -> bool:
+        """Stop: the running export ends after the frame in work. False when there is none. Local addition."""
+        if self.export_state.get("running"):
+            self.export_halt = True
+        return self.export_halt
 
     def _to_mend(self, n: int, s: dict) -> bool:
         """Whether the dust repair of frame n is still to be made (no patch kept for the frame as it is now)."""

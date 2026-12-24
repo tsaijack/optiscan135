@@ -1,12 +1,14 @@
 // The Rolls window: the rolls in work, each a page of a negative binder with its strips one under the other, and the strips in no
 // roll; at the right what is chosen, as a contact sheet. Local addition (Film-scanner, 2026-12-24), not upstream: the window, its
 // menus and the choice "New strips go to" of the Scan window are made here; the server's part is app/rolls.py, what is asked before a strip goes is in strips.js.
-//   Choosing only marks. What is chosen is what Cut, Edit, Dust and Export work on: the strip is opened when one of them is
-// entered (window.optiscanEnter, asked by tabs.js), or when a view here needs it open.
+//   Choosing only marks. What is chosen is what Cut, Edit, Dust and Export work on: a strip alone, or a roll, all of whose frames
+// they then show in one row (manystrips.js). It is opened when one of them is entered (window.optiscanEnter, asked by tabs.js), or when
+// a view here needs it open.
 //   The views at the right: Sheet, the frames small, made by the server from the cache of a strip that need not be open; Frame, the
 // view of the Cut window (cutview.js) with the filmstrip under it; Negative, the view of the Scan window (scanview.js) with its column.
 import { pref, setPref } from "./prefs.js";
 import { LOUPE, MAGS, loupeSpot, loupeStepper, loupeSwitch } from "./viewbar.js";
+import { setRow } from "./manystrips.js";
 import { askClear, askClearAll, askDelete, askPreviews, frames as framesOf, page, straighten } from "./strips.js";
 
 const $ = (id) => document.getElementById(id), app = $("app");
@@ -27,16 +29,15 @@ let chosen = { strip: null, roll: null, of: {}, at: null };
 try { chosen = { ...chosen, ...JSON.parse(sessionStorage.getItem(KEPT)) }; } catch (e) { /* as at the first start */ }
 const keep = () => { chosen.at = open; try { sessionStorage.setItem(KEPT, JSON.stringify(chosen)); } catch (e) { /* only a convenience */ } };
 const marked = new Set();  // several strips, to move together
-let naming = null, view = "sheet", opening = null;
+let naming = null, view = "sheet";
 
 const rollOf = (name) => rolls.find((r) => r.strips.includes(name)) || null;
 const rollNow = () => rolls.find((r) => r.id === chosen.roll) || null;
 const there = (r) => r.strips.filter((n) => rows.has(n));
 const when = (name) => (rows.get(name)?.label || name).split(" · ")[0].replace(/ (\d{4}) (?=\d\d:)/, (_, y) => (+y === new Date().getFullYear() ? " " : ` ${y} `));
 
-/** What Cut, Edit, Dust and Export work on: {roll, strip}. They work on one strip at a time (the server has one scan open), so of a
-    roll it is the strip chosen last. THE WHOLE ROLL GOES HERE: once several strips can be open, this gives all of `there(roll)`,
-    and `optiscanEnter` below opens them. */
+/** What Cut, Edit, Dust and Export work on: {roll, strip}. Of a roll they show the frames of all its strips (`row`), and `strip` is
+    the one whose frame is chosen: the one worked on last. */
 function worksOn() {
   const roll = rollNow();
   if (!roll) return { roll: null, strip: rows.has(chosen.strip) ? chosen.strip : null };
@@ -50,6 +51,27 @@ function choose({ strip = null, roll = null }) {
   view = "sheet";
   mark(); right();
 }
+
+/** The windows have the frames of the roll chosen in one row, or of no roll. On this page that waits until a window or a view with the
+    row is entered (`now`): choosing only marks. Where the frames are worked on, the strip shown there is never exchanged by it. */
+function row(now = !app.classList.contains("tab-rolls") || view === "frame") {
+  if (!now || !loaded) return;
+  const { roll } = worksOn();
+  setRow(roll ? roll.strips : [], roll?.name);
+}
+const working = () => !["tab-rolls", "tab-scan"].some((c) => app.classList.contains(c));  // Cut, Edit, Dust or Export is shown
+/** The page shows the strip `name` now (null: none). */
+function shows(name) {
+  if (name === open) return false;
+  open = name;
+  const r = open && rollOf(open);
+  if (r) chosen.of[r.id] = open;
+  // the next strip of the roll is on its way through the scanner: the roll stays chosen, and is worked on meanwhile
+  if (!(rollNow() && (!open || rows.get(open)?.preview)) && (!r || chosen.roll !== r.id)) Object.assign(chosen, { strip: open, roll: null });
+  keep();
+  return true;
+}
+const shownStrip = (told) => (rows.has(optiscanStrip.id) ? optiscanStrip.id : told);  // the page may have gone on to another since the server was asked
 
 async function ask(path, body) {  // the answer of the server, or null and its words on the page
   try {
@@ -65,16 +87,11 @@ async function load() {
   const got = await ask("");
   if (!got) return;
   clearTimeout(again);
-  const was = open;
-  ({ rolls, strips, open } = got);
+  ({ rolls, strips } = got);
   scans = got.folder;
   rows = new Map(strips.map((s) => [s.name, s]));
-  if (!loaded ? chosen.at !== open : was !== open) {  // opened by another window (a scan just made), or put away by New strip
-    const r = open && rollOf(open);
-    if (r) chosen.of[r.id] = open;
-    if (!r || chosen.roll !== r.id) Object.assign(chosen, { strip: open, roll: null });
-    keep();
-  }
+  if (!loaded) open = chosen.at;
+  shows(shownStrip(got.open));  // another one: opened by another window (a scan just made), or put away by New strip
   loaded = true;
   const now = rows.get(open);
   if (now && !now.picture) again = setTimeout(load, 1500);  // its small picture is still being made
@@ -88,18 +105,17 @@ async function changed(what, body) {
 const move = async (names, roll, before = null) => { marked.clear(); await changed("move", { strips: names, roll, before }); };
 
 // ---------- a strip opened, in place: the page stays as it is and takes the frames of it ----------
-async function openStrip(name, frame = 1) {
-  while (opening) await opening;
-  if (open === name) return true;
-  opening = (async () => {
-    // strip.js: what was changed on the strip shown is with the server first, or that strip stays; then this one takes its place
-    if (await optiscanStrip.swap(name, frame)) { open = name; keep(); return true; }
+async function openStrip(name, frame = 1, aside = false) {
+  if (open === name && !optiscanStrip.busy && window.optiscanShows?.() === name) return true;
+  // strip.js: what was changed on the strip shown is with the server first, or that strip stays; then this one takes its place
+  const ok = await optiscanStrip.swap(name, frame, aside);
+  if (ok === null) return false;  // another was asked for since: that one is told of there
+  if (!ok) {
     say(optiscanStrip.why || "Could not open that strip", true);
-    return false;
-  })();
-  const ok = await opening;
-  opening = null;
-  if (!ok && rows.has(open)) choose({ strip: open });  // the windows still work on that one, and the bar at the top says so
+    const { roll } = worksOn();  // the windows still work on that one, and the bar at the top says so
+    if (roll?.strips.includes(open)) { chosen.of[roll.id] = open; keep(); mark(); } else if (rows.has(open)) choose({ strip: open });
+    row();
+  }
   window.dispatchEvent(new Event("optiscan:strip"));
   return ok;
 }
@@ -111,10 +127,17 @@ async function ready() {  // the scan open can be worked on
     await new Promise((r) => setTimeout(r, 200));
   }
 }
+let inExport = sessionStorage.getItem("optiscan-tab") === "export";  // it works on no strip of a roll more than on another
 window.optiscanEnter = async (tab) => {
+  inExport = tab === "export";
+  if (!loaded) await first;
+  mark();
+  await optiscanStrip.settling;  // the frame clicked last is the one the next window begins with
   if (tab === "rolls") { await window.optiscanSave?.(); load(); return; }  // with the colours as they are now
-  const { strip } = worksOn();
-  if (tab !== "scan" && strip && strip !== open) await openStrip(strip);
+  if (tab === "scan") return;
+  const { roll, strip } = worksOn();
+  row(true);
+  if (strip && strip !== open) await openStrip(strip, 1, !!roll);
 };
 window.optiscanAway = () => rolls.length > 0 && !app.classList.contains("tab-scan");  // scanner.js: a finished scan waits, and takes nobody off the window he works in
 
@@ -186,7 +209,10 @@ const framesIn = (r) => there(r).reduce((sum, n) => sum + (rows.get(n).places.le
 
 function draw() {
   for (const n of [...marked]) if (!rows.has(n)) marked.delete(n);
-  if (chosen.roll && !rollNow()) { chosen.roll = null; keep(); }
+  if (chosen.roll && (!rollNow() || (working() && rows.has(open) && !rows.get(open).preview && !rollNow().strips.includes(open)))) {  // undone, or the strip that is worked on was taken out of it
+    Object.assign(chosen, { strip: rows.has(open) ? open : null, roll: null });
+    keep();
+  }
   if (chosen.strip && !rows.has(chosen.strip)) { chosen.strip = null; keep(); }
   binder.replaceChildren(...rolls.map((r) => {
     const name = naming === r.id ? nameField(r) : make("strong", "", { textContent: r.name, title: "Click to choose the roll, click again to change its name" });
@@ -204,7 +230,7 @@ function draw() {
   const field = binder.querySelector("input");
   if (field && document.activeElement !== field) { field.focus(); field.select(); }
   destination();
-  mark(); right();
+  mark(); right(); row();
 }
 /** What is chosen, shown: the classes at the left and the name in the bar at the top. Nothing is made anew. */
 function mark() {
@@ -216,7 +242,9 @@ function mark() {
   for (const e of binder.querySelectorAll(".roll")) e.classList.toggle("on", e.dataset.r === chosen.roll);
   add.textContent = marked.size > 1 ? `New roll with ${marked.size} strips` : "New roll";
   const of = roll || (now && rollOf(now));
-  nowIs.textContent = [of?.name, now ? (of ? `strip ${of.strips.indexOf(now) + 1}, ${when(now)}` : when(now)) : roll ? "no strip" : ""].filter(Boolean).join(" · ");
+  nowIs.textContent = roll && !now && rows.has(open) ? when(open)  // nothing in the roll yet: the windows have the strip that is open
+    : roll && now && inExport ? `${roll.name} · ${count(there(roll).length, "strip")}`
+    : [of?.name, now ? (of ? `strip ${of.strips.indexOf(now) + 1}${roll ? ` of ${of.strips.length}` : ""}, ${when(now)}` : when(now)) : roll ? "no strip" : ""].filter(Boolean).join(" · ");
 }
 async function newRoll(names) {
   const got = await ask("/new", { strips: names });
@@ -383,7 +411,7 @@ const whole = () => document.querySelector('#cut-zoom [data-v="whole"]')?.click(
 function look(v) {
   const { strip: name } = worksOn();
   view = name ? v : "sheet";
-  right();
+  right(); row();
   if (view === "frame") whole();
   if (view !== "sheet" && name !== open) openStrip(name);
 }
@@ -391,16 +419,16 @@ async function showFrame(name, n) {
   const roll = rollNow();
   if (roll) { chosen.of[roll.id] = name; keep(); } else if (chosen.strip !== name) choose({ strip: name });
   view = "frame";
-  mark(); right();
+  mark(); right(); row();
   whole();
-  if (open !== name) await openStrip(name, n); else document.querySelector(`#filmstrip .card[data-n="${n}"]`)?.click();
+  if (open !== name || optiscanStrip.busy) await openStrip(name, n); else document.querySelector(`#filmstrip .card[data-n="${n}"]`)?.click();
 }
 let shownSheet = "";
 function right() {
   const { roll, strip: name } = worksOn(), names = roll ? there(roll) : name ? [name] : [], s = rows.get(name);
   title.textContent = roll ? roll.name : name ? `${rows.get(name).preview ? "Preview" : "Strip"} ${when(name)}` : loaded ? "Nothing chosen" : "";
   sub.textContent = roll ? `${count(names.length, "strip")}, ${count(framesIn(roll), "frame")}` : s ? [framesOf(s), s.dpi && `${s.dpi} dpi`].filter(Boolean).join(" · ") : "";
-  works.textContent = roll && name ? `Cut, Edit, Dust and Export work on one strip at a time, now strip ${roll.strips.indexOf(name) + 1}. Click a picture for another.`
+  works.textContent = roll && name ? `Cut, Edit, Dust and Export show ${names.length > 1 ? `all ${names.length} strips` : "the strip"} of this roll in one row, beginning at strip ${roll.strips.indexOf(name) + 1}. Click a picture to begin there.`
     : marked.size > 1 && name ? `${marked.size} strips are marked, to move them together. Cut, Edit, Dust and Export work on the one clicked last: ${when(name)}.` : "";
   for (const b of views.children) { b.classList.toggle("on", b.dataset.v === view); b.disabled = !name; }
   $("rolls-glass").hidden = view !== "sheet" || !names.length;
@@ -412,22 +440,28 @@ function right() {
   const key = JSON.stringify([roll?.id, roll?.strips, names.map((n) => [n, rows.get(n).at, rows.get(n).picture])]);
   if (key === shownSheet) return;
   shownSheet = key;
-  const cells = names.flatMap((n) => figures(rows.get(n), roll ? roll.strips.indexOf(n) + 1 : 0));
+  let before_ = 0;  // frames of the strips before: a frame of a roll has the number it has in the row of the windows, once those are known
+  const cells = names.flatMap((n) => {
+    const s = rows.get(n), at = before_;
+    before_ += s.places.length || NaN;
+    return figures(s, roll ? roll.strips.indexOf(n) + 1 : 0, at);
+  });
   sheet.style.setProperty("--across", roll ? (cells.length > 18 ? 6 : cells.length > 6 ? 4 : 3) : cells.length > 1 ? 2 : 1);
   sheet.replaceChildren(...cells);
   sheet.scrollTop = 0;
   if (!roll && s && !s.preview && app.classList.contains("tab-rolls") && !(s.picture && s.places.length) && name !== open) openStrip(name).then(() => load());  // never opened: no other way to a picture of it
 }
 /** The frames of a strip for the sheet: at once cut from the small picture of the strip, then the frame as it is edited. */
-function figures(s, k) {
+function figures(s, k, at = 0) {
   if (!s.picture || !s.places.length) return [make("figure", "", { className: "blank" }, make("figcaption", "", { textContent: `${k ? `Strip ${k}: ` : ""}no pictures yet` }))].map((f) => { f.onclick = () => showFrame(s.name, 1); return f; });
   const src = new Image();
   const made = s.places.map((p) => {
     const rough = make("canvas"), img = make("img", "", { alt: "", loading: "lazy", draggable: false, src: frameUrl(s, p.n, 640) });
     img.onload = () => rough.remove();
     img.onerror = () => img.remove();  // the large files of it were cleared: the small picture stays
-    const f = make("figure", "", {}, rough, img, make("figcaption", "", { textContent: k ? `${k} · ${p.label}` : p.label }));
+    const f = make("figure", "", {}, rough, img, make("figcaption", "", { textContent: !k ? p.label : at >= 0 ? at + p.n : `${k} · ${p.label}` }));
     f.setAttribute("aria-label", `${k ? `Strip ${k}, frame` : "Frame"} ${p.label}`);
+    if (k) f.title = `Strip ${k}, frame ${p.label}`;
     f.onclick = () => showFrame(s.name, p.n);
     f.of = { s, p };
     return { f, p, rough };
@@ -511,7 +545,7 @@ window.addEventListener("optiscan:snapshot", (e) => {
   if (d.last_scan !== last || (wasBusy && !d.busy)) { last = d.last_scan; load(); }
   wasBusy = !!d.busy;
 });
-window.addEventListener("optiscan:opened", () => { if (!opening) load(); });
+window.addEventListener("optiscan:opened", () => { if (loaded && rows.has(optiscanStrip.id) && shows(optiscanStrip.id)) mark(); load(); });
 say(sessionStorage.getItem("optiscan-strips-said") || "");
 sessionStorage.removeItem("optiscan-strips-said");
-load();
+const first = load();

@@ -283,7 +283,7 @@ function draw() {
   $('ir-read-row').hidden = irRead === null && !left; $('redo-row').hidden = irRead === false; $('ir-read').disabled = running() || irRead !== false; $('ir-read-all').disabled = running() || !left;
   if (!(running() && job.what == 'read')) $('ir-read-note').textContent = aboutRead();
   $('ir-note').textContent = job && job.running && job.what == 'infrared' ? 'Reading the infrared picture…' : irRead === false ? 'The infrared of this frame has not been read: no dust was looked for in it yet.' : ir ? `${ir} of the marks are from the infrared picture.` : 'No marks from the infrared picture in this frame.';
-  $('repair').disabled = $('repair-all').disabled = running(); $('redo-ir').disabled = busyHere(); $('all-note').textContent = aboutAll();
+  $('repair').disabled = $('repair-all').disabled = running(); $('redo-ir').disabled = busyHere(); $('all-note').textContent = aboutAll(); window.optiscanRollWork?.buttons();
   $('repair-note').textContent = job && job.running && job.what != 'repair' ? 'Waiting for the infrared picture…' : job && job.running ? going()[1]
     : !marks.length ? 'Nothing is marked in this frame yet.' + (irRead === false ? ' Read its infrared first, or mark the dust by hand.' : '') : !repairedInfo ? `${some(marks.length)}, not repaired yet.`
     : repairedInfo.grow != null && grow != null && repairedInfo.grow != grow ? `Repaired with a width of ${repairedInfo.grow} px: press Repair for ${grow} px.`
@@ -300,7 +300,7 @@ function going() { const [at, words] = part(), b = job.batch, of = job.frame && 
   // The bar of "Repair all" is of all its frames. In a frame the pieces are most of the time; what is before and after them has a small share.
   const share = job.step == 'mending' ? .15 + .8 * at : { developing: .05, waiting: .1, model: .1, writing: .95 }[job.step] || 0;
   const all = b.of && b.at ? (b.at - 1 + share) / b.of : 0;
-  return [all, (b.at ? `Frame ${b.at} of ${b.of} · ${Math.round(100 * all)} % of all. ` : '') + said]; }
+  return [all, (b.at ? `Frame ${b.at} of ${b.of} · ${Math.round(100 * all)} % of ${window.optiscanMany?.active ? 'this strip' : 'all'}. ` : '') + said]; }
 function part() { const s = job.step;
   if (s != 'mending' || !job.of) return [s == 'writing' ? 1 : 0, STEPS[s] || 'Repairing…'];
   const part = Math.min(.95, ((job.since || 0) + (performance.now() - (job.got || performance.now())) / 1000) / Math.max(job.piece_s || 3, .3));
@@ -308,13 +308,13 @@ function part() { const s = job.step;
   return [at, `Repairing: piece ${Math.min(job.pieces + 1, job.of)} of ${job.of} · ${Math.round(100 * at)} %`]; }
 const some = k => `${k} mark${k == 1 ? '' : 's'}`;
 // What "Repair all" came to, once it has ended: the editor keeps it until the next repair, so it is still said when the page is opened again.
-function aboutAll() { const b = job && !job.running && job.what == 'repair' && !job.error && job.batch; if (!b) return '';
+function aboutAll() { if (window.optiscanMany?.active) return ''; const b = job && !job.running && job.what == 'repair' && !job.error && job.batch; if (!b) return '';
   const count = (k, words) => k ? [`${k} ${words}`] : [], left = b.of - b.repaired.length - b.unmarked.length - b.failed.length;
   const parts = [...count(b.repaired.length, 'repaired'), ...count(b.already.length, 'repaired before'), ...count(b.unmarked.length, 'with nothing marked'), ...count(b.failed.length, 'failed'), ...count(job.stopped ? left : 0, 'not repaired')];
   const unread = [...b.repaired, ...b.already, ...b.unmarked].sort((x, y) => x - y).filter(n => info?.infrared_read?.[n] === false);  // only what the person marked was repaired there
   return (job.stopped ? 'Repair all was stopped: ' : 'Repair all: ') + (parts.join(', ') || (job.stopped ? 'nothing was repaired' : 'nothing to do')) + '.'
     + (unread.length ? ` The infrared of frame${unread.length > 1 ? 's' : ''} ${unread.map(lab).join(', ')} has not been read: only what you marked is repaired there.` : '') + b.failed.map(f => ` Frame ${lab(f.frame)} was not repaired: ${f.why}.`).join(''); }
-function aboutRead() { const b = job && !job.running && job.what == 'read' && !job.error && job.batch; if (!b) return '';
+function aboutRead() { if (window.optiscanMany?.active) return ''; const b = job && !job.running && job.what == 'read' && !job.error && job.batch; if (!b) return '';
   const left = b.of - b.read.length - b.failed.length, parts = [b.read.length && `${b.read.length} read`, b.already.length && `${b.already.length} read before`, b.failed.length && `${b.failed.length} failed`, job.stopped && left && `${left} not read`].filter(Boolean);
   return (job.stopped ? 'Read all was stopped: ' : 'Read all: ') + (parts.join(', ') || 'nothing to read') + '.' + b.failed.map(f => ` Frame ${lab(f.frame)} was not read: ${f.why}.`).join(''); }
 // A frame is read in about four seconds: the bar goes by the clock within it.
@@ -354,7 +354,7 @@ const STATES = { current: ['✓ Repaired', ', repaired'], changed: ['↻ Repair 
 function cards() { const f = $('cards');
   if (f.children.length != info.frames) { f.innerHTML = '';
     for (let n = 1; n <= info.frames; n++) { const b = document.createElement('button');
-      b.innerHTML = '<img alt=""><span></span><i></i><b></b><em></em>'; b.onclick = () => open(n); f.appendChild(b); } }
+      b.innerHTML = '<img alt=""><span></span><i></i><b></b><em></em>'; b.onclick = () => window.optiscanMany?.missed(optiscanStrip.id, n) || open(n); f.appendChild(b); } }
   [...f.children].forEach((b, i) => { const n = i + 1, k = info.marked[n] || 0, name = 'fcard' + (n == frame ? ' on' : ''), em = b.lastChild, small = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?v=${info.keys?.[n] || 0}`);  // another key: developed otherwise since
     if (b.firstChild.getAttribute('src') != small) b.firstChild.src = small;
     if (b.className != name) b.className = name;
@@ -365,6 +365,7 @@ function cards() { const f = $('cards');
     const read = info.infrared_read?.[n], ir = b.querySelector('b'), said = read == null ? '' : read ? 'IR ✓' : 'IR not read';
     if (ir.textContent != said) { ir.textContent = said; ir.className = read === false ? 'unread' : ''; }
     b.title = `Frame ${lab(n)} of the film` + (k ? `: ${some(k)}` : ': nothing marked') + more + (read == null ? '' : read ? ', infrared read' : ', infrared not read yet'); }); }
+window.optiscanDust = { cards: () => { if (info?.frames) { cards(); draw(); } }, follow() { if (job) follow(false); }, told: () => told(), say(text) { note = text; draw(); } };  // for the frames of a whole roll (manystrips.js, rollwork.js)
 async function load(src) { const img = new Image(); img.src = optiscanStrip.url(src); await img.decode(); return img; }
 // An opening that another has overtaken changes nothing: every await of open() is followed by `turn != opening`. Without
 // it the marks of one frame could arrive under another and be saved there by the next stroke (the first opening of a
@@ -585,5 +586,6 @@ window.dustShown = async n => { const now = await get('info');
   resize(); show(); open(Math.min(Math.max(want, 1), info.frames)); if (running()) follow(false); })();
 </script>
 <script type="module" src="manystrips.js"></script>
+<script type="module" src="rollwork.js"></script>
 </body>
 </html>

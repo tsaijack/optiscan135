@@ -33,9 +33,9 @@ function pick(g, random, i) {
   return null;
 }
 
-const sizes = new Map();  // "frame/level" -> [w, h] of that level of the density
+const sizes = new Map();  // "strip/frame/level" -> [w, h] of that level of the density
 async function levelSize(n, level) {
-  const key = `${n}/${level}`;
+  const key = `${window.optiscanShows?.()}/${n}/${level}`;
   if (!sizes.has(key)) {
     const r = await fetch(`/api/frame/${n}/density?level=${level}`);
     sizes.set(key, [+r.headers.get("X-Width"), +r.headers.get("X-Height")]);

@@ -75,7 +75,7 @@ export function createDetail(h) {
     asking?.abort();  // the picture asked for before is not waited for any more
     const ask = (asking = new AbortController());
     try {
-      const r = await fetch(`/api/frame/${n}/detail.jpg?${query}&for=edit&settings=${encodeURIComponent(JSON.stringify(s))}`, { signal: ask.signal });
+      const r = await fetch(optiscanStrip.url(`/api/frame/${n}/detail.jpg?${query}&for=edit&settings=${encodeURIComponent(JSON.stringify(s))}`, h.state.scan?.id), { signal: ask.signal });
       if (mine !== serial) return;  // a newer request is on its way (this one came back superseded)
       if (!r.ok) throw new Error((await r.json()).error || r.status);
       const blob = await r.blob();

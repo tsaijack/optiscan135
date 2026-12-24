@@ -5,11 +5,11 @@
 /** `strips`: [{id, frames: [the numbers on the film] or null when not known yet, ...}] in the order of the film. */
 export function frameList(strips) {
   const row = strips.flatMap((s) => (s.frames || []).map((label, i) => ({ strip: s.id, number: i + 1, label })));
+  const unknown = strips.findIndex((s) => !s.frames), sure = strips.slice(0, unknown < 0 ? strips.length : unknown).reduce((sum, s) => sum + s.frames.length, 0);
   return {
     strips, row, length: row.length,
     at: (n) => row[n - 1] || null,  // {strip, number, label} of frame n of the row
     of: (strip, number) => row.findIndex((p) => p.strip === strip && p.number === +number) + 1,  // and back; 0: not in it
+    text: (n) => (n <= sure ? String(n) : "\u2026"),  // the number as it is shown: none after a strip whose frames are not known yet
   };
 }
-/** The strips a page is asked to show together, of its address (?strips=a,b,c, each name percent-encoded); [] for none. */
-export const stripsAsked = (search) => [...new Set((/[?&]strips=([^&]*)/.exec(search)?.[1] || "").split(",").filter(Boolean).map(decodeURIComponent))];
