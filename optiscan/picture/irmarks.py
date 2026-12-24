@@ -240,7 +240,7 @@ def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False) -> 
     {"picture": the light let through, 1.0 clean film (lines x pixels of the window), "places": infrared.shapes with "d",
     "depth": per pixel ten times the "d" of the place it belongs to, 0 outside, "noise", "level", "least": percent,
     "place": see `place`}. `keep`: with "laid" too, the infrared of the window as it lies on the colour picture, one line for
-    every 1/1800 inch, before it is evened out and before the light of the dyes is taken off: 1.0 is clean film (irjpeg.py keeps it). "bent": what `again` needs beside "place"."""
+    every 1/1800 inch, before it is evened out and before the light of the dyes is taken off: 1.0 is clean film (irjpeg.py keeps it)."""
     cv2 = _cv2()
     l0, l1, p0, p1 = (int(v) for v in window)
     la, lb = max(0, l0 - MARGIN), min(len(data) - max(shift), len(ir), l1 + MARGIN)
@@ -286,48 +286,13 @@ def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False) -> 
     clean = t[::3, ::3][area[::3, ::3]]
     noise = 148.26 * float(np.median(np.abs(clean - np.median(clean)))) if len(clean) else 0.0
     level, low, rest = max(least, NOISES * noise), max(min(LEAST, least), LEAST_NOISES * noise), max(REST, REST_NOISES * noise)
-    out = {"noise": round(noise, 2), "level": round(level, 1), "least": round(low, 1), "place": where, "bent": bent}
+    out = {"noise": round(noise, 2), "level": round(level, 1), "least": round(low, 1), "place": where}
     cut = slice(l0 - la, l0 - la + max(0, l1 - l0)), slice(p0 - pa, p0 - pa + max(0, p1 - p0))
     if keep:
         out["laid"] = _kept(cv2, whole, where, size, REACH, bent, cut, max(1, dpi // 1800))
     t = t[cut]
     places, depth = _places(cv2, t, low, rest)
     return {**out, "picture": t, "places": places, "depth": depth}
-
-
-def again(data, ir, window, dpi: int, shift, where, bent, smooths) -> list:
-    """The infrared of a window that `look` has laid on the colours before (`where`: its "place", `bent`), evened out by each of `smooths`
-    pixels: 1.0 clean film, lines x pixels of the window. As "picture" of `look`, without looking for the place and the dust. For mould.py."""
-    cv2 = _cv2()
-    l0, l1, p0, p1 = (int(v) for v in window)
-    la, lb = max(0, l0 - MARGIN), min(len(data) - max(shift), len(ir), l1 + MARGIN)
-    pa, pb = max(0, p0 - MARGIN), min(data.shape[1], p1 + MARGIN)
-    size, (ry, rx) = (lb - la, pb - pa), REACH
-    ys, xs = np.clip(np.arange(la - ry, lb + ry), 0, len(ir) - 1), np.clip(np.arange(pa - rx, pb + rx), 0, ir.shape[1] - 1)
-    raw = np.asarray(ir[ys[0]:ys[-1] + 1], np.float32)[ys - ys[0]][:, xs]
-    area = _film_area(cv2, raw)
-    raw /= np.maximum(infrared.clear_level(raw, area=area), np.float32(1e-6))
-    raw[~area] = 1.0
-    rows, cols = _places_of(where, size, REACH, bent)
-    laid = cv2.remap(raw, cols, rows, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    area = cv2.remap(area.astype(np.uint8), cols, rows, cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE).astype(bool)
-    del raw, rows, cols
-    stride, ones = infrared._fit_stride(size), np.ones(size[1], np.float32)
-    thin = np.s_[::stride, ::stride]
-
-    def colour(c, at=np.s_[:]):
-        return np.asarray(data[la + shift[c]:lb + shift[c], pa:pb, c])[at]
-    first = cv2.GaussianBlur(laid, (0, 0), sigmaX=SMOOTH, sigmaY=max(0.6, SMOOTH * dpi / 3600))
-    coef = infrared._picture_fit(infrared._ratio(first[thin], ones[::stride], area[thin]), np.stack([colour(c, thin) for c in range(3)], axis=-1).reshape(-1, 3), area[thin])
-    with ThreadPoolExecutor(4) as pool:  # the light the dyes hold back, once for all
-        dyes = np.exp(-sum(pool.map(lambda c: np.log(np.maximum(colour(c).astype(np.float32), np.float32(infrared.FLOOR))) * np.float32(coef[c]), range(3))) - np.float32(coef[3]))
-
-        def one(smooth):
-            t = first if smooth == SMOOTH else cv2.GaussianBlur(laid, (0, 0), sigmaX=smooth, sigmaY=max(0.6, smooth * dpi / 3600))
-            t = np.maximum(t, np.float32(1e-4)) * dyes
-            t[~area] = 1.0
-            return _even(cv2, t, area)[l0 - la:l0 - la + max(0, l1 - l0), p0 - pa:p0 - pa + max(0, p1 - p0)]
-        return list(pool.map(one, smooths))
 
 
 GROW, MOST_GROW = 4, 12  # pixels around a place that are replaced with it: its edge is soft, and the colour is sharper

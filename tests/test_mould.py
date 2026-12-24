@@ -1,4 +1,4 @@
-"""Mould threads lifted instead of painted over (optiscan/picture/mould.py, app/mouldwork.py, the switch of the Dust page). Local addition
+"""Mould threads lifted instead of painted over (optiscan/mould.py, app/mouldwork.py, the switch of the Dust page). Local addition
 (Film-scanner, 2026-12-25), not upstream. On a made-up piece of film at 3600 dpi with threads and specks in the colours and the infrared."""
 
 import json
@@ -20,8 +20,8 @@ import openscan  # noqa: E402
 import rollfolder  # noqa: E402
 import test_dustexport as bed  # noqa: E402
 import test_irmarks as made  # noqa: E402
-from optiscan import frames  # noqa: E402
-from optiscan.picture import develop, irmarks, mould  # noqa: E402
+from optiscan import frames, mould  # noqa: E402
+from optiscan.picture import develop, irmarks  # noqa: E402
 
 POWER = 1.3  # what the threads do to the colours against the infrared
 HAND = {"kind": "dust", "r": 6.0, "points": [[700.0, 700.0]]}
@@ -73,7 +73,7 @@ class Lifting(unittest.TestCase):
     def setUpClass(cls):
         data, ir, clean, cls.thread = film()
         cls.look = irmarks.look(data, ir, made.WINDOW, 3600, made.SHIFT, )
-        cls.look["sharp"], cls.even = irmarks.again(data, ir, made.WINDOW, 3600, made.SHIFT, cls.look["place"], cls.look["bent"], (mould.SHARP, mould.EVEN))
+        cls.look["sharp"], cls.even = mould.seen(data, ir, made.WINDOW, 3600, made.SHIFT, cls.look["place"])
         cls.dirty, cls.clean = window(data), window(clean)
         cls.k = mould.strength(cls.dirty, cls.look["sharp"])
         cls.lift, cls.paint = mould.find(cls.dirty, cls.look["sharp"], cls.look["picture"], cls.k)
@@ -169,6 +169,26 @@ class InTheRepair(unittest.TestCase):
         self.patch()
         with np.load(self.m.out / "patch-1.npz") as kept:
             self.assertNotIn("painted", kept)
+
+    def test_a_frame_repaired_before_stays_so_until_the_switch_is_moved(self):
+        self.m.put(1, {"marks": [HAND]})
+        self.m.repair(1)
+        states = [self.m.repair_state(1)]
+        for how in ({"on": False}, {}, {"strength": 60}):
+            self.put(**how)
+            states.append(self.m.repair_state(1))
+        self.m.repair(1)
+        states.append(self.m.repair_state(1))
+        self.put(strength=70)
+        states.append(self.m.repair_state(1))
+        self.put(on=False)
+        states.append(self.m.repair_state(1))
+        self.assertEqual(states, ["current", "current", "changed", "changed", "current", "changed", "changed"])
+
+    def test_nothing_of_it_is_in_the_key_a_developed_frame_is_kept_under(self):
+        self.assertEqual(list((ROOT / "optiscan" / "picture").glob("*mould*")), [])  # develop.code() reads that folder
+        for path in (ROOT / "optiscan" / "picture").glob("*.py"):
+            self.assertNotIn("mould.py", path.read_text(encoding="utf-8"), path.name)
 
     def test_the_repair_lifts_the_threads_and_paints_the_rest(self):
         self.put()
@@ -319,7 +339,7 @@ class InTheRepair(unittest.TestCase):
 
     def test_what_was_found_is_kept_for_its_pass_and_its_cut(self):
         self.m.shared.pop("mould", None)
-        with mock.patch.object(irmarks, "again", side_effect=AssertionError("looked for again")):
+        with mock.patch.object(mould, "seen", side_effect=AssertionError("looked for again")):
             got = mouldwork.look(self.m, 1)
         np.testing.assert_array_equal(got["lift"], self.found["lift"])
         self.m.shared.pop("mould", None)

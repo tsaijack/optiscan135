@@ -1,4 +1,4 @@
-"""Mould threads in the Dust page and in its repair (optiscan/picture/mould.py does the work). Local addition (Film-scanner,
+"""Mould threads in the Dust page and in its repair (optiscan/mould.py does the work). Local addition (Film-scanner,
 2026-12-25), not upstream; app/dust.py has the hooks.
 
 The record of a frame (marks.json) has two things more, both the person's:
@@ -23,8 +23,8 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import atomic, frames  # noqa: E402
-from optiscan.picture import develop, infrared, irmarks, mould  # noqa: E402
+from optiscan import atomic, frames, mould  # noqa: E402
+from optiscan.picture import develop, infrared, irmarks  # noqa: E402
 
 MOST = 150        # percent: at 125 the first dark threads were seen, at 150 they are plain
 STEP = 0.005      # of the light kept (log), in one byte
@@ -94,23 +94,6 @@ def _unpack(a: np.ndarray) -> np.ndarray:
     return cv2.imdecode(a, cv2.IMREAD_UNCHANGED)
 
 
-def _seen(m, n: int, s: dict, data, ir) -> list:
-    """The infrared of the frame laid on its colours, evened out in the two ways of mould.py. Where it lies was found when the infrared was read
-    (dust.Marks.infrared_look) and is taken from there; a frame read before that was kept is looked at once more."""
-    window, dpi = m.scan.windows[n - 1], m.scan.dpi
-    shift, how = frames.shift(dpi), None
-    try:
-        about = m.infrared_look(n, s)
-        with np.load(m.out / f"infrared-{n}.npz") as f:
-            how = about["place"], f["bent"] if len(f["bent"]) else None
-    except (OSError, KeyError, ValueError):
-        pass
-    if how is None:
-        got = irmarks.look(data, ir, window, dpi, shift)
-        how = got["place"], got["bent"]
-    return irmarks.again(data, ir, window, dpi, shift, *how, (mould.SHARP, mould.EVEN))
-
-
 def kept(m, n: int, s: dict | None = None) -> dict | None:
     """What was found in frame n, when it is kept and still true: {"strength": None: too few threads, "lift", "paint"}. Looks for nothing."""
     try:
@@ -139,10 +122,10 @@ def look(m, n: int, s: dict | None = None, halt=None) -> dict:
         ir = m.infrared_map()
         if ir is None:
             raise ValueError("this scan has no infrared picture")
-        key = _key(m, n, s)
+        key, where = _key(m, n, s), m.infrared_look(n, s)["place"]  # where the infrared lies was found when it was read
 
         def work(_, data):
-            sharp, even = _seen(m, n, s, data, ir)
+            sharp, even = mould.seen(data, ir, m.scan.windows[n - 1], m.scan.dpi, frames.shift(m.scan.dpi), where)
             halt and halt()
             colour = _colours(m, n, data)
             k = mould.strength(colour, sharp)

@@ -270,7 +270,8 @@ and their mean probability is at least `SURE`.
   back is given back at once in the window, and Repair paints only what is red. Strength 100 % is what was measured in the frame. Threshold
   and Width are put away meanwhile: the infrared marks stay in the record and are not used. Erase on a place: lifted only; once more in the
   same place: left as it is. A mark made by hand is painted as ever. In Check and Repaired the lifted threads are tinted blue, and the yellow
-  lines are around what was painted. "Use for all frames" leaves the frames that were set by hand and those whose infrared was not read.
+  lines are around what was painted. "Use for all frames", with a roll chosen "Use for the whole roll", leaves the frames that
+  were set by hand and those whose infrared was not read.
 
 ## What the browser keeps
 

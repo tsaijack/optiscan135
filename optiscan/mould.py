@@ -14,7 +14,10 @@ and the repair model then has to invent most of what lies under the web (a pearl
   in every direction; a thread is so only across), and what is still off its surroundings after the lifting.
 
 Measured on eight pieces of four frames of family negatives and on real mould laid over clean film: docs/mould.md. In log light
-throughout. Works on lines x pixels of the frame's window as the pass has them. Needs cv2."""
+throughout. Works on lines x pixels of the frame's window as the pass has them. Needs cv2.
+
+Not in optiscan/picture: what lies there is part of the key every developed frame and every repair is kept under (develop.code), and with
+the switch off nothing of a frame is other than before."""
 
 from __future__ import annotations
 
@@ -23,13 +26,15 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from .picture import infrared, irmarks
+
 VERSION = 1
 SHARP, EVEN = 0.7, 1.5   # how far the infrared is evened out: for the threads, and for the places of the model (as irmarks.SMOOTH)
 REACH, LEAST, ROUGH = 2, 0.012, 0.0012  # px around a thread; the faintest thread of the infrared (log); the bend from which one is looked for
 PASSES = 2               # a thread looks flatter than it is: what the first look leaves the second one takes
 RAMP = (0.02, 0.05)      # below this share the infrared is its own noise: nothing by it alone, then little by little
 THICK, OPAQUE, SPOT = (3, 0.12), 0.30, 0.05  # for the model: wider than 2 x 3 px at 12 %; 30 %; a spot of 5 % (log)
-DENSE = (0.22, 0.40)     # the share of threads in the film around from which, and at which, the model gets less
+DENSE, LESS = (0.22, 0.40), (0.13, 0.06)  # the share of threads in the film around from which, and at which, the model gets less; by how much both limits rise
 SIDE, EDGE = 512, 32     # the tiles worked on threads, and what is read around each
 FEWEST = 400             # px of thread a piece of the frame must have to be measured, and
 PIECES = 2               # so many such pieces the frame
@@ -48,6 +53,63 @@ def _cv2():
 
 def usable() -> bool:
     return _cv2() is not None
+
+
+def seen(data, ir, window, dpi: int, shift, where, smooths=(SHARP, EVEN)) -> list:
+    """The infrared of a frame window as irmarks.look lays it on the colours, evened out by each of `smooths` pixels: 1.0 clean film, lines x
+    pixels of the window. `where`: the "place" look found, so that it is not looked for again; with SMOOTH of irmarks it is look's "picture"."""
+    cv2 = _cv2()
+    l0, l1, p0, p1 = (int(v) for v in window)
+    la, lb = max(0, l0 - irmarks.MARGIN), min(len(data) - max(shift), len(ir), l1 + irmarks.MARGIN)
+    pa, pb = max(0, p0 - irmarks.MARGIN), min(data.shape[1], p1 + irmarks.MARGIN)
+    size, (ry, rx) = (lb - la, pb - pa), irmarks.REACH
+    with ThreadPoolExecutor(4) as pool:
+        logs = pool.map(lambda c: np.log(np.maximum(np.asarray(data[la + shift[c]:lb + shift[c], pa:pb, c]).astype(np.float32), np.float32(infrared.FLOOR))), range(3))
+        ys, xs = np.clip(np.arange(la - ry, lb + ry), 0, len(ir) - 1), np.clip(np.arange(pa - rx, pb + rx), 0, ir.shape[1] - 1)
+        raw = np.asarray(ir[ys[0]:ys[-1] + 1], np.float32)[ys - ys[0]][:, xs]
+        area = irmarks._film_area(cv2, raw)
+        raw /= np.maximum(infrared.clear_level(raw, area=area), np.float32(1e-6))
+        raw[~area] = 1.0
+        logs = list(logs)
+        t, bent = _lie(cv2, raw, np.exp(sum(logs) / 3) if where else None, where, size)
+        area = irmarks._laid(cv2, area.astype(np.uint8), where, size, irmarks.REACH, nearest=True, bent=bent).astype(bool)
+        del raw
+        stride, ones = infrared._fit_stride(size), np.ones(size[1], np.float32)
+        thin = np.s_[::stride, ::stride]
+
+        def smoothed(by):
+            return cv2.GaussianBlur(t, (0, 0), sigmaX=by, sigmaY=max(0.6, by * dpi / 3600))
+        first = smoothed(irmarks.SMOOTH)
+        colours = np.stack([np.asarray(data[la + d:lb + d, pa:pb, c])[thin] for c, d in enumerate(shift)], axis=-1).reshape(-1, 3)
+        coef = infrared._picture_fit(infrared._ratio(first[thin], ones[::stride], area[thin]), colours, area[thin])
+        dyes = np.exp(-sum(v * np.float32(k) for v, k in zip(logs, coef)) - np.float32(coef[3]))  # the light the dyes hold back, once for all
+        del logs
+
+        def one(by):
+            v = np.maximum(first if by == irmarks.SMOOTH else smoothed(by), np.float32(1e-4)) * dyes
+            v[~area] = 1.0
+            return irmarks._even(cv2, v, area)[l0 - la:l0 - la + max(0, l1 - l0), p0 - pa:p0 - pa + max(0, p1 - p0)]
+        return list(pool.map(one, smooths))
+
+
+def _lie(cv2, raw, grey, where, size) -> tuple:
+    """(the infrared `raw` on the colours, how it is bent): the steps of irmarks.look from its "place" on."""
+    def laid(bent=None):
+        return irmarks._laid(cv2, raw, where, size, irmarks.REACH, bent=bent)
+    t = laid()
+    bent = irmarks.bend(irmarks.specks(t, grey), size) if where else None
+    if bent is None:
+        return t, None
+    t = laid(bent)
+    for _ in range(irmarks.AGAIN):
+        if np.abs(bent).max() < irmarks.NEAR / 2:
+            break
+        more = irmarks.bend(irmarks.specks(t, grey), size)
+        if more is None or np.abs(more).max() < 0.5:
+            break
+        bent = bent + more
+        t = laid(bent)
+    return t, bent
 
 
 def _ways(cv2, x) -> tuple:
@@ -110,14 +172,19 @@ def _spots(cv2, x) -> np.ndarray:
     return cv2.erode(cv2.GaussianBlur(x, (0, 0), 1.1), RING) - cv2.GaussianBlur(x, (0, 0), 1.2)
 
 
+def _clearest(cv2, m, t, wide: int) -> np.ndarray:
+    """The clearest film, evened out over the grain, within a circle `wide` pixels across; 0 where there is no clean film."""
+    clear = (t > 0.97).astype(np.float32)
+    near = cv2.GaussianBlur(clear, (0, 0), 1.2)
+    film = np.where(near > 0.15, cv2.GaussianBlur(m * clear, (0, 0), 1.2) / np.maximum(near, 1e-3), 0).astype(np.float32)
+    return cv2.dilate(film, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (wide, wide)))
+
+
 def _by_infrared(cv2, m, t, k: float) -> np.ndarray:
     """The light to give back by the infrared alone (log), no pixel clearer than the clearest film within 4 pixels. `m`: the log of the colours' common light."""
     share = np.clip((1 - t - RAMP[0]) / (RAMP[1] - RAMP[0]), 0, 1)
     lift = -k * np.log(np.clip(t, 0.1, 1.0)) * share * share * (3 - 2 * share)
-    clear = (t > 0.97).astype(np.float32)
-    near = cv2.GaussianBlur(clear, (0, 0), 1.2)
-    film = np.where(near > 0.15, cv2.GaussianBlur(m * clear, (0, 0), 1.2) / np.maximum(near, 1e-3), 0).astype(np.float32)
-    top = cv2.dilate(film, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    top = _clearest(cv2, m, t, 9)
     return np.where(top > 0, np.minimum(lift, np.maximum(top - m, 0)), lift).astype(np.float32)
 
 
@@ -149,11 +216,17 @@ def _tile(cv2, colour, t, even, k: float, grain: tuple) -> tuple:
             more += add
             now[at] += add
         lift[at] += more
+    # Beside a spot the lifting may go too far (the infrared of it is wider than it is): there too no clearer than the clearest film near.
+    spots = _spots(cv2, x)
+    round_ = cv2.dilate((spots > SPOT / 2).astype(np.uint8), disc(5)) > 0
+    if round_.any():
+        top = _clearest(cv2, m, t, 15)
+        lift = np.where(round_ & (top > 0), np.minimum(lift, np.maximum(top - m, 0)), lift).astype(np.float32)
     # what is left for the model; where the web is dense it gets less: there it would have to invent what lies under it
     dense = np.clip((cv2.blur((best > LEAST).astype(np.float32), (41, 41)) - DENSE[0]) / (DENSE[1] - DENSE[0]), 0, 1)
-    marked = (held >= THICK[1] + 0.13 * dense).astype(np.uint8)
+    marked = (held >= THICK[1] + LESS[0] * dense).astype(np.uint8)
     thick = cv2.dilate(cv2.morphologyEx(marked, cv2.MORPH_OPEN, disc(THICK[0])), disc(2)) & marked
-    paint = cv2.dilate(thick | (held >= OPAQUE).astype(np.uint8), disc(3)) | cv2.dilate((_spots(cv2, x) > SPOT + 0.20 * dense).astype(np.uint8), disc(4))
+    paint = cv2.dilate(thick | (held >= OPAQUE).astype(np.uint8), disc(3)) | cv2.dilate((spots > SPOT + LESS[1] * dense).astype(np.uint8), disc(4))
     look = strong[at] > 0.03 if len(ys) else np.zeros(0, bool)
     if look.any():  # still too light, or lifted too much
         ys, xs = ys[look], xs[look]
