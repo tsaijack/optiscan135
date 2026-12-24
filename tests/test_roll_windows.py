@@ -277,6 +277,12 @@ class Files(unittest.TestCase):
         self.assertIn("if (mine !== opening || !state.settings[n]) return;", main)  # a turn of the strip before is not taken for this one
         self.assertIn("if (kept == null || state.scan?.id !== open.id) return;", main)
 
+    def test_no_boxes_of_the_strip_before_lie_over_the_pass_of_another(self):
+        cut = self.text("cut.js")
+        self.assertIn('else if (!$("app").classList.contains("switching")) start();', cut)
+        self.assertIn("if (mine !== turn || (window.optiscanShows?.() ?? scan.id) !== scan.id) { setTimeout(watch, 100); return; }", cut)
+        self.assertIn('window.addEventListener("optiscan:opening", () => { turn += 1; stop(); });', cut)
+
     def test_copy_to_all_frames_stays_of_one_strip_and_the_roll_is_asked_for(self):
         main, copy = self.text("main.js"), self.text("rollcopy.js")
         self.assertIn("for (let n = 1; n <= state.scan.frames.length; n++) {", main)

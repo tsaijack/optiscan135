@@ -145,6 +145,18 @@ const many = {
   get name() { return name; }, get active() { return active(); }, get ready() { return ready; }, get list() { return list; },
   changed(ids) { for (const id of ids) stamp[id] = Date.now(); draw(); },  // these strips look otherwise now
 };
+// The picture of the pass of the strip before does not lie under the boxes of this one while its own is on its way.
+function passOf() {
+  const img = $("strip-img");
+  let of = "";
+  new MutationObserver(() => {
+    const now = /[?&]scan=([^&]*)/.exec(img.getAttribute("src") || "")?.[1] || "";
+    if (now === of) return;
+    if (of && !$("app").classList.contains("tab-scan")) img.style.visibility = "hidden";
+    of = now;
+  }).observe(img, { attributes: true, attributeFilter: ["src"] });
+  for (const e of ["load", "error"]) img.addEventListener(e, () => { img.style.visibility = ""; });
+}
 let watching = false;
 function watch() {
   if (watching) return;
@@ -154,6 +166,7 @@ function watch() {
     box.insertAdjacentHTML("afterend", '<div id="mates-after" class="mates"></div>');
     return;
   }
+  passOf();
   new MutationObserver((changes) => {  // the page took the frames of a strip: the others are laid round them before anything is painted
     if (changes.some((c) => [...c.addedNodes, ...c.removedNodes].some((e) => e.classList?.contains("card") || e.classList?.contains("win")))) (asked.length && here() !== drawn ? draw : number)();
   }).observe($("app"), { childList: true, subtree: true });

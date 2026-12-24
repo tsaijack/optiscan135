@@ -361,7 +361,10 @@ function stop() {
   $("strip-box").classList.remove("cutting");
   window.removeEventListener("keydown", key, true);
 }
-const watch = () => ($("app").classList.contains("tab-cut") ? start() : stop());
+const watch = () => {
+  if (!$("app").classList.contains("tab-cut")) stop();
+  else if (!$("app").classList.contains("switching")) start();  // while another strip comes the boxes would be those of the one before: they come with its frames
+};
 new MutationObserver(watch).observe($("app"), { attributes: true, attributeFilter: ["class"] });
 // the chosen frame follows a click on the row of frames below
 window.addEventListener("optiscan:frame", (e) => {  // also by a key, or by the page itself when it has read the frames again
