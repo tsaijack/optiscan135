@@ -14,7 +14,7 @@ document.body.append(ask);
 
 let working = false;
 const say = (...a) => page.say(...a);
-export const frames = (s) => (s.frames.length ? `${s.frames.length === 1 ? "Frame" : "Frames"} ${s.frames.join(", ")}` : s.preview ? "Preview only" : "Whole strip");
+export const frames = (s) => (s.frames.length ? `${s.frames.length === 1 ? "Frame" : "Frames"} ${s.frames.join(", ")}` : s.preview ? "Preview" : "Whole strip");
 
 /** The strip that is open: "straighten" or "undo". */
 export async function straighten(what) {

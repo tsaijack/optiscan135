@@ -273,6 +273,11 @@ class Page(unittest.TestCase):
         self.assertIn('app.matches(".tab-cut, .tab-rolls.rolls-frame")', self.text("cutview.js"))
         self.assertIn('app.matches(".tab-scan, .tab-rolls.rolls-raw")', self.text("scanview.js"))
 
+    def test_every_strip_says_whether_it_is_a_preview_or_a_scan(self):
+        js = self.text("rolls.js")
+        self.assertIn('const kind = s.preview ? "Preview" : "Scan"', js)
+        self.assertIn('className: `film-kind${s.preview ? " preview" : ""}`, textContent: kind', js)
+
     def test_names_are_never_written_as_markup(self):
         self.assertNotIn("innerHTML", self.text("rolls.js"))
         self.assertNotIn("innerHTML", self.text("strips.js"))
