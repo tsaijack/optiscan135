@@ -80,8 +80,15 @@ def _slopes(ref: np.ndarray, other: np.ndarray, valid: np.ndarray, per: int) -> 
     m = (a + b) / 2
     along, across = np.zeros_like(m), np.zeros_like(m)
     along[1:-1], across[:, 1:-1] = (m[2:] - m[:-2]) / 2, (m[:, 2:] - m[:, :-2]) / 2
-    ok = (valid & (ref < BRIGHT))[: len(ref) // per * per : per, : ref.shape[1] // per * per : per][EDGE:-EDGE, EDGE:-EDGE] & (np.abs(b - a) < ODD)
+    ok = _seen(ref, valid, per) & (np.abs(b - a) < ODD)
     return along * ok, across * ok, (b - a) * ok
+
+
+def _seen(ref: np.ndarray, valid: np.ndarray, per: int) -> np.ndarray:
+    """The places of _feature that both passes have, with the lines the filters take."""
+    v = valid[: len(ref) // per * per : per, : ref.shape[1] // per * per : per][:, EDGE:-EDGE]
+    dark = (ref < BRIGHT)[: len(ref) // per * per : per, : ref.shape[1] // per * per : per]
+    return v[EDGE:-EDGE] & v[: -2 * EDGE] & v[2 * EDGE :] & dark[EDGE:-EDGE, EDGE:-EDGE]
 
 
 def _over(v: np.ndarray, n: int) -> np.ndarray:
@@ -146,20 +153,33 @@ def share(ref: np.ndarray, laid: np.ndarray, valid: np.ndarray) -> np.ndarray:
     rows, cols = (n - 2 * EDGE) // step, (LOOK.stop - LOOK.start - 2 * EDGE) // wide
 
     def part(row):
-        first = row * step
-        a, b = (v[first : first + tall + 2 * EDGE, LOOK, 1] for v in (ref, laid))
-        s = _slopes(a, b, valid[first : first + tall + 2 * EDGE, LOOK], 1)
-        s = [v[:, : cols * wide].reshape(len(v), cols, wide) for v in s]
-        yy, xx, xy, yd, xd = (np.einsum("ijk,ijk->j", s[i], s[j], dtype=np.float64) for i, j in ((0, 0), (1, 1), (0, 1), (0, 2), (1, 2)))
-        return np.stack([yy, xx, xy, yd, xd])
+        first, last, said = row * step, row * step + tall + 2 * EDGE, []
+        for per in (1, 2):  # by two pixels brought together as well: what lies three lines off is not seen for what it is by single ones
+            pad = EDGE * (per - 1)
+            above, below = max(0, pad - first), max(0, last + pad - n)
+            band = [np.pad(v[max(0, first - pad) : last + pad, LOOK.start - pad : LOOK.stop + pad], ((above, below), (0, 0)), mode=how)
+                    for v, how in ((ref[..., 1], "edge"), (laid[..., 1], "edge"), (valid, "constant"))]
+            s = [m[:, : cols * wide // per].reshape(len(m), cols, wide // per) for m in _slopes(*band, per)]
+            said += [np.einsum("ijk,ijk->j", s[i], s[j], dtype=np.float64) for i, j in ((0, 0), (1, 1), (0, 1), (0, 2), (1, 2))]
+            if per == 1:
+                fa, fb = (_feature(m, 1) * _seen(band[0], band[2], 1) for m in band[:2])
+        fa, fb = (m[:, : cols * wide].reshape(len(m), cols, wide) for m in (fa, fb))
+        return np.stack(said + [np.einsum("ijk,ijk->j", x, y, dtype=np.float64) for x, y in ((fa, fa), (fb, fb), (fa, fb))])
 
-    yy, xx, xy, yd, xd = np.stack(list(in_order(part, range(max(1, rows - 1)))), 1)
-    ey, ex = WEAK * 5 * np.median(yy) + 1e-9, WEAK * 5 * np.median(xx) + 1e-9
-    yy, xx = yy + ey, xx + ex
-    det = yy * xx - xy * xy
-    off = np.hypot((yd * xx - xd * xy) / det, (xd * yy - yd * xy) / det)
-    most = off.copy()  # the places about it too: what lies off begins before the middle of a place
-    most[1:], most[:-1] = np.maximum(most[1:], off[:-1]), np.maximum(most[:-1], off[1:])
+    said = np.stack(list(in_order(part, range(max(1, rows - 1)))), 1)
+    off = 0.0
+    for i, per in ((0, 1), (5, 2)):
+        yy, xx, xy, yd, xd = said[i : i + 5]
+        yy, xx = yy + WEAK * 5 * np.median(yy) + 1e-9, xx + WEAK * 5 * np.median(xx) + 1e-9
+        det = yy * xx - xy * xy
+        off = np.maximum(off, per * np.hypot((yd * xx - xd * xy) / det, (xd * yy - yd * xy) / det))
+    # further off still the two have nothing in common, though there is more in the picture than noise
+    aa, bb, ab = said[10:]
+    noise = np.percentile(aa, 5)
+    picture = np.clip(1 - noise / np.maximum(aa, 1e-9), 0, 1)
+    off = np.where((aa > 2 * noise) & (ab < 0.5 * picture * np.sqrt(aa * bb)), OFF, off)
+    round_it = np.pad(off, 1, mode="edge")  # the places about each too: what lies off begins before the middle of a place
+    most = np.max([round_it[1 + i : 1 + i + len(off), 1 + j : 1 + j + cols] for i in (-1, 0, 1) for j in (-1, 0, 1)], axis=0)
     counts = np.clip((OFF - most) / (OFF - NEAR), 0, 1)
     if (counts == 1).all():
         return np.ones((n, w), np.float32)
