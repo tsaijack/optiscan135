@@ -25,6 +25,7 @@ import jsonfile  # noqa: E402  (app/jsonfile.py)
 import rollstart  # noqa: E402  (app/rollstart.py)
 import rollwork  # noqa: E402  (app/rollwork.py)
 import scanner  # noqa: E402  (app/scanner.py)
+import sheets  # noqa: E402  (app/sheets.py)
 import strips  # noqa: E402  (app/strips.py)
 from clearing import No  # noqa: E402
 from openscan import Scan, film_numbers  # noqa: E402  (app/openscan.py)
@@ -256,15 +257,30 @@ def everything(scans: Path, entries: list, open_name: str | None) -> dict:
 _quiet: dict = {}  # folder -> (what it was read from, a Scan of its cache): the last KEEP of them
 _reading = threading.Lock()
 KEEP = 2
+_light: dict = {}  # folder -> (what it was read from, a Scan that is not loaded): enough to know whether a kept picture is right
+
+
+def _unloaded(folder: Path) -> Scan | None:
+    """The scan of `folder`, not loaded. None where edit.json cannot be read: Scan puts such a file aside, which is for an opening to do
+    and not for a look."""
+    try:
+        edits = json.loads((folder / "edit.json").read_text())
+        if not isinstance(edits.get("frames", {}), dict):
+            return None
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError):
+        return None
+    return Scan(folder, bool(jsonfile.read(folder / "scan.json").get("mirror")))
 
 
 def quiet(folder: Path, at: str) -> Scan | None:
     """The scan in `folder` for its small pictures alone, from what an earlier opening left in its cache: not opened (nothing is
-    written, turned or made from the pass) and not the one the editor works on. None when the cache does not hold it."""
+    turned or made from the pass) and not the one the editor works on. None when the cache does not hold it."""
     with _reading:
         if _quiet.get(folder, (None,))[0] != at:
-            scan = Scan(folder, bool(jsonfile.read(folder / "scan.json").get("mirror")))
-            meta, previews = scan._cached()
+            scan = _unloaded(folder)
+            meta, previews = scan._cached() if scan is not None else (None, {})
             for n in sorted(previews):
                 scan.offer(n, previews[n])
             _quiet.pop(folder, None)
@@ -277,9 +293,41 @@ def quiet(folder: Path, at: str) -> Scan | None:
 def frame_picture(handler, folder: Path, n: int, size: int) -> bytes | None:
     """Frame n as Edit shows it, about `size` pixels along the film; None when that takes opening the scan."""
     scan = strips.held(handler, folder)  # any that is open, not only the one the page shows (app/desk.py)
+    if scan is not None and scan.ready:
+        return scan.thumb(n, size) if n in scan.density else None
+    at = pictured(folder)["at"]
+    if size == SHEET:
+        if _light.get(folder, (None,))[0] != at:
+            _light[folder] = (at, _unloaded(folder))
+        data = _light[folder][1] and sheets.kept(_light[folder][1], n)
+        if data:
+            return data
+    scan = quiet(folder, at)
+    if scan is None or n not in scan.density:
+        return None
+    if size == SHEET:
+        _keep(scan, n)
+    return scan.thumb(n, size)
+
+
+def _keep(scan, n: int | None = None) -> None:
+    """The picture of frame `n`, or of every frame, into the folder of the strip (app/sheets.py). Never an error: it is only for a quick look."""
+    try:
+        sheets.write_all(scan) if n is None else sheets.write(scan, n)
+    except Exception as e:
+        print(f"{scan.dir.name}: a picture for the Rolls page was not kept: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+
+
+def keep_pictures(handler, folder: Path) -> None:
+    """Before the large previews of a strip are cleared (strips._clear): afterwards nothing could make its pictures without the pass."""
+    scan = strips.held(handler, folder)
     if scan is None or not scan.ready:
-        scan = quiet(folder, pictured(folder)["at"])
-    return scan.thumb(n, size) if scan is not None and n in scan.density else None
+        try:
+            scan = quiet(folder, pictured(folder)["at"])
+        except Exception:  # a cache that cannot be read: there is nothing to make them of
+            scan = None
+    if scan is not None:
+        _keep(scan)
 
 
 def _changed(scans: Path, what: str, body: dict) -> dict:

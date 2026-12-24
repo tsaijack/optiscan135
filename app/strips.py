@@ -226,6 +226,8 @@ def _clear(handler, scans: Path, body: dict) -> dict:
         if scan is not None and scan.ready:
             scan.settled()
             scan.kept.wait(20)  # its cache files are not written while they are taken away
+        import rolls
+        rolls.keep_pictures(handler, folder)
         return clearing.clear(folder)
 
 

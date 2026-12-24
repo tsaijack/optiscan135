@@ -2,6 +2,7 @@
 that joins its roll, with the simulated scanner. Local addition (Film-scanner, 2026-12-24), not upstream."""
 
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -278,6 +279,23 @@ class Page(unittest.TestCase):
         js = self.text("rolls.js")
         self.assertIn('const kind = s.preview ? "Preview" : "Scan"', js)
         self.assertIn('className: `film-kind${s.preview ? " preview" : ""}`, textContent: kind', js)
+
+    def test_frame_and_negative_never_show_the_strip_before(self):
+        js = self.text("rolls.js")
+        self.assertIn("  covered();\n  if (view !== \"sheet\")", js)  # at every change of what is chosen or how it is shown
+        self.assertIn("if (optiscanStrip.busy || optiscanStrip.id !== name || window.optiscanShows?.() !== name) return false;", js)
+
+    def test_a_picture_that_was_not_there_is_asked_for_again(self):
+        js = self.text("rolls.js")
+        self.assertIn('window.addEventListener("optiscan:held", (e) => again640(e.detail));', js)
+        self.assertIn('new CustomEvent("optiscan:held", { detail: id })', self.text("strip.js"))
+
+    def test_the_words_a_person_reads(self):
+        said = "".join(self.text(n) for n in ("rolls.js", "strips.js", "rollplace.js", "strip.js", "rollcopy.js"))
+        for old in ("Show the folder", "Show in folder", "Undo the roll", "Finish roll", "Go on editing", "whole roll\"", "Strips list"):
+            self.assertNotIn(old, said)
+        code = re.sub(r"(?m)^\s*//.*$", "", self.text("finish.js"))
+        self.assertNotRegex(code, r"(?i)the parcel|finish(ing|ed)? (the|\$)|is finished")
 
     def test_names_are_never_written_as_markup(self):
         self.assertNotIn("innerHTML", self.text("rolls.js"))

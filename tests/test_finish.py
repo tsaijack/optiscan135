@@ -1,4 +1,4 @@
-"""The exports of a roll in a folder with its name (app/rollfolder.py), its parcel (app/parcel.py) and "Finish roll..." (app/finish.py):
+"""The exports of a roll in a folder with its name (app/rollfolder.py), its parcel (app/parcel.py) and "Archive roll..." (app/finish.py):
 nothing goes to the Recycle Bin when anything of the parcel or of the strips is not as it has to be. The Recycle Bin is a folder here."""
 
 import errno
@@ -308,10 +308,10 @@ class Parcel(Roll):
             s = self.does("make", leave=[])
         self.assertEqual((s["stopped"], s["parcel"], len(list(self.folder.glob("jpeg/*")))), (True, None, 1))
         self.assertEqual(exports.AT_WORK, [])
-        self.stay("has to be made first")
+        self.stay("has to be created first")
         self.made()
         with mock.patch.object(finish, "finish", finish.Finish()):  # the program was started anew: what it knew is gone
-            self.stay("has to be made first")
+            self.stay("has to be created first")
 
     def test_a_full_disk_says_so_and_leaves_no_half_file(self):
         with mock.patch.object(shutil, "disk_usage", return_value=mock.Mock(free=1000)):
@@ -328,7 +328,7 @@ class Parcel(Roll):
             s = self.does("make", leave=[])
         self.assertIn("The disk is full", s["error"])
         self.assertEqual((s["parcel"], [p for p in self.folder.rglob("*.tmp")], self.trashed), (None, [], []))
-        self.stay("has to be made first")
+        self.stay("has to be created first")
 
 
 class NothingGoes(Roll):
@@ -367,7 +367,7 @@ class NothingGoes(Roll):
             self.stay(words)
         self.made()
         self.mark(A, 1)
-        self.stay("changed after the parcel was made")
+        self.stay("changed after the archive was created")
 
     def test_a_frame_changed_while_the_parcel_is_made_is_made_again(self):
         one, done = finish.Finish._frame, []
@@ -395,7 +395,7 @@ class NothingGoes(Roll):
         (self.top / "elsewhere").rename(self.scans / B)
         self.made()
         self.ask("POST", "/api/rolls/move", {"strips": [B], "roll": None})
-        self.stay("not those of the parcel")
+        self.stay("not those in the archive")
 
     def test_others_at_work(self):
         self.made()
@@ -453,7 +453,7 @@ class NothingGoes(Roll):
 
     def test_other_names_than_those_asked_about(self):
         self.made()
-        self.stay("made first", confirm=[A])
+        self.stay("created first", confirm=[A])
         self.made()
         other = self.ask("POST", "/api/rolls/new", {"name": "Other"})[1]["id"]
         self.assertEqual(self.ask("POST", "/api/rolls/finish", {"what": "remove", "id": other, "confirm": [A, B]})[0], 409)

@@ -464,7 +464,7 @@ function refreshThumb(n) {
 function updateUi() {
   const s = cur();
   showFilmLine();
-  for (const [id, kind, off, now, tip] of [["reset", "reset", "Reset frame", "Undo reset", ["Reset every correction of this frame", "Put back the corrections this frame had before the reset"]], ["copy", "copy", "Copy to all frames", "Undo copy", [`Copy the corrections of this frame to all frames${window.optiscanMany ? " of its strip" : ""}`, "Put back the corrections every frame had before the copy"]]]) {
+  for (const [id, kind, off, now, tip] of [["reset", "reset", "Reset frame", "Undo reset", ["Reset every correction of this frame", "Put back the corrections this frame had before the reset"]], ["copy", "copy", "Copy to all frames", "Undo copy", [`Copy the corrections of this frame to all frames${window.optiscanMany ? " of this strip" : ""}`, "Put back the corrections every frame had before the copy"]]]) {
     const on = undo?.kind === kind;
     $(id).setAttribute("aria-label", on ? now : off);  // the button shows an icon only: its name is read from here and the title
     $(id).title = tip[on ? 1 : 0];

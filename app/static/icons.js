@@ -21,6 +21,7 @@ const ICONS = {
   right: `<g ${LINE}><path d="M13 8a5 5 0 1 1-1.6-3.6"/><path d="M13 2.5v3h-3"/></g>`,
   reset: `<g ${LINE}><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H6"/><path d="M5.5 3.5L3 6l2.5 2.5"/></g>`,
   copy: `<g ${LINE}><rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M3.5 10.5h-1v-8h8v1"/></g>`,
+  copyroll: `<g ${LINE}><path d="M5 10.5V4.5h7.5V6"/><path d="M3 9H1.5V1.5H9V3"/><rect x="7.5" y="9" width="4.5" height="5.5"/><path d="M9.75 9V7.5M12 9.8h2.8v3.9H12"/></g>`,  // copy, with a small film cassette
   settings: `<g ${LINE}><path d="M2 4.5h6.5M12.5 4.5H14M2 11.5h1.5M7.5 11.5H14"/><circle cx="10.5" cy="4.5" r="1.8"/><circle cx="5.5" cy="11.5" r="1.8"/></g>`,
   export: `<g ${LINE}><path d="M8 2v8M5 7l3 3 3-3"/><path d="M2.5 11v2.5h11V11"/></g>`,
   large: `<g ${LINE}><rect x="5" y="2.5" width="6" height="11"/><path d="M1.5 3h1M1.5 8h1M1.5 13h1M13.5 3h1M13.5 8h1M13.5 13h1" stroke-width="2.4"/></g>`,

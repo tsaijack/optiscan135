@@ -84,22 +84,26 @@ function mate(p, i, after) {
 }
 let drawn = "";  // the strip whose frames were in the page at the last drawing
 function draw() {
-  for (const old of document.querySelectorAll(".mate, .mate-gone")) old.remove();
+  for (const old of document.querySelectorAll(".mate, .mate-gone, .strip-edge")) old.remove();
   drawn = here();
   if (active()) {
-    const first = list.row.findIndex((p) => p.strip === drawn);
-    const at = list.strips.findIndex((s) => s.id === drawn), place = new Map(list.strips.map((s, k) => [s.id, k]));
-    const before = [], after = [];
+    const at = list.strips.findIndex((s) => s.id === drawn), before = [], after = [];
+    const plain = (className, textContent, later, title = "") => {
+      const e = Object.assign(document.createElement("div"), { className, textContent, title });
+      e.style.order = later ? 1 : -1;
+      return e;
+    };
     list.strips.forEach((s, k) => {
-      if (!s.missing || k === at) return;
-      const gone = Object.assign(document.createElement("div"), { className: "mate-gone", textContent: `Strip ${s.label} is not there` });
-      gone.style.order = k > at ? 1 : -1;
-      (k > at ? after : before).push(gone);
+      const later = k > at, to = later ? after : before;
+      if (list.strips.length > 1) to.push(plain("strip-edge", inDust ? `Strip ${k + 1}` : k + 1, later, `Strip ${k + 1} of ${name || "the roll"}: ${s.label}`));
+      if (k === at) return;  // the page has these frames itself
+      if (s.missing) to.push(plain("mate-gone", `Strip ${s.label} is missing`, later));
+      list.row.forEach((p, i) => { if (p.strip === s.id) to.push(mate(p, i, later)); });
     });
-    list.row.forEach((p, i) => { if (p.strip !== drawn) { const later = first < 0 ? place.get(p.strip) > at : i > first; (later ? after : before).push(mate(p, i, later)); } });
     if (inDust) { $("mates-before").replaceChildren(...before); $("mates-after").replaceChildren(...after); document.querySelector(".fcard.on")?.scrollIntoView({ block: "nearest" }); }
     else box.append(...before, ...after);
   }
+  if (!inDust) box.classList.toggle("of-roll", active() && list.strips.length > 1);
   number();
   if (inDust) window.optiscanDust?.cards();  // its cards take their numbers from `row`
   window.dispatchEvent(new Event("optiscan:row"));  // the windows that say a number say it anew

@@ -11,7 +11,7 @@ What `clear` takes, and what it is made from again:
 
 Everything else stays. Of the files the program made, these: patch-N.npz (the repair itself: the export lays it in, and the
 person has looked at it) and repaired-N.jpg, which says that it was made; infrared-N.* and the small pictures of app-cache (a few
-MB, and the list shows one of them); auto-crop.json (it tells a cut of Auto crop from one by hand); carried-* (a repair not
+MB, and the list shows one of them), with those of the Rolls page (app-cache/sheet, app/sheets.py); auto-crop.json (it tells a cut of Auto crop from one by hand); carried-* (a repair not
 taken over yet).
 """
 

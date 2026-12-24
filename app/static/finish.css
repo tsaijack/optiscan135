@@ -1,4 +1,4 @@
-/* The folder of a roll in the Export window (rollplace.js) and "Finish roll…" (finish.js). Local addition, not upstream. */
+/* The folder of a roll in the Export window (rollplace.js) and "Archive roll…" (finish.js). Local addition, not upstream. */
 #ex-roll { margin: 6px 0; padding: 2px 6px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel2); }
 #ex-roll[hidden], #ex-roll button[hidden], #ex-roll .note[hidden] { display: none; }
 #ex-roll .row { margin: 4px 0; align-items: center; }

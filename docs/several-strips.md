@@ -40,7 +40,7 @@ deleted, or the roll is undone. The strip whose frame is worked on is never exch
   Stop of the strip in work.
 - **Export** sends a request for each strip, one after another, from the page; Stop ends it after the frame in work (`POST /api/export/stop`). A page loaded anew goes
   on with the strips left (`sessionStorage`), a page that is closed does not. Files are named by the number on the strip, not the number in the row.
-- **Copy to the whole roll** (`static/rollcopy.js`) is beside "Copy to all frames", which stays of the one strip. It asks first and can be taken back.
+- **Copy to all frames of the roll** (`static/rollcopy.js`), an icon, is beside "Copy to all frames", which stays of the one strip. It asks first and can be taken back.
 - Of the strip of the frame chosen only: the kind of film, **Start colours**, Auto crop.
 - For a roll of more than `KEEP` - 2 strips the program holds as many as it has (`Desk.room`), up to `MOST`. Tried with a small `KEEP`, not with so long a roll.
 

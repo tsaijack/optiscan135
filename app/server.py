@@ -779,7 +779,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.json({"path": folder_text(folder), "full": str(folder), "kept": kept, "not_copied": missed})
 
     def reveal(self, body: dict | None = None):
-        """Shows a folder in the file manager: body["path"] (a scan, a folder of the export), else the scans folder."""
+        """Shows a folder in the file manager: body["path"] (a scan, a folder of the export), else the scans folder. With "inside"
+        what is in it (a local addition)."""
         if (body or {}).get("path"):
             d = Path(str(body["path"])).expanduser()
             if not d.is_absolute() or not d.is_dir():
@@ -790,7 +791,7 @@ class Handler(BaseHTTPRequestHandler):
             d = scanner.SCANS
             if not d.is_dir():
                 return self.json({"error": "the scans folder does not exist yet"}, 404)
-        desktop.show_folder(d)
+        (desktop.show_inside if (body or {}).get("inside") else desktop.show_folder)(d)
         return self.json({"path": folder_text(d)})
 
     def calibration(self) -> dict:

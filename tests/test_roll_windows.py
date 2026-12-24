@@ -206,12 +206,12 @@ class El { constructor(tag) { Object.assign(this, { tag, kids: [], dataset: {}, 
   set innerHTML(h) { this.kids = [new El("img"), new El("span")]; this.kids[1].textContent = />([^<]*)<\\/span>/.exec(h)?.[1] ?? ""; }
   get firstChild() { return this.kids[0]; }
   append(...k) { for (const x of k) { x.up = this; this.kids.push(x); } } remove() { if (this.up) this.up.kids = this.up.kids.filter((x) => x !== this); }
-  querySelector(q) { return this.kids.find((k) => k.tag === q) || null; } addEventListener() {} get classList() { return { contains: (c) => this.className.split(" ").includes(c) }; } }
+  querySelector(q) { return this.kids.find((k) => k.tag === q) || null; } addEventListener() {} get classList() { return { contains: (c) => this.className.split(" ").includes(c), toggle: (c, on) => { this.dataset[c] = on; } }; } }
 const strip = new El("div"), app = new El("div"), img = new El("img");
 const card = (n, label) => { const c = new El("div"); c.className = "card"; c.dataset.n = String(n); const s = new El("span"); s.textContent = String(label); c.append(s); return c; };
 const every = () => strip.kids;
 globalThis.document = { getElementById: (id) => ({ filmstrip: strip, app, "strip-img": img })[id] ?? null, createElement: (t) => new El(t),
-  querySelectorAll: (q) => every().filter((e) => (q.includes(".mate") ? e.className.startsWith("mate") : e.className === "card")), querySelector: () => null };
+  querySelectorAll: (q) => every().filter((e) => (q.includes(".mate") ? /^mate/.test(e.className) || (q.includes(".strip-edge") && e.className === "strip-edge") : e.className === "card")), querySelector: () => null };
 globalThis.location = { pathname: "/", search: "" };
 globalThis.window = globalThis;
 globalThis.Event = class { constructor(t) { this.type = t; } };
@@ -226,7 +226,8 @@ let shows = "a"; const swaps = [];
 globalThis.optiscanShows = () => shows;
 globalThis.optiscanStrip = { id: "a", busy: false, settling: null, url: (u, s) => `${u}@${s}`, hold: async (s) => { if (s === "bad") return false; frames[s] ??= [1, 2, 3]; return true; }, swap: async (s, n) => { swaps.push([s, n]); return true; } };
 const cards = (s) => { shows = s; strip.kids = strip.kids.filter((k) => k.className !== "card"); for (const [i, l] of (frames[s] || []).entries()) strip.append(card(i + 1, l)); watched[0]?.([{ addedNodes: strip.kids, removedNodes: [] }]); };
-const row = () => [...strip.kids].sort((x, y) => (x.style.order || 0) - (y.style.order || 0)).map((k) => (k.className === "mate-gone" ? k.textContent : `${k.dataset.strip || shows}${k.dataset.own || k.dataset.n}=${k.querySelector("span").textContent}`)).join(" ");
+const laid = () => [...strip.kids].sort((x, y) => (x.style.order || 0) - (y.style.order || 0));
+const row = () => laid().filter((k) => k.className !== "strip-edge").map((k) => (k.className === "mate-gone" ? k.textContent : `${k.dataset.strip || shows}${k.dataset.own || k.dataset.n}=${k.querySelector("span").textContent}`)).join(" ");
 const wait = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 """
 
@@ -247,14 +248,19 @@ class RowOfFrames(unittest.TestCase):
         said = self.run_row("""said.push(row(), typeof optiscanMany);
             setRow(["b", "a", "gone"], "R"); await optiscanMany.ready; said.push(row(), optiscanMany.name, optiscanMany.places().length);
             setRow([]); said.push(row(), typeof optiscanMany, store.size);""", a=[2, 3], b=[1])
-        self.assertEqual(said, ["a1=2 a2=3", "undefined", "b1=1 a1=2 a2=3 Strip gone is not there", "R", 3, "a1=2 a2=3", "undefined", 0])
+        self.assertEqual(said, ["a1=2 a2=3", "undefined", "b1=1 a1=2 a2=3 Strip gone is missing", "R", 3, "a1=2 a2=3", "undefined", 0])
 
     def test_no_number_is_shown_that_is_not_sure(self):
         said = self.run_row("""setRow(["b", "new", "a"]); said.push(row()); await wait(0); await wait(0); said.push(row()); await optiscanMany.ready; said.push(row());
             setRow(["bad", "a"]); await optiscanMany.ready; said.push(row());""", a=[1, 2], b=[1])
         self.assertEqual((said[0], said[2]), ("a1=\u2026 a2=\u2026", "b1=1 new1=2 new2=3 new3=4 a1=5 a2=6"))
         self.assertIn(said[1], ("b1=1 a1=\u2026 a2=\u2026", said[2]))
-        self.assertEqual(said[3], "Strip bad is not there a1=1 a2=2")  # one that cannot be opened leaves the others their numbers
+        self.assertEqual(said[3], "Strip bad is missing a1=1 a2=2")  # one that cannot be opened leaves the others their numbers
+
+    def test_every_strip_begins_with_its_number(self):
+        look = 'said.push(laid().map((k) => (k.className === "strip-edge" ? `|${k.textContent}` : k.dataset.own || k.dataset.n || "gone")).join(" "), strip.dataset["of-roll"]);'
+        said = self.run_row(f"""setRow(["b", "gone", "a", "c"], "R"); await optiscanMany.ready; {look} setRow(["a"], "R"); await optiscanMany.ready; {look}""", a=[1, 2], b=[1], c=[1])
+        self.assertEqual(said, ["|1 1 |2 gone |3 1 2 |4 1", True, "1 2", False])
 
     def test_a_strip_that_leaves_is_gone_at_once_and_a_late_answer_does_not_bring_it_back(self):
         said = self.run_row("""setRow(["a", "b", "c"]); await optiscanMany.ready; slow = 30; dispatchEvent(new Event("optiscan:opened")); await wait(2);

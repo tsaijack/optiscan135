@@ -56,7 +56,7 @@ function show(title, inside, button, does, ready = true) {
   about.replaceChildren(...inside);
   wrong.textContent = "";
   Object.assign(go, { textContent: button, hidden: !button, disabled: !ready });
-  Object.assign(keepIt, { textContent: button ? "Keep" : "Close", disabled: false });
+  Object.assign(keepIt, { textContent: button ? "Cancel" : "Close", disabled: false });
   keepIt.onclick = () => ask.close();
   go.onclick = async () => {
     go.disabled = keepIt.disabled = working = true;
@@ -136,8 +136,8 @@ export async function askPreviews() {
   let s;
   try { s = await said("previews"); } catch (e) { failed(e); return; }
   const stay = Object.entries(s.stay).map(([why, n]) => line(`${n} stay${n === 1 ? "s" : ""}, ${STAY[why]}`)), total = s.go.reduce((sum, p) => sum + p.bytes, 0);
-  if (!s.go.length || s.refused) { show("No previews to clear", [make("ul", {}, ...stay), make("div", { className: "note", textContent: s.go.length ? s.refused : "" })], ""); return; }
-  show("Clear old previews?", [make("ul", {}, line(`${count(s.go.length, "preview")}, ${size(total)}, that no scan needs`), ...stay), make("div", { className: "note", textContent: BIN }),
+  if (!s.go.length || s.refused) { show("No previews to delete", [make("ul", {}, ...stay), make("div", { className: "note", textContent: s.go.length ? s.refused : "" })], ""); return; }
+  show("Delete old previews?", [make("ul", {}, line(`${count(s.go.length, "preview")}, ${size(total)}, that no scan needs`), ...stay), make("div", { className: "note", textContent: BIN }),
     ...(s.crowded ? [make("div", { className: "note warn", textContent: CROWDED })] : [])], "Move to Recycle Bin", async () => {
     const done = await said("previews", { confirm: s.go.map((p) => p.name) });
     return `${count(done.deleted.length, "preview")} in the Recycle Bin (${size(done.bytes)}). Empty it to get the room back.${done.kept ? ` ${done.kept} stayed. ${done.problem || ""}` : ""}`;

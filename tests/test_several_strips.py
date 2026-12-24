@@ -404,6 +404,7 @@ globalThis.sessionStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k,
 globalThis.location = { pathname: process.argv[4], search: process.argv[5], reload: () => reloads.push(1) };
 globalThis.document = { addEventListener() {}, getElementById: () => null };
 globalThis.window = globalThis;
+globalThis.dispatchEvent = () => true;
 globalThis.fetch = async (u, init) => {
   calls.push([init?.method || "GET", u, init?.body ?? null]);
   const i = answers.findIndex(([m, p]) => m === (init?.method || "GET") && u.startsWith(p));
