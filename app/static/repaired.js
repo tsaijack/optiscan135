@@ -8,23 +8,24 @@ const SIGNS = {
   changed: ["↻ Repair again", "Repaired before, but the marks or the settings of this frame have changed since: repair it again in the Dust window"],
 };
 const app = document.getElementById("app"), rows = ["filmstrip", "ex-frames"].map((id) => document.getElementById(id));
-const cards = () => rows.flatMap((r) => [...r.querySelectorAll("[data-n]")]);
+const cards = () => rows.flatMap((r) => [...r.querySelectorAll("[data-n], .mate:has(img[src])")]);
 const seen = () => app.style.display !== "none" && (app.classList.contains("tab-edit") || app.classList.contains("tab-export"));
-let states = {}, read = {}, timer = 0, asked = 0;
+const stripOf = (card) => card.dataset.strip || optiscanStrip.id, key = (card) => `${stripOf(card)}/${card.dataset.own || card.dataset.n}`;  // cards of other strips too (manystrips.js)
+let states = {}, read = {}, timer = 0, asked = 0;  // both by `key`
 
 function paint() {
   for (const card of cards()) {
-    const sign = SIGNS[states[card.dataset.n]];
+    const sign = SIGNS[states[key(card)]];
     let el = card.querySelector(".mended");
     if (!sign) { el?.remove(); continue; }
     if (!el) { el = document.createElement("em"); card.append(el); }
-    const name = `mended ${states[card.dataset.n]}`;
+    const name = `mended ${states[key(card)]}`;
     if (el.className !== name) { el.className = name; [el.textContent, el.title] = sign; }
   }
 }
 function tell() {
   const line = document.getElementById("ex-unread");
-  const out = [...rows[1].querySelectorAll(".ex-card.on")].filter((c) => read[c.dataset.n] === false).map((c) => window.optiscanLabel?.(c.dataset.n) ?? c.dataset.n);
+  const out = [...rows[1].querySelectorAll(".ex-card.on")].filter((c) => read[key(c)] === false).map((c) => (c.dataset.strip ? c.dataset.n : window.optiscanLabel?.(c.dataset.n)) ?? c.dataset.n);
   const text = !out.length ? "" : `Infrared not read in frame${out.length > 1 ? "s" : ""} ${out.join(", ")}: dust is not repaired there, except where you marked it. To have it repaired, read it in the Dust window first.`;
   if (line.textContent !== text) line.textContent = text;
   line.hidden = !text;
@@ -32,13 +33,15 @@ function tell() {
 async function ask() {
   if (!seen() || !cards().length) return;
   const turn = ++asked;
-  const got = await fetch("/api/dust/states").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const strips = [...new Set(cards().map(stripOf))];
+  const got = await Promise.all(strips.map((id) => fetch(optiscanStrip.url("/api/dust/states", id)).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
   if (turn !== asked) return;
-  states = got?.states || {};
-  read = got?.infrared_read || {};
+  const by = (what) => Object.fromEntries(got.flatMap((g, i) => Object.entries(g?.[what] || {}).map(([n, v]) => [`${strips[i]}/${n}`, v])));
+  states = by("states");
+  read = by("infrared_read");
   paint();
   tell();
-  if (!got || got.running) later(2000);  // the scan is still being opened, or a repair goes on: looked at again
+  if (got.some((g) => !g || g.running)) later(2000);  // the scan is still being opened, or a repair goes on: looked at again
 }
 function later(ms = 300) { clearTimeout(timer); timer = setTimeout(ask, ms); }
 

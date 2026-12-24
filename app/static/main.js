@@ -327,6 +327,7 @@ function loadFrame(n) {
 
 async function show(n) {
   if (between) return;
+  if ((n < 1 || n > state.scan.frames.length) && window.optiscanMany?.beyond(n)) return;  // the next strip of the roll (manystrips.js)
   n = Math.min(state.scan.frames.length, Math.max(1, n));
   state.frame = n;
   undo = null;
@@ -459,7 +460,7 @@ function refreshThumb(n) {
 function updateUi() {
   const s = cur();
   showFilmLine();
-  for (const [id, kind, off, now, tip] of [["reset", "reset", "Reset frame", "Undo reset", ["Reset every correction of this frame", "Put back the corrections this frame had before the reset"]], ["copy", "copy", "Copy to all frames", "Undo copy", ["Copy the corrections of this frame to all frames", "Put back the corrections every frame had before the copy"]]]) {
+  for (const [id, kind, off, now, tip] of [["reset", "reset", "Reset frame", "Undo reset", ["Reset every correction of this frame", "Put back the corrections this frame had before the reset"]], ["copy", "copy", "Copy to all frames", "Undo copy", [`Copy the corrections of this frame to all frames${window.optiscanMany ? " of its strip" : ""}`, "Put back the corrections every frame had before the copy"]]]) {
     const on = undo?.kind === kind;
     $(id).setAttribute("aria-label", on ? now : off);  // the button shows an icon only: its name is read from here and the title
     $(id).title = tip[on ? 1 : 0];
@@ -785,7 +786,7 @@ function buildCanvasInput() {
 
 // ---------- strip and filmstrip ----------
 // The number on the film of frame n of the scan (its window): a scan of frames 2, 3 and 5 shows 2, 3, 5, not 1, 2, 3.
-const label = (n) => state.scan?.frames?.find((f) => f.number === +n)?.label ?? n;
+const label = (n) => window.optiscanMany?.row(+n) ?? state.scan?.frames?.find((f) => f.number === +n)?.label ?? n;
 window.optiscanLabel = label;
 // `from`: the frames before this one have their cards (a scan still being opened gives its frames one after another).
 // The picture of the strip and the boxes on it come when the scan is whole: the strip is made of all its frames.

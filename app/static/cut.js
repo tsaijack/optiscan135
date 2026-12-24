@@ -243,6 +243,7 @@ function sayUncropped(yes) {
   if (yes && !note.textContent) note.textContent = `${UNCROPPED}${trim ? `; it will take ${trim} % off the edges` : ""}.`;
   else if (!yes && note.textContent.startsWith(UNCROPPED)) note.textContent = "";
 }
+window.optiscanCutting = () => !!(pending || sending);  // asked before another strip takes this one's place (strip.js)
 async function send() {
   if (sending) return;
   sending = true;
@@ -368,6 +369,9 @@ window.addEventListener("optiscan:frame", (e) => {  // also by a key, or by the 
   layer.querySelector(".cut-box.on")?.scrollIntoView({ block: "nearest" });
 });
 watch();
+// Another strip in the place of this one (strip.js): its own boxes come as soon as the page shows it.
+window.addEventListener("optiscan:opening", stop);
+window.addEventListener("optiscan:frame", (e) => { if (!layer && !e.detail?.saved) watch(); });
 
 // Auto crop: the server finds the picture inside every window of the holder and keeps that as the cut.
 const trimmedWindow = ([x0, x1, y0, y1], trim) => { const dx = Math.round(((x1 - x0) * trim) / 100), dy = Math.round(((y1 - y0) * trim) / 100); return [x0 + dx, x1 - dx, y0 + dy, y1 - dy]; };

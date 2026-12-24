@@ -5,3 +5,15 @@
 #tabs #strip-line button { flex: none; margin: 4px 0; padding: 0 12px; border-radius: 6px; background: var(--accent); color: #000; font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; }
 #tabs #strip-line button::before { content: none; }
 #tabs #strip-line button.drop { padding: 0 6px; background: none; color: inherit; }
+/* The frames of the other strips of the row, before and after those of the strip shown (manystrips.js). */
+.mate { flex: none; width: 128px; height: 88px; padding: 0; border: 2px solid var(--line-soft); border-radius: 5px; overflow: hidden; background: var(--well); cursor: pointer; position: relative; }
+.mate:hover { border-color: var(--track); }
+.mate img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.mate img:not([src]) { visibility: hidden; }
+.mate span { position: absolute; left: 3px; bottom: 1px; font-size: 11px; font-weight: normal; color: var(--text); text-shadow: 0 0 3px #000; }
+.mate-gone { flex: none; width: 128px; font-size: 11px; color: var(--dim); align-self: center; text-align: center; }
+.mates { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.mates:not(:empty) { margin: 6px 0; }
+.mates .mate { width: auto; height: 75px; }
+.mates .mate-gone { width: auto; }
+#app.switching .mate { pointer-events: none; }

@@ -91,6 +91,30 @@
     const dust = document.getElementById("dust-tab")?.contentWindow;
     return (await window.optiscanSave?.()) !== false && (await dust?.optiscanSettled?.()) !== false;
   }
+  async function settled() {  // a cut on its way ends first: what comes after it is of the strip it was made on
+    while (window.optiscanCutting?.()) await new Promise((f) => setTimeout(f, 100));
+    return saved();
+  }
+  // Another strip into the page without loading it anew, `frame` of it shown (manystrips.js): as scanner.js does with a scan just made.
+  async function swap(id, frame) {
+    if (going) return false;
+    going = true;
+    const tell = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail })), was = shown();
+    try {
+      if (!(await settled())) { say("Not saved yet: the program did not take the last change. Try again."); return false; }
+      tell("optiscan:opening");  // no correction is taken from here until the frames of the other strip are there
+      await window.optiscanSave?.();  // one made while the last was sent
+      const r = await openIt(id), now = await r.json();
+      if (!r.ok) { say(`Strip ${id}: ${now.error || "it could not be opened"}`); tell("optiscan:opened", { frame: was }); return false; }
+      if (tab() !== "scan" && !now.preview) write("edit", about(now));  // of one roll: the one before is not offered
+      pin(now);
+      const there = new Promise((f) => window.addEventListener("optiscan:frame", f, { once: true }));
+      tell("optiscan:opened", { frame });
+      if (tab() === "dust") there.then(() => document.querySelector('#tabs [data-tab="dust"]').click());  // its page is loaded for this strip
+      return true;
+    } catch { say("The program does not answer."); tell("optiscan:opened", { frame: was }); return false; } finally { going = false; }
+  }
+  const shown = () => +(document.querySelector("#filmstrip .card.on")?.dataset.n || 1);
   let going = false;
   async function go(s, to) {
     if (going) return;
@@ -177,5 +201,12 @@
     settle();
   });
 
-  window.optiscanStrip = { url, turn, made, missed, settle, get id() { return mine?.id; } };
+  // A strip held open beside the one shown, and ready: its pictures can be asked for.
+  async function hold(id) {
+    const r = await plain("/api/open", { method: "POST", body: JSON.stringify({ ...folder(id), beside: true }) }).catch(() => null);
+    if (r?.ok) await loaded(id);
+    return !!r?.ok;
+  }
+
+  window.optiscanStrip = { swap, hold, url, turn, made, missed, settle, get id() { return mine?.id; } };
 })();

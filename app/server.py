@@ -909,7 +909,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.json({"path": str(d), "text": folder_text(d)})
 
     def open(self, body: dict):
-        """Makes the named scan (or the folder at "path") the one the editor serves."""
+        """Makes the named scan (or the folder at "path") the one the editor serves. "beside": it is only held open, and the
+        one opened last stays that (static/manystrips.js; local addition)."""
         d, bad = self.folder_of(body)
         if bad:
             return self.json({"error": bad[0]}, bad[1])
@@ -943,7 +944,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 scan = new
                 threading.Thread(target=scan.load, daemon=True).start()
-            Handler.scan = scan
+            Handler.desk.look()
+            if body.get("beside") is not True:
+                Handler.scan = scan
             Handler.desk.hold(scan)
         return self.json({**scan.named(), "name": d.name, "path": str(d.resolve()), "mirror": bool(mirror)})
 

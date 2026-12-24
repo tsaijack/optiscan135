@@ -51,6 +51,7 @@
   #bar i, #ir-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
 </style>
 <link rel="stylesheet" href="look.css">
+<link rel="stylesheet" href="strip.css">
 </head>
 <body>
 <div id="app" class="v-whole">
@@ -346,7 +347,7 @@ async function save() { saving++; irMask = null; draw(); const n = frame, m = ma
 window.optiscanSettled = async () => { while (saving) await wait(50); return !unsaved; };  // asked before another strip takes this one's place (strip.js)
 function undo() { trial = null; if (history.length) { [marks, checked, review, level, grow] = history.pop(); showLevel(); save(); draw(); } }
 
-const lab = (n) => info?.labels?.[n - 1] ?? n;  // the number on the film of frame n of the scan
+const lab = (n) => window.optiscanMany?.row(n) ?? info?.labels?.[n - 1] ?? n;  // the number on the film of frame n of the scan
 // Under the picture of a frame, whether it is repaired. The editor says it (dust.Marks.repair_state), by what "Repair all" goes by.
 const STATES = { current: ['✓ Repaired', ', repaired'], changed: ['↻ Repair again', ', repaired before, but its marks or settings have changed since: repair it again'], none: ['Not repaired', ', not repaired'] };
 // The cards are made once; after that only what changed is written, so the small pictures are not fetched again and do not blink.
@@ -583,5 +584,6 @@ window.dustShown = async n => { const now = await get('info');
   job = await get('repair').catch(() => null); if (job) job.got = performance.now();  // one that runs is followed, one that has ended is told of
   resize(); show(); open(Math.min(Math.max(want, 1), info.frames)); if (running()) follow(false); })();
 </script>
+<script type="module" src="manystrips.js"></script>
 </body>
 </html>

@@ -16,6 +16,7 @@ from unittest import mock
 import test_dustexport as bed  # it sets the path to app/
 import desk
 import dust
+import framelist
 import scanner
 import server
 import simulated
@@ -442,6 +443,86 @@ class Page(unittest.TestCase):
         self.assertEqual((got["calls"], got["reloads"]), ([], 0))
 
 
+    def test_another_strip_comes_in_place_only_after_everything_is_saved(self):
+        opened = [["POST", "/api/open", 200, self.B]]
+        listen = "const told = []; globalThis.dispatchEvent = (e) => told.push([e.type, e.detail ?? null]); globalThis.CustomEvent = class { constructor(type, o) { this.type = type; this.detail = o?.detail; } }; globalThis.addEventListener = () => {}; globalThis.document.querySelector = () => ({ dataset: { n: '4' }, click() {} });"
+        for before in ("globalThis.optiscanSave = async () => false;", "globalThis.optiscanSave = async () => { throw new Error('gone'); };"):
+            got = self.run_page(f'{listen} {before} said.push(await optiscanStrip.swap("{NEW}", 2)); said.push(told.filter(([n, d]) => d?.frame === 2));', {"": self.A, "optiscan-tab": "edit"}, opened)
+            self.assertEqual((got["said"], got["calls"], json.loads(got["kept"]["optiscan-strip"])["id"]), ([False, []], [], OLD))
+        cut = "let n = 0; globalThis.optiscanCutting = () => ++n < 3; globalThis.optiscanSave = async () => { said.push(n); return true; };"
+        got = self.run_page(f'{listen} {cut} said.push(await optiscanStrip.swap("{NEW}", 2), told);', {"": self.A, "-edit": self.A, "optiscan-tab": "edit"}, opened)
+        self.assertEqual(got["said"], [3, 3, True, [["optiscan:opening", None], ["optiscan:opened", {"frame": 2}]]])  # a cut on its way ended first
+        self.assertEqual((json.loads(got["kept"]["optiscan-strip"])["id"], got["reloads"], "optiscan-strip-before" in got["kept"]), (NEW, 0, False))
+        # it cannot be opened: the strip that was there comes back, on its frame
+        got = self.run_page(f'{listen} said.push(await optiscanStrip.swap("{NEW}", 2), told);', {"": self.A, "optiscan-tab": "edit"}, [["POST", "/api/open", 404, {"error": "no pass.raw in that scan"}]])
+        self.assertEqual((got["said"], json.loads(got["kept"]["optiscan-strip"])["id"]), ([False, [["optiscan:opening", None], ["optiscan:opened", {"frame": 4}]]], OLD))
+
+    def test_a_strip_held_beside_leaves_the_page_with_its_own(self):
+        got = self.run_page(f'said.push(await optiscanStrip.hold("{NEW}"), optiscanStrip.id);', {"": self.A}, [["POST", "/api/open", 200, self.B], ["GET", "/api/scan", 200, {"ready": True}]])
+        self.assertEqual((got["said"], json.loads(got["calls"][0][2])), ([True, OLD], {"name": NEW, "beside": True}))
+
+
+class Row(Several):
+    """The frames of several strips in one row, and back (app/framelist.py, static/framelist.js)."""
+
+    def test_there_and_back(self):
+        strips = [("a", 6), ("b", 0), ("c", 3), ("d", None), ("e", 6)]
+        row = framelist.row(strips)
+        self.assertEqual((len(row), row[0], row[6], row[14]), (15, ("a", 1), ("c", 1), ("e", 6)))
+        for n, place in enumerate(row, 1):
+            self.assertEqual(framelist.number(row, *place), n)
+        self.assertIsNone(framelist.number(row, "b", 1))
+        self.assertEqual(framelist.row([("a", 2)]), [("a", 1), ("a", 2)])  # one strip: its own numbers
+
+    @unittest.skipIf(shutil.which("node") is None, "node is not installed")
+    def test_the_page_has_the_same_row(self):
+        strips = [("a", 6), ("b", 0), ("c,\u00e9 1", 3), ("d", None), ("e", 6)]
+        js = f"""import {{ frameList, stripsAsked }} from {json.dumps((STATIC / 'framelist.js').as_uri())};
+            const strips = {json.dumps([{"id": s, "frames": None if n is None else [k + 2 for k in range(n)]} for s, n in strips])}, l = frameList(strips);
+            console.log(JSON.stringify([l.row.map((p) => [p.strip, p.number]), l.row.map((p) => l.of(p.strip, p.number)), l.of("b", 1), l.at(0), l.at(16), l.at(7).label,
+              stripsAsked("?x=1&strips=" + strips.map((s) => encodeURIComponent(s.id)).join(",") + ",a&check"), stripsAsked("?check"), stripsAsked("")]));"""
+        r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        row, back, none, before, after, label, asked, no, empty = json.loads(r.stdout)
+        self.assertEqual([tuple(p) for p in row], framelist.row(strips))
+        self.assertEqual(back, list(range(1, 16)))
+        self.assertEqual((none, before, after, label, asked, no, empty), (0, None, None, 2, [s for s, _ in strips], [], []))
+
+    def test_the_frames_are_told_before_a_strip_is_open(self):
+        self.make(NEW)
+        ask = lambda: self.ask("GET", f"/api/frames?strips={NEW},{OLD},gone,{OLD}")[1]["strips"]
+        new, old, gone = ask()
+        self.assertEqual((new["id"], new["frames"], old["frames"], gone["missing"]), (NEW, None, [1, 2, 3, 4, 5, 6], True))
+        self.assertIsNone(self.ask("GET", f"/api/scan?scan={NEW}")[1].get("ready"))  # it was not opened for it
+        self.open_strip(NEW)
+        windows = self.ask("GET", f"/api/cut?scan={NEW}")[1]["windows"]
+        self.assertEqual(self.ask("POST", f"/api/cut?scan={NEW}", {"windows": windows[:4]})[0], 200)
+        self.until(lambda: self.ask("GET", f"/api/scan?scan={NEW}")[1], lambda s: s["ready"])
+        self.assertEqual([len(s["frames"]) for s in ask()[:2]], [4, 6])
+        server.Handler.scan = None
+        server.Handler.desk.forget(self.scans.resolve() / NEW)
+        self.assertEqual([len(s["frames"]) for s in ask()[:2]], [4, 6])  # from its files
+
+    def test_a_correction_goes_by_the_strip_when_the_row_has_moved(self):
+        """Frame 8 of the row is frame 2 of the second strip. The first is then cut into 4: the page that has not heard of it saves
+        by strip and number, and the correction is where it was made."""
+        self.make(NEW)
+        self.open_strip(NEW)
+        place = framelist.row([(OLD, 6), (NEW, 6)])[7]
+        windows = self.ask("GET", f"/api/cut?scan={OLD}")[1]["windows"]
+        self.ask("POST", f"/api/cut?scan={OLD}", {"windows": windows[:4]})
+        self.assertEqual(self.ask("PUT", f"/api/frame/{place.number}/settings?scan={place.strip}", SETTINGS)[0], 200)
+        self.assertEqual(list(self.kept(NEW)["frames"]), ["2"])
+        self.until(lambda: self.ask("GET", f"/api/scan?scan={OLD}")[1], lambda s: s["ready"])
+        self.assertNotIn("2", {n for n, s in self.kept(OLD)["frames"].items() if s.get("brightness")})
+
+    def test_held_beside_is_not_the_one_opened_last(self):
+        self.make(NEW)
+        self.assertEqual(self.ask("POST", "/api/open", {"name": NEW, "beside": True})[0], 200)
+        self.assertEqual((server.Handler.scan.id, self.ask("GET", "/api/scan")[1]["id"]), (OLD, OLD))
+        self.until(lambda: self.ask("GET", f"/api/scan?scan={NEW}")[1], lambda s: s["ready"])
+
+
 class Sources(unittest.TestCase):
     def test_what_is_saved_names_the_strip_it_was_made_on(self):
         main, dust_page = (STATIC / "main.js").read_text(encoding="utf-8"), (STATIC / "dust.html").read_text(encoding="utf-8")
@@ -455,3 +536,16 @@ class Sources(unittest.TestCase):
             for line in path.read_text(encoding="utf-8").splitlines():
                 if re.search(r"/api/frame/[^ ]*thumb\.jpg", line) and not line.lstrip().startswith("//"):
                     self.assertRegex(line, r"optiscanStrip\.url\(|load\(", f"{path.name}: {line.strip()[:120]}")
+
+    def test_without_several_strips_asked_for_nothing_is_added(self):
+        many = (STATIC / "manystrips.js").read_text(encoding="utf-8")
+        self.assertIn("if (asked.length) {\n  window.optiscanMany =", many)
+        self.assertIn("!asked.length ? Promise.resolve()", many)
+        for name in ("main.js", "export.js", "dust.html"):  # and the windows ask for it with a way out
+            for use in re.findall(r"optiscanMany.", (STATIC / name).read_text(encoding="utf-8")):
+                self.assertIn(use[-1], "? ", name)
+
+    def test_an_export_of_the_edit_window_is_of_the_strip_shown_there(self):
+        js = (STATIC / "export.js").read_text(encoding="utf-8")
+        self.assertIn("!places ? [{ on: optiscanStrip.id, frames: numbers }]", js)  # not of the strip the Export window saw last
+        self.assertIn("run(null, scan.frames.filter((f) => ticked.has(f.number)).map((f) => placeOf(f.number)))", js)
