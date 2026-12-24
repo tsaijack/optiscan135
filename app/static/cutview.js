@@ -180,7 +180,7 @@ async function refresh(anew) {
   if (anew) stamp = Date.now();  // also while another window is shown: the pictures are other ones when this one comes back
   if (!shown()) return;
   const n = chosen(), on = window.optiscanShows?.() || "";
-  if (on && on !== optiscanStrip.id) return later(100, anew);  // the frames of the strip that comes are not in the page yet
+  if (on && on !== optiscanStrip.id) return later(60, anew);  // the frames of the strip that comes are not in the page yet
   const still = () => n === chosen() && on === (window.optiscanShows?.() || "");
   if (!n) { soft.removeAttribute("src"); softWant = bigUrl = ""; bigBusy = false; dropSharp(); frame = 0; $("cut-view-name").textContent = ""; return; }
   let size;
