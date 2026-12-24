@@ -35,7 +35,7 @@ deleted, or the roll is undone. The strip whose frame is worked on is never exch
   the strip of the frames there, `optiscanStrip.id` the one that comes. Pictures, numbers and boxes go by the first, and a request for a
   frame says its strip itself. Code that asks for a frame by its number alone gets that of the wrong strip here.
 - **No number that is not sure.** After a strip whose frames nobody knows yet (never opened) the numbers are shown as "…" until it is open.
-- **Repair the roll, Read the roll** (Dust): `app/rollwork.py` does one strip after the other as the buttons do for one strip, in the program, so it goes on
+- **Repair all, Read all frames** (Dust) are of the whole roll, with the same words as for one strip and the number of frames on the button: `app/rollwork.py` does one strip after the other as the buttons do for one strip, in the program, so it goes on
   whichever strip is looked at and when the page is loaded anew; not when the program ends. `GET /api/rolls/work` says how far it is. Stop ends it, also the
   Stop of the strip in work.
 - **Export** sends a request for each strip, one after another, from the page; Stop ends it after the frame in work (`POST /api/export/stop`). A page loaded anew goes

@@ -1,6 +1,7 @@
 // The Dust window with a roll chosen: "Repair all" and "Read all frames" are of the whole roll, one strip after the other, with
 // one bar and one Stop, and the frames of the other strips have their signs too. The work is the program's (app/rollwork.py):
-// it goes on whichever strip is looked at. With one strip alone nothing here does anything. Local addition (Film-scanner,
+// it goes on whichever strip is looked at. The two buttons have the same words with a strip alone, and say of how many frames
+// they are; with one strip nothing else here does anything. Local addition (Film-scanner,
 // 2026-12-24), not upstream: docs/several-strips.md.
 const el = (name) => document.getElementById(name), id = optiscanStrip.id;  // of dust.html
 const many = () => (window.optiscanMany?.active ? window.optiscanMany : null);
@@ -16,20 +17,18 @@ box.innerHTML = '<div class="roll-bar" hidden><i></i></div><div class="text note
 el("all-note").after(box);
 const [bar, line, stopRow] = box.children;
 
-const own = { repair: el("repair-all"), read: el("ir-read-all") }, was = {};
-for (const [k, b] of Object.entries(own)) was[k] = [b.textContent, b.title];
+const own = { repair: el("repair-all"), read: el("ir-read-all") };
 const unread = () => Object.values(states).reduce((sum, s) => sum + Object.values(s?.infrared_read || {}).filter((v) => v === false).length, 0);
 /** What the two buttons say and whether they can be pressed; after every drawing of the page (dust.html). */
 function buttons() {
-  const roll = many();
-  if (roll) {
-    const n = roll.strips().length, of = `all ${roll.list.length} frames of ${roll.name || "the roll"}, ${n} strip${plural(n)}, one after the other`;
-    say(own.repair, "Repair the roll", `Repair ${of}. Frames that are repaired as they are marked now are passed over. Only what is marked is repaired: the infrared is not read by it`);
-    say(own.read, "Read the roll", `Look for dust in the infrared picture of ${of}. Frames that were read, and what you set in them, are left as they are`);
-    own.repair.disabled = asking || !!work?.running;
-    own.read.disabled = own.repair.disabled || !unread();
-    if (unread()) el("ir-read-row").hidden = false;
-  } else for (const [k, b] of Object.entries(own)) say(b, ...was[k]);
+  const roll = many(), n = roll?.strips().length, count = roll ? roll.list.length : el("cards").children.length, few = count ? ` (${count})` : "";
+  const of = `every frame of ${roll ? `the roll${roll.name ? ` "${roll.name}"` : ""}, ${count} frame${plural(count)} on ${n} strip${plural(n)}` : `this strip${count ? `, ${count} frame${plural(count)}` : ""}`}, one after the other`;
+  say(own.repair, `Repair all${few}`, `Repair ${of}. Frames that are repaired as they are marked now are passed over. Only what is marked is repaired: the infrared is not read by it`);
+  say(own.read, `Read all frames${few}`, `Look for dust in the infrared picture of ${of}. Frames that were read, and what you set in them, are left as they are`);
+  if (!roll) return;
+  own.repair.disabled = asking || !!work?.running;
+  own.read.disabled = own.repair.disabled || !unread();
+  if (unread()) el("ir-read-row").hidden = false;
 }
 function say(b, text, title) { if (b.textContent !== text) b.textContent = text; if (b.title !== title) b.title = title; }
 for (const [what, b] of Object.entries(own)) b.addEventListener("click", (e) => {  // before the page's own answer to it
@@ -95,7 +94,7 @@ function ended(roll) {
   const called = (strip) => `Strip ${roll.strips().indexOf(strip) + 1 || strip}`, left = work.strips.length - work.done.length;
   const wrong = work.done.flatMap((d) => [...(d.error ? [`${called(d.strip)}: ${d.error}.`] : []), ...(d.batch?.failed || []).map((f) => `Frame ${roll.list.text(roll.list.of(d.strip, f.frame))}: ${f.why}.`)]);
   const not = work.what === "repair" ? unread() : 0;
-  return [`${work.what === "repair" ? "Repair" : "Reading"} of the roll${work.stopped ? " was stopped" : ""}: ${parts.join(", ") || "nothing to do"}${left > 0 ? `; ${left} strip${plural(left)} not begun` : ""}.`, ...wrong,
+  return [`${work.what === "repair" ? "Repair all" : "Read all"}${work.stopped ? " was stopped" : ""}: ${parts.join(", ") || "nothing to do"}${left > 0 ? `; ${left} strip${plural(left)} not begun` : ""}.`, ...wrong,
     ...(not ? [`The infrared of ${not} frame${plural(not)} has not been read: only what you marked is repaired there.`] : [])].join(" ");
 }
 

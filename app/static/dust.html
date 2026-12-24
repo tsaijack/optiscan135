@@ -37,7 +37,8 @@
   #repair { flex: 1.6; }
   #stop-row[hidden], #all-note:empty { display: none; }
   .only-check, .only-pieces { display: none; }
-  #app.v-check .only-check, #app.v-check .only-pieces, #app.v-mark .only-pieces { display: flex; }
+  #app.v-check .only-check, #app.v-check .only-pieces, #app.v-mark .only-pieces, #app.v-repaired :is(.only-check, .only-pieces) { display: flex; }
+  #app.v-repaired :is(#good, #bad) { display: none; } #app.v-repaired #before { flex: 1; } #ir-read, #ir-read-all { padding: 0 2px; } #app #ir-read-all { flex: 1.35; }  /* with the number of the frames on it */
   #what { min-height: 48px; }
   kbd { background: var(--ctl2); border-radius: 3px; padding: 0 4px; font: 11px ui-monospace, monospace; }
   #badge { position: absolute; left: 10px; top: 10px; padding: 3px 10px; border-radius: 4px; background: rgba(24, 24, 24, .78); color: #fff; font-size: 12px; pointer-events: none; }
@@ -66,6 +67,7 @@
         <button data-mode="whole" title="The whole frame as it is developed now, to move about freely (Esc)">Whole</button>
         <button data-mode="mark" title="The frame as it is developed now, a piece at a time: mark the dust in the piece, then go to the next (T)">Mark</button>
         <button data-mode="check" title="The same pieces after Repair, to judge the result (R)">Check</button>
+        <button data-mode="repaired" title="The whole frame after Repair: zoom and drag it, and go through the frames of the film with the arrow keys (W)">Repaired</button>
       </div>
       <div id="what" class="text note"></div>
       <div class="row only-pieces" title="The pieces of the frame, left to right and top to bottom">
@@ -76,7 +78,7 @@
       <div class="row only-check">
         <button id="good" title="The repair of this piece is good; go to the next repaired piece (G)">Good</button>
         <button id="bad" title="The repair failed here: mark what is wrong and repair again (B)">Bad</button>
-        <button id="before" title="Hold down to see this piece as it was before the repair (A)">Before</button>
+        <button id="before" title="Hold down to see the picture as it was before the repair (A, or \ as in Edit)">Before</button>
       </div>
       <div class="row only-check"><button id="outline" title="A thin line around every place that was repaired; it never lies on the place itself (O)">Show repaired places</button></div>
     </section>
@@ -122,7 +124,7 @@
     </section>
     <section>
       <h2>Repair</h2>
-      <div class="row"><button id="repair" class="big" title="Replace everything marked in this frame; then the repaired pieces are shown to check">Repair this frame</button>
+      <div class="row"><button id="repair" class="big" title="Replace everything marked in this frame; then it is shown repaired, to check">Repair this frame</button>
         <button id="repair-all" class="big" title="Repair every frame of the scan, one after the other. Frames that are repaired as they are marked now are passed over. Only what is marked is repaired: the infrared is not read by it">Repair all</button></div>
       <div class="row" id="stop-row" hidden><button id="stop" class="big" title="End the repair in a few seconds. The frame it is at stays as it was before, and its next repair goes on from the pieces already made; the frames already repaired are kept">Stop</button></div>
       <div id="bar" hidden><i></i></div>
@@ -145,7 +147,13 @@ const API = '/api/dust/', COLOUR = { dust: '255,77,106', scratch: '53,183,255' }
 const WHAT = {
   whole: 'The whole frame <b>as it is developed now</b>. Paint with the mouse; wheel zooms, <kbd>Space</kbd> + drag moves.',
   mark: 'The frame <b>as it is developed now</b>, piece by piece. Mark the dust, then <kbd>Enter</kbd> for the next piece. A skipped piece counts as fully marked.',
-  check: 'The pieces <b>after repair</b>. <kbd>G</kbd> good, <kbd>B</kbd> bad; hold <kbd>A</kbd> for the piece before. The yellow lines are around what was repaired; <kbd>O</kbd> hides them.' };
+  check: 'The pieces <b>after repair</b>. <kbd>G</kbd> good, <kbd>B</kbd> bad; hold <kbd>A</kbd> for the piece before. The yellow lines are around what was repaired; <kbd>O</kbd> hides them.',
+  repaired: 'The whole frame <b>after repair</b>. Wheel zooms, drag moves; hold <kbd>\\</kbd> for before, <kbd>O</kbd> marks on or off, <kbd>→</kbd> next frame.' };
+// "Repaired", the whole repaired frame, is a look and not a place to mark: the mouse moves it, and a brush chosen goes back to Whole at the
+// same place. It stays from frame to frame, over the strips of a roll too, so that a film is gone through with the arrow keys (`LOOK`:
+// "on", or "step" for the page of the next strip: a frame come to by a step is shown in it even when it is not repaired). Local addition.
+const LOOK = 'optiscan-dust-look';
+const looked = v => { try { if (v === undefined) return sessionStorage.getItem(LOOK); v ? sessionStorage.setItem(LOOK, v) : sessionStorage.removeItem(LOOK); } catch { /* no storage: until the page is left */ } };
 const VIEW = 'optiscan-dust-view';  // sessionStorage: where the frame was looked at last, for the page loaded anew
 // `picture` is the developed frame; until it is there `rough` (the frame as Edit shows it small) is drawn in its place,
 // stretched to `frameSize`, the size of the frame in pixels: places and zoom are those of the frame from the first moment.
@@ -180,8 +188,8 @@ function setLined(on) { lined = on; try { sessionStorage.setItem(LINED, on ? 'on
 
 // ---- the view ----
 function resize() { const b = c.getBoundingClientRect(); if (!b.width) return;  // another window of the editor is shown
-  const d = dims(), whole = mode == 'whole' && placed && d && Math.abs(zoom - Math.min(c.width / d[0], c.height / d[1])) < 1e-6;  // the whole frame filled the window: so it does the new one
-  c.width = b.width * devicePixelRatio; c.height = b.height * devicePixelRatio; whole ? fit() : mode == 'whole' ? draw() : showPiece(); }
+  const d = dims(), whole = !piecewise() && placed && d && Math.abs(zoom - Math.min(c.width / d[0], c.height / d[1])) < 1e-6;  // the whole frame filled the window: so it does the new one
+  c.width = b.width * devicePixelRatio; c.height = b.height * devicePixelRatio; whole ? fit() : piecewise() ? showPiece() : draw(); }
 function toFrame(e) { const b = c.getBoundingClientRect();
   return [((e.clientX - b.left) * devicePixelRatio - ox) / zoom, ((e.clientY - b.top) * devicePixelRatio - oy) / zoom]; }
 function fitBox(b, share) { zoom = Math.min(c.width / (b[2] - b[0]), c.height / (b[3] - b[1])) * share;
@@ -211,16 +219,22 @@ function pieces() { if (!picture) return []; const w = picture.width, h = pictur
   return out; }
 function touches(m, b) { return m.points.some(p => p[0] > b[0] - m.r && p[0] < b[2] + m.r && p[1] > b[1] - m.r && p[1] < b[3] + m.r); }
 const marked = b => marks.some(m => touches(m, b));
-const same = (a, b) => a.every((v, i) => v == b[i]);
-function piece() { const p = pieces(); return mode == 'whole' || !p.length ? null : p[Math.min(ti, p.length - 1)]; }
+const same = (a, b) => a.every((v, i) => v == b[i]), piecewise = () => mode == 'mark' || mode == 'check';
+function piece() { const p = pieces(); return !piecewise() || !p.length ? null : p[Math.min(ti, p.length - 1)]; }
 function showPiece() { const b = piece(); if (b) fitBox(b, .97); else draw(); }
 function verdict(b) { const v = review.find(v => same(v.box, b)); return v ? v.verdict : null; }
-function setMode(m) { if (m == 'check' && !repaired) { note = 'Nothing is repaired in this frame yet: press Repair.'; draw(); return; }
-  const from = mode; mode = m; note = ''; app.className = 'v-' + m;
+function setMode(m) { if ((m == 'check' || m == 'repaired') && !repaired) { note = 'Nothing is repaired in this frame yet: press Repair.'; draw(); return; }
+  const from = piecewise() ? mode : 'whole', there = from == mode; mode = m; note = ''; looked(m == 'repaired' ? 'on' : ''); if (m == 'repaired' && irView) setView(false); app.className = 'v-' + m;
   if (m == 'mark' && from == 'whole') { const p = pieces(), first = p.findIndex(b => !checked.some(k => same(k, b))); ti = first < 0 ? 0 : first; }
   if (m == 'check' && from == 'whole') { const p = pieces(), first = p.findIndex(b => marked(b) && !verdict(b)); ti = first < 0 ? Math.max(0, p.findIndex(marked)) : first; }
-  show(); m == 'whole' ? fit() : showPiece(); }
-function go(d) { const p = pieces(); if (mode == 'whole' || !p.length) return;
+  show(); if (piecewise()) showPiece(); else if (from != 'whole' || there && m == 'whole') fit(); }  // between Whole and Repaired the place looked at stays
+// The frame before or after this one, in the strips of the roll too.
+function goFrame(d) { const n = frame + d, many = window.optiscanMany; note = '';
+  if (many?.missed(optiscanStrip.id, n)) return;  // another strip is on its way: this frame is asked for instead
+  if (n >= 1 && n <= info.frames) { open(n, true); return; }
+  looked('step'); if (many?.beyond(n)) return;
+  looked('on'); note = d > 0 ? 'That was the last frame.' : 'That was the first frame.'; draw(); }
+function go(d) { if (mode == 'repaired') { goFrame(d); return; } const p = pieces(); if (mode == 'whole' || !p.length) return;
   if (d > 0 && mode == 'mark' && !checked.some(k => same(k, p[ti]))) change(marks, checked.concat([p[ti]]));
   if (ti + d >= p.length) { note = mode == 'mark' ? 'That was the last piece: press Repair.' : 'That was the last piece.'; draw(); return; }
   note = ''; ti = Math.max(0, ti + d); showPiece(); }
@@ -238,25 +252,27 @@ function draw() {
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#404040'; g.fillRect(0, 0, c.width, c.height);
   if (said != mode) { $('what').innerHTML = WHAT[mode]; said = mode; } $('size').textContent = r + ' px';
   const p = pieces(), b = piece(), at = Math.min(ti, p.length - 1) + 1;
-  $('piece').textContent = p.length ? `${at} of ${p.length}` : '';
-  const shown = picture || rough, d = dims();
-  c.style.cursor = pan ? 'grabbing' : space ? 'grab' : shown && d ? 'none' : 'default';  // over the picture the ring of the brush is the pointer
+  const look = mode == 'repaired', row = window.optiscanMany?.active && window.optiscanMany.list;
+  $('piece').textContent = look ? `${lab(frame)} of ${row ? row.length : info.frames}` : p.length ? `${at} of ${p.length}` : '';
+  const shown = picture || rough || (look ? repaired : null), d = dims();
+  c.style.cursor = pan ? 'grabbing' : space || look ? 'grab' : shown && d ? 'none' : 'default';  // over the picture the ring of the brush is the pointer
   $('repair').classList.toggle('primary', repairedInfo ? marks.length > repairedInfo.marks : marks.length > 0);  // the next step only while there is something to repair
   $('busy').hidden = !frame || !!picture || failed; tick();
   if (!shown || !d) { g.fillStyle = '#bbb'; g.font = `${15 * devicePixelRatio}px -apple-system, sans-serif`; g.textAlign = 'center';
     if (failed || !frame || performance.now() - openedAt > 400) g.fillText(failed ? note : frame ? `Opening frame ${lab(frame)}… (about 15 seconds the first time)` : note, c.width / 2, c.height / 2); $('state').textContent = ''; $('badge').textContent = ''; return; }
-  const after = mode == 'check' && repaired && !aDown, pieced = !after && frame == mendedOf ? mended.filter(q => q.img) : [];
+  const after = (mode == 'check' || look) && repaired && !aDown, pieced = !after && frame == mendedOf ? mended.filter(q => q.img) : [];
   g.setTransform(zoom, 0, 0, zoom, ox, oy); g.imageSmoothingEnabled = zoom < 1 || !picture; const inIr = irView && !!irPicture && !aDown; if (inIr) g.drawImage(irPicture, 0, 0, d[0], d[1]); else g.drawImage(after ? repaired : shown, 0, 0, d[0], d[1]);
   g.imageSmoothingEnabled = zoom < 1; if (!inIr) for (const q of pieced) g.drawImage(q.img, q.box[0], q.box[1]);
   const done = m => mendedMarks.has(m) && pieced.some(q => m.points[0][0] >= q.box[0] && m.points[0][0] < q.box[2] && m.points[0][1] >= q.box[1] && m.points[0][1] < q.box[3]);
-  const old = mode == 'check' && repairedInfo ? repairedInfo.marks : 0;   // while checking, the repaired marks stay out of the way
-  if (mode != 'check' && !hDown) { g.lineWidth = 2 / zoom; g.strokeStyle = 'rgba(76,217,100,.8)'; g.fillStyle = 'rgba(76,217,100,.05)';
+  const old = (mode == 'check' || look) && repairedInfo ? repairedInfo.marks : 0;   // while checking, the repaired marks stay out of the way
+  if (mode != 'check' && !look && !hDown) { g.lineWidth = 2 / zoom; g.strokeStyle = 'rgba(76,217,100,.8)'; g.fillStyle = 'rgba(76,217,100,.05)';
     for (const k of checked.concat(stroke && stroke.box ? [stroke.box] : [])) { g.fillRect(k[0], k[1], k[2] - k[0], k[3] - k[1]); g.strokeRect(k[0], k[1], k[2] - k[0], k[3] - k[1]); } }
   g.lineCap = g.lineJoin = 'round';
-  const ring = 1.5 * devicePixelRatio / zoom, exact = !!irMask && !trial && mode != 'check' && zoom / devicePixelRatio > .3;  // small on the screen the marks are easier to see
+  const ring = 1.5 * devicePixelRatio / zoom, exact = !!irMask && !trial && mode != 'check' && !look && zoom / devicePixelRatio > .3;  // small on the screen the marks are easier to see
   if (exact && !hDown) { g.globalAlpha = inIr ? .4 : .6; g.imageSmoothingEnabled = zoom < 1; g.drawImage(irMask, 0, 0, d[0], d[1]); g.globalAlpha = 1; }
   shownMarks().concat(stroke && stroke.points ? [stroke] : []).forEach((m, i) => {
-    if (mode == 'check' ? (i < old) != hDown : hDown) return;
+    if (look && !lined && !hDown) return;  // one switch for all that is drawn over the picture
+    if (mode == 'check' || look ? (i < old) != hDown : hDown) return;
     if (!inIr && pieced.length && done(m)) return;  // repaired a moment ago: the place is shown, not the mark over it
     if (exact && m.ir && m.d != null && !(inIr && m.points.length == 1)) return;  // its pixels are shown
     if (inIr && m.points.length == 1) {  // a ring: what is dark in the infrared is to be seen, not covered
@@ -268,14 +284,14 @@ function draw() {
     g.fillRect(-far, b[1], far + b[0], b[3] - b[1]); g.fillRect(b[2], b[1], far, b[3] - b[1]);
     const v = mode == 'check' ? verdict(b) : null;
     if (v) { g.lineWidth = 4 / zoom; g.strokeStyle = v == 'good' ? '#4cd964' : '#ff4d6a'; g.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]); } }
-  if (mode == 'check' && repaired && lined && !inIr) outline();  // over what is dimmed too: with the whole frame in view it says where all of it was repaired
-  if (mouse && !pan && !space) { g.beginPath(); g.lineWidth = 1.5 / zoom; const a = kind == 'area' && !erasing(), l = 12 / zoom;
+  if ((mode == 'check' || look) && repaired && lined && !inIr) outline();  // over what is dimmed too: with the whole frame in view it says where all of it was repaired
+  if (mouse && !pan && !space && !look) { g.beginPath(); g.lineWidth = 1.5 / zoom; const a = kind == 'area' && !erasing(), l = 12 / zoom;
     if (a) { g.moveTo(mouse[0] - l, mouse[1]); g.lineTo(mouse[0] + l, mouse[1]); g.moveTo(mouse[0], mouse[1] - l); g.lineTo(mouse[0], mouse[1] + l); }
     else g.arc(mouse[0], mouse[1], r, 0, 7);
     g.strokeStyle = erasing() ? '#fff' : a ? '#4cd964' : `rgb(${COLOUR[kind]})`; g.stroke(); }
   const n = { dust: 0, scratch: 0 }; shownMarks().forEach(m => n[m.kind]++);
   const fresh = repairedInfo ? marks.length - repairedInfo.marks : marks.length;
-  $('badge').textContent = `Frame ${lab(frame)}` + (b ? ` · piece ${at} of ${p.length}` : '') + (inIr ? ' · INFRARED: dust is dark' : mode == 'check' ? (aDown ? ' · BEFORE the repair' : ' · AFTER the repair') + (b && !marked(b) ? ' · nothing was marked here' : '')
+  $('badge').textContent = `Frame ${lab(frame)}` + (b ? ` · piece ${at} of ${p.length}` : '') + (inIr ? ' · INFRARED: dust is dark' : look && !repaired ? (marks.length ? ' · not repaired yet' : ' · nothing is marked: not repaired') : mode == 'check' || look ? (aDown ? ' · BEFORE the repair' : ' · AFTER the repair') + (b && !marked(b) ? ' · nothing was marked here' : '')
     : picture ? ' · as it is developed now' : failed ? '' : ' · a quick picture: the frame is being developed…');
   $('state').textContent = (note ? note + '   ' : '') + (picture || failed ? '' : 'Marking starts when the developed frame is there.   ') + `${n.dust} dust, ${n.scratch} ${n.scratch == 1 ? 'scratch' : 'scratches'} · ${Math.round(zoom / devicePixelRatio * 100)} %` + (saving ? ' · saving…' : '');
   const ir = shownMarks().filter(m => m.ir).length; aboutInfrared(inIr);
@@ -370,7 +386,7 @@ async function load(src) { const img = new Image(); img.src = optiscanStrip.url(
 // An opening that another has overtaken changes nothing: every await of open() is followed by `turn != opening`. Without
 // it the marks of one frame could arrive under another and be saved there by the next stroke (the first opening of a
 // frame with an infrared picture takes seconds on the server).
-async function open(n) { const turn = ++opening; openedAt = performance.now(); setTimeout(draw, 450); frame = n; picture = rough = repaired = repairedInfo = null; marks = []; checked = []; review = []; history = []; mode = 'whole'; app.className = 'v-' + mode; ti = 0; note = ''; unsaved = ''; irRead = null;
+async function open(n, step) { const turn = ++opening; openedAt = performance.now(); setTimeout(draw, 450); frame = n; picture = rough = repaired = repairedInfo = null; marks = []; checked = []; review = []; history = []; mode = (mode == 'repaired' || looked()) && (step || looked() == 'step' || info.repaired?.includes(n)) ? 'repaired' : 'whole'; looked(mode == 'repaired' ? 'on' : ''); app.className = 'v-' + mode; ti = 0; note = ''; unsaved = ''; irRead = null;
   irFound = irPicture = irPixels = level = trial = grow = irMask = null; masking++; $('ir-tools').hidden = true;
   frameSize = info.sizes?.[n] || null; placed = failed = false; mended = []; mendedOf = 0; back = null;
   try { const v = JSON.parse(sessionStorage.getItem(VIEW)); if (v && v.name == info.name && v.frame == n && v.key && v.key == info.keys?.[n]) back = v; } catch { /* the view starts over */ }
@@ -385,6 +401,8 @@ async function open(n) { const turn = ++opening; openedAt = performance.now(); s
   draw();
   const kept = await get('marks/' + n); if (turn != opening) return;
   take(kept);
+  const seeRepaired = () => { if (repairedInfo) load(API + 'repaired/' + n + '.jpg?' + Date.now()).then(i => { if (turn == opening) { repaired = i; revive('check'); place(); } }); };
+  const first = mode == 'repaired'; if (first) seeRepaired();  // it is there already: not after the frame before it, which may have to be developed
   if (irRead) openInfrared(n, turn);  // the infrared is read when the person asks for it, not at an opening
   if (kept.infrared_bw) note = 'Black and white film: silver is as dark in infrared as dust, so nothing was put in from the infrared picture. For chromogenic film (developed in C-41) press Redo from infrared.';
   if (kept.misfit) note = kept.misfit + ' Marking here starts over; the old marks are kept aside in marks.json.' + (irRead === false ? ' Read its infrared again for the cut of now.' : '');  // the frame was cut anew since it was marked
@@ -394,7 +412,7 @@ async function open(n) { const turn = ++opening; openedAt = performance.now(); s
   if (frameSize && (img.width != frameSize[0] || img.height != frameSize[1])) placed = false;  // not the frame the view was laid out for
   const stepping = mode != 'whole';  // Mark was pressed over the quick picture: its pieces are only known now
   picture = img; rough = null; place(); if (stepping) showPiece(); else revive('mark');
-  if (repairedInfo) load(API + 'repaired/' + n + '.jpg?' + Date.now()).then(i => { if (turn == opening) { repaired = i; revive('check'); draw(); } }); }
+  if (!first) seeRepaired(); }
 
 function take(kept) { marks = kept.marks; checked = kept.checked; review = kept.review; repairedInfo = kept.repaired; level = kept.infrared_level ?? null; grow = kept.infrared_grow ?? null; irOld = kept.infrared_old === true; irAnew = false; irRead = kept.infrared_read ?? null; mendedMarks = new Set(marks); }
 // ---- dust from the infrared picture (a scan of an OpticFilm 135i): read by the server when the person asks for it ----
@@ -496,7 +514,7 @@ async function follow(check) { if (following) return; following = true;
   await told();
   if (frame != n) return;  // another frame was opened meanwhile: the opening of this one shows the repair
   if (!await showRepaired(n) || !check || opening != begun) return;
-  const was = mode; setMode('check'); if (was != 'whole') showPiece(); }
+  setMode(piecewise() ? 'check' : 'repaired'); }  // the piece that was marked, or the whole frame
 let telling = 0;
 async function told() { const turn = ++telling, i = await get('info').catch(() => null); if (i && !i.error && turn == telling) { info = i; cards(); } }  // the marks and repairs of the frames, as the editor has them; the last answer asked for counts
 async function showRepaired(n) { const turn = opening, kept = await get('marks/' + n); if (turn != opening) return false;
@@ -505,7 +523,7 @@ async function showRepaired(n) { const turn = opening, kept = await get('marks/'
 
 // ---- the mouse ----
 c.onpointerdown = e => { c.setPointerCapture(e.pointerId); const p = toFrame(e);
-  if (e.button == 2 || e.button == 1 || space) { pan = [e.clientX, e.clientY, ox, oy]; return; }
+  if (e.button == 2 || e.button == 1 || space || mode == 'repaired') { pan = [e.clientX, e.clientY, ox, oy]; return; }
   if (!picture) return;
   if (erasing()) { rub(p); stroke = 'rub'; return; }
   stroke = kind == 'area' ? { from: p, box: [p[0], p[1], p[0], p[1]] } : { kind, r, points: [p] }; draw(); };
@@ -524,20 +542,23 @@ c.onpointerup = () => { if (stroke && stroke.box) { const b = stroke.box.map(Mat
   else if (stroke && stroke != 'rub') change(marks.concat([stroke])); stroke = null; pan = null; draw(); };
 c.onpointerleave = () => { mouse = null; draw(); };
 c.oncontextmenu = e => e.preventDefault();
+c.ondblclick = () => { if (mode == 'repaired') fit(); };  // as in Edit
 c.addEventListener('wheel', e => { e.preventDefault(); const b = c.getBoundingClientRect();
   zoomAt((e.clientX - b.left) * devicePixelRatio, (e.clientY - b.top) * devicePixelRatio, zoom * Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002))); }, { passive: false });
 
 // ---- buttons and keys ----
-function setKind(k) { kind = k; erase = false; show(); }
+function setKind(k) { if (mode == 'repaired') setMode('whole'); kind = k; erase = false; show(); }
 function show() { document.querySelectorAll('[data-kind]').forEach(b => b.classList.toggle('on', !erase && b.dataset.kind == kind));
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode == mode));
+  const of = mode == 'repaired' ? 'frame' : 'piece'; $('piece').parentNode.title = of == 'frame' ? 'The frames of the film, one after the other' : 'The pieces of the frame, left to right and top to bottom'; $('back').title = `The ${of} before (Left arrow, Backspace)`; $('next').title = `The next ${of}${mode == 'mark' ? '; the piece left behind counts as checked' : ''} (Right arrow, Enter)`;
   $('erase').classList.toggle('on', erase); $('outline').classList.toggle('on', lined); draw(); }
 function size(k) { r = Math.max(1, Math.min(200, Math.round(r * k) == r ? r + Math.sign(k - 1) : Math.round(r * k))); draw(); }
 function step(dx, dy) { ox -= dx * c.width * .8; oy -= dy * c.height * .8; draw(); }
 function hold(id, set) { $(id).onpointerdown = () => { set(true); draw(); }; $(id).onpointerup = $(id).onpointerleave = () => { set(false); draw(); }; }
 document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => setKind(b.dataset.kind));
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
-$('erase').onclick = () => { erase = !erase; show(); };
+const setErase = () => { if (mode == 'repaired') setMode('whole'); erase = !erase; show(); };
+$('erase').onclick = setErase;
 $('smaller').onclick = () => size(1 / 1.25); $('larger').onclick = () => size(1.25);
 $('undo').onclick = undo; $('repair').onclick = () => repair(false); $('repair-all').onclick = () => repair(true); $('stop').onclick = stop; $('redo-ir').onclick = redoInfrared; $('ir-read').onclick = () => read(false); $('ir-read-all').onclick = () => read(true); $('ir-stop').onclick = stop;
 document.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => setView(b.dataset.ir == '1'));
@@ -554,17 +575,18 @@ hold('hide', v => hDown = v); hold('before', v => aDown = v);
 onkeydown = e => { if (e.metaKey || e.ctrlKey) return; alt = e.altKey; const k = e.key.toLowerCase(), steps = mode != 'whole';
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   if (k == ' ') { space = true; e.preventDefault(); } else if (k == 'd') setKind('dust'); else if (k == 's') setKind('scratch'); else if (k == 'c') setKind('area');
-  else if (k == 'e') { erase = !erase; show(); } else if (k == '[' || k == '-' || k == '_') size(1 / 1.25); else if (k == ']' || k == '+' || k == '=') size(1.25);
-  else if (k == 'i') { if (irPicture) setView(!irView); } else if (k == 'o') { if (mode == 'check') setLined(!lined); }
-  else if (k == 'z') undo(); else if (k == 'h') hDown = true; else if (k == 'a') aDown = true;
-  else if (k == 't') setMode('mark'); else if (k == 'r') setMode('check'); else if (k == 'escape') setMode('whole');
+  else if (k == 'e') setErase(); else if (k == '[' || k == '-' || k == '_') size(1 / 1.25); else if (k == ']' || k == '+' || k == '=') size(1.25);
+  else if (k == 'i') { if (irPicture) setView(!irView); } else if (k == 'o') { if (mode == 'check' || mode == 'repaired') setLined(!lined); }
+  else if (k == 'z') undo(); else if (k == 'h') hDown = true; else if (k == 'a' || e.code == 'Backslash') { e.preventDefault(); aDown = true; }
+  else if (k == 't') setMode('mark'); else if (k == 'r') setMode('check'); else if (k == 'w') setMode('repaired'); else if (k == 'escape') setMode('whole');
   else if (k == 'g') judge('good'); else if (k == 'b') judge('bad');
   else if (k == 'enter') { e.preventDefault(); if (!e.repeat) go(1); } else if (k == 'backspace') go(-1);
-  else if (k == '0') steps ? showPiece() : fit(); else if (k == '1') zoomAt(mouse ? mouse[0] * zoom + ox : c.width / 2, mouse ? mouse[1] * zoom + oy : c.height / 2, devicePixelRatio);
+  else if (k == '0') piecewise() ? showPiece() : fit(); else if (k == '1') zoomAt(mouse ? mouse[0] * zoom + ox : c.width / 2, mouse ? mouse[1] * zoom + oy : c.height / 2, devicePixelRatio);
   else if (k == 'arrowright') steps ? go(1) : step(1, 0); else if (k == 'arrowleft') steps ? go(-1) : step(-1, 0);
   else if (k == 'arrowdown') step(0, 1); else if (k == 'arrowup') step(0, -1);
   draw(); };
-onkeyup = e => { alt = e.altKey; const k = e.key.toLowerCase(); if (k == ' ') space = false; if (k == 'h') hDown = false; if (k == 'a') aDown = false; draw(); };
+onkeyup = e => { alt = e.altKey; const k = e.key.toLowerCase(); if (k == ' ') space = false; if (k == 'h') hDown = false; if (k == 'a' || e.code == 'Backslash') aDown = false; draw(); };
+addEventListener('blur', () => { if (aDown || hDown || space) { aDown = hDown = space = false; draw(); } });  // let go in another window
 onresize = resize;
 // tabs.js, when this window is shown again: the page stays loaded, with the frame, the marks and the view as they were.
 // False: another scan or another count of frames, the page is loaded anew.
