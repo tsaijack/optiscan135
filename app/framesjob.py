@@ -8,6 +8,7 @@ passes afterwards: files only, no scanner and no station.
 from __future__ import annotations
 
 import itertools
+import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ from joins import (INFRARED_PART, across_window, anew, cut_windows, forward_prev
 from livepicture import (ALIGN_REACH, ALIGN_ROWS, FINE, FINE_PIXELS, FINE_WIDTH, STRIP_PIXELS, STRIP_WIDTH, film_columns,  # noqa: E402
                          fine_step, shown_until, strip_step, thin)
 
+FORWARD_VARIABLE = "OPTISCAN_FORWARD"  # set to 0: the last frame of a strip is scanned as every other (FramesJob.last_forward)
 PLAN_SCALE = frames.DPI // meter.PRESCAN_DPI  # lines of a whole pass at 3600 per line of the preview
 
 
@@ -71,6 +73,14 @@ class FramesJob:
         """Where a frame is cut in the pass made here: its window of the plan, or the one the person cut."""
         return self.along(across_window(f.get("cut", f["window"]), self.across))
 
+    def last_forward(self) -> bool:
+        """Whether the last frame of a strip is to be made by passes forward only (framescan.from_where, `forward_last`; local
+        addition): on a 135i, at one exposure. At several (OptiScan) it has not run on a scanner: only when the step
+        "forward" is named (models.py). Never with FORWARD_VARIABLE set to 0."""
+        if not self.swings or os.environ.get(FORWARD_VARIABLE) == "0":
+            return False
+        return len(self.chosen[-1]["sweep"]) == 1 or models.step_allowed(models.OF135I, "forward")
+
     def plan(self, position, infrared, before: list) -> None:
         """The passes, and where each frame lies in the scan's own lines. `position`: where the holder of an open strip
         stands; `before`: the passes made in it so far; `infrared`: the lines per inch of an infrared pass of its own.
@@ -89,7 +99,7 @@ class FramesJob:
                                                 start, stay=self.strip)
         else:
             self.passes = framescan.from_where(self.chosen, start, stay=True, infrared=infrared, before=before if self.strip else [],
-                                               forward_last=self.swings and models.step_allowed(models.OF135I, "forward"))
+                                               forward_last=self.last_forward())
         # "frame": from 1 among the chosen; "at_line": the first line of the pass in a whole pass at `dpi`
         first = {p["frame"]: p for p in self.passes if p["pass_of_frame"] == 0}
         if self.preview:  # where each frame lies in the scan's own lines

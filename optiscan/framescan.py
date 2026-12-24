@@ -253,8 +253,10 @@ PLAN_ROUNDS = 4
 INTO_LEAST = 32  # lines of 3600 between where the holder stands inside a frame's stretch and the frame's cut
 
 
-# Local addition (Film-scanner, 2026-12-24; never run on a scanner, planned only when asked for: models.py, step "forward"). A
-# 135i's holder swings where it turns round at its far end: 48 pixels aside and half a degree round, gone some 3700 lines on
+# Local addition (Film-scanner, 2026-12-24). It ran on a 135i that evening on three strips: the six frames after the preview, one
+# exposure each, with infrared. So it is the usual order for a last frame at one exposure (app/framesjob.py, last_forward). At
+# several exposures it has not run and is planned only when asked for (models.py, step "forward").
+# A 135i's holder swings where it turns round at its far end: 48 pixels aside and half a degree round, gone some 3700 lines on
 # the way back (optiscan/picture/drift.py). The last frame of a strip lies there. So the holder first goes back over it by a
 # crossing, and makes every pass of it forward, on which it was never seen to swing.
 SWING_LINES = 4000
@@ -387,7 +389,7 @@ def _from_where(frames, position: int | None, stay: bool, infrared: int | None, 
     would go: "infrared", its "dpi", "pass_of_frame" -1 and "crossing", so that whoever joins the colour passes
     leaves it out; "lines" are its own, the stretch is the frame's.
 
-    `forward_last` (local addition, 2026-12-24, never run): the last frame is a run of its own, and the holder goes back over
+    `forward_last` (local addition, 2026-12-24; what ran: above SWING_LINES): the last frame is a run of its own, and the holder goes back over
     it by a crossing before each of its passes, the infrared one too, which all run forward; before a frame that follows it is
     crossed once more. It comes first when the holder stands at the far end of the other frames or nearer to it, else last. First,
     its stretch does not end half way to the frame before, whose passes lie otherwise. The others as ever.
