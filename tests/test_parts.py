@@ -2,7 +2,11 @@
 rows at a time (threads.by_parts), the means of negative.binned and negative.window, a frame measured at the samples that are read
 (develop.sampled), the streaks looked for on threads. Made-up data. Local addition (Film-scanner), not upstream."""
 
+import re
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 try:
@@ -10,6 +14,7 @@ try:
 except ImportError:
     np = None
 else:
+    from optiscan import frames, samepicture
     from optiscan.picture import develop, negative, stripes, threads
 
     NUMBERS = {"auto": True, "low": [1500.0, 1300.0, 4000.0], "high": [40000.0, 22000.0, 16000.0], "exposure": 3.0,
@@ -77,6 +82,37 @@ class TheSameBits(unittest.TestCase):
         self.assertIsNotNone(new)
         with mock.patch.object(stripes, "in_order", lambda work, items: map(work, items)):
             self.assertTrue(same(new, stripes.streaks(data)))
+
+
+@unittest.skipIf(np is None, "numpy is not installed")
+class Stamp(unittest.TestCase):
+    """develop.code() of sources that changed no picture (samepicture.SAME)."""
+
+    def code(self, change=None) -> str:
+        """The stamp of a copy of the sources, `change`d (a file, what is written at its end)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(shutil.copytree(Path(develop.__file__).parent, Path(tmp) / "picture", ignore=shutil.ignore_patterns("__pycache__")))
+            other = Path(shutil.copy(frames.__file__, tmp))
+            if change:
+                with open(package / change[0] if change[0] != "frames.py" else other, "ab") as fh:
+                    fh.write(change[1])
+            with mock.patch.object(develop, "_code", None), mock.patch.object(develop, "__file__", str(package / "develop.py")), \
+                 mock.patch.object(frames, "__file__", str(other)):
+                return develop.code()
+
+    def test_only_these_very_sources_have_the_stamp_of_those_before(self):
+        with mock.patch.object(samepicture, "SAME", {}):
+            own = self.code()
+        with mock.patch.object(samepicture, "SAME", {own: "before"}):
+            self.assertEqual(self.code(), "before")
+            for change in (("develop.py", b"\n"), ("threads.py", b"# x"), ("frames.py", b" "), ("another.py", b"x = 1")):
+                with self.subTest(change=change):
+                    self.assertNotIn(self.code(change), ("before", own))
+
+    def test_the_table_is_of_stamps_and_leads_nowhere_twice(self):
+        for new, before in samepicture.SAME.items():
+            self.assertTrue(re.fullmatch("[0-9a-f]{12}", new) and re.fullmatch("[0-9a-f]{12}", before))
+            self.assertNotIn(before, samepicture.SAME)
 
 
 if __name__ == "__main__":

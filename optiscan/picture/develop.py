@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from optiscan import atomic, frames, tiff
+from optiscan import atomic, frames, samepicture, tiff
 
 from . import chain, colour, detail, negative
 from .threads import by_parts, in_order
@@ -43,6 +43,7 @@ def code() -> str:
         except OSError:
             pass
         _code = h.hexdigest()[:12]
+        _code = samepicture.SAME.get(_code, _code)  # sources that give the very pictures of those before them keep their stamp
     return _code
 
 
