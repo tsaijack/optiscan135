@@ -15,6 +15,7 @@ import { pref, setPref } from "./prefs.js";
 const $ = (id) => document.getElementById(id);
 const app = $("app"), view = $("cut-view"), stage = $("cut-stage"), soft = $("cut-big"), sharp = $("cut-sharp"), nav = $("cut-nav"), patch = $("cut-nav-patch");
 const MARGIN = 12, TOP = 44;  // TOP: the room the zoom buttons take above the frame, whole or not: the first lines of a large frame stop below them
+let of = "";  // the strip `frame` is of: a request says so, also when another strip is on its way into the page (strip.js)
 let frame = 0, dpi = 0, cx = 0.5, cy = 0.5, full = [1, 1], stamp = Date.now(), timer = 0, drag = null, sharpUrl = "";
 
 const shown = () => app.matches(".tab-cut, .tab-rolls.rolls-frame") && app.style.display !== "none";
@@ -86,7 +87,7 @@ const SHARP_FROM = 0.4, AROUND = 1.5, MOST = 4096, REST = 120, WIDER = 300;
 let sharpTimer = 0, sharpAsk = null, sharpBlob = "";
 function sharpen() { clearTimeout(sharpTimer); sharpTimer = setTimeout(() => askSharp(1), REST); }
 // A picture asked of the server as bytes, so that the request can be dropped: (url, signal) -> an object URL.
-const pictureOf = (url, signal) => fetch(url, { signal }).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status)))).then((b) => URL.createObjectURL(b));
+const pictureOf = (url, signal) => fetch(optiscanStrip.url(url, of || undefined), { signal }).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status)))).then((b) => URL.createObjectURL(b));
 function dropSharp() {  // no sharp picture, and none on its way
   clearTimeout(sharpTimer); sharpAsk?.abort(); sharpAsk = null;
   sharp.hidden = true; sharp.removeAttribute("src"); sharpUrl = ""; sharpBox = null; sharpBusy = false;
@@ -133,7 +134,7 @@ let sharpBox = null;
 // twice as long each.
 const SMALL = 960;
 let softWant = "", bigUrl = "", bigBusy = false;
-const smallOf = (n) => optiscanStrip.url(`/api/frame/${n}/thumb.jpg?size=${SMALL}&v=${stamp}`);
+const smallOf = (n, on = of) => optiscanStrip.url(`/api/frame/${n}/thumb.jpg?size=${SMALL}&v=${stamp}`, on || undefined);
 // The frames on either side, small, once the one looked at is whole: the server and the browser keep them, and the next
 // frame is there at the click.
 const ahead = new Map();
@@ -178,36 +179,38 @@ function setMode(m) { zoomTo(+m || m); }
 async function refresh(anew) {
   if (anew) stamp = Date.now();  // also while another window is shown: the pictures are other ones when this one comes back
   if (!shown()) return;
-  const n = chosen();
+  const n = chosen(), on = window.optiscanShows?.() || "";
+  if (on && on !== optiscanStrip.id) return later(100, anew);  // the frames of the strip that comes are not in the page yet
+  const still = () => n === chosen() && on === (window.optiscanShows?.() || "");
   if (!n) { soft.removeAttribute("src"); softWant = bigUrl = ""; bigBusy = false; dropSharp(); frame = 0; $("cut-view-name").textContent = ""; return; }
   let size;
   try {
-    const scan = await fetch("/api/scan").then((r) => r.json());
+    const scan = await fetch(optiscanStrip.url("/api/scan", on || undefined)).then((r) => r.json());
     dpi = scan.dpi || dpi;
     // while the frames are cut again the server lists each as soon as it can be shown ("made", the moved one first):
     // this frame is not waited for longer than it takes, and the picture of before stays on the screen until then
     const info = (scan.ready ? scan.frames : scan.made)?.find((f) => f.number === n);
-    const settings = info ? await fetch(`/api/frame/${n}/settings`).then((r) => r.json()) : null;  // of a frame that is there: no asking in vain
+    const settings = info ? await fetch(optiscanStrip.url(`/api/frame/${n}/settings`, on || undefined)).then((r) => r.json()) : null;  // of a frame that is there: no asking in vain
     if (!info || settings.error) { view.classList.add("busy"); $("cut-view-note").textContent = scan.error ? "" : "Cutting…"; later(scan.error || !scan.name ? 1500 : 150); return; }
     size = settings.rotation % 180 ? [info.full[1], info.full[0]] : info.full;
   } catch (e) { later(1500); return; }
-  if (n !== chosen()) return later(0);  // another frame was chosen meanwhile
-  if (n !== frame || size[0] !== full[0] || size[1] !== full[1]) {  // another frame, or this one turned: the picture of before stays until its first one is there
+  if (!still()) return later(0);  // another frame was chosen meanwhile
+  if (n !== frame || on !== of || size[0] !== full[0] || size[1] !== full[1]) {  // another frame, or this one turned: the picture of before stays until its first one is there
     const first = new Image();
-    first.src = smallOf(n);
+    first.src = smallOf(n, on);
     coming = true; busy();
     await first.decode().catch(() => {});
     coming = false; busy();
-    if (n !== chosen()) return later(0);
+    if (!still()) return later(0);
   }
-  const url = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?size=2048&v=${stamp}`);
-  if (n !== frame) { cx = cy = 0.5; }
-  if (n !== frame || softWant !== url || size[0] !== full[0] || size[1] !== full[1]) {
+  const url = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?size=2048&v=${stamp}`, on || undefined);
+  if (n !== frame || on !== of) { cx = cy = 0.5; }
+  if (n !== frame || on !== of || softWant !== url || size[0] !== full[0] || size[1] !== full[1]) {
     // this frame cut again or opened again: its picture of before stays until the new one has come
-    const same = n === frame && size[0] === full[0] && size[1] === full[1] && soft.naturalWidth && soft.style.visibility !== "hidden";
-    frame = n; full = size; softWant = url; bigUrl = ""; bigBusy = false;
+    const same = n === frame && on === of && size[0] === full[0] && size[1] === full[1] && soft.naturalWidth && soft.style.visibility !== "hidden";
+    frame = n; of = on; full = size; softWant = url; bigUrl = ""; bigBusy = false;
     lAsk?.abort(); lbox = null; lWant = ""; lwait = false;
-    $("cut-nav-img").src = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?v=${stamp}`);
+    $("cut-nav-img").src = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?v=${stamp}`, on || undefined);
     if (same) {  // the sharp part of the view first, laid over the picture of before; the soft one follows (wantBig)
       clearTimeout(sharpTimer); sharpAsk?.abort(); sharpUrl = ""; softBusy = false;
       nameIt(); place(); askSharp(1);
@@ -287,6 +290,7 @@ window.addEventListener("optiscan:frame", (e) => later(0, !!e.detail?.saved));  
 new MutationObserver(() => later(0)).observe(app, { attributes: true, attributeFilter: ["class", "style"] });
 window.addEventListener("optiscan:cut", () => later(0, true));
 window.addEventListener("optiscan:opened", () => later(0, true));  // another scan, or this one opened again, in place: the same frame number is another picture
+window.addEventListener("optiscan:row", () => { if (frame && of === window.optiscanShows?.()) nameIt(); });  // the frames have other numbers (manystrips.js)
 window.addEventListener("resize", () => { place(); if (!softBusy) sharpen(); later(300); });
 new MutationObserver(() => later(0)).observe($("strip-box"), { childList: true });  // main.js has drawn the frames of the scan: the chosen one is known
 later(0);

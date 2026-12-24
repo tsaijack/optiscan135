@@ -317,14 +317,17 @@ function setBoxes(windows) {
 }
 
 // The layer is up whenever the cut table is shown and the scan is ready.
+let turn = 0;  // one more when another strip is on its way into the page
 async function start() {
   if (layer || starting) return;
   starting = true;
+  const mine = turn;
   try {
     let c, scan;
     try {
       [c, scan] = await Promise.all([fetch("/api/cut").then((r) => r.json()), fetch("/api/scan").then((r) => r.json())]);
     } catch { setTimeout(watch, 1000); return; }
+    if (mine !== turn || (window.optiscanShows?.() ?? scan.id) !== scan.id) { setTimeout(watch, 100); return; }  // of a strip the page does not show: its boxes are not laid over the other one
     if (c.error || !scan.strip || !scan.ready) { setTimeout(watch, 1000); return; }
     if ((scan.name || "") !== scanName) { auto = null; edited = false; }  // another scan opened in place: nothing of the last one's Auto crop or hand work
     cut = c; strip = scan.strip; scanName = scan.name || ""; cutOf = scan.id;
@@ -370,7 +373,8 @@ window.addEventListener("optiscan:frame", (e) => {  // also by a key, or by the 
 });
 watch();
 // Another strip in the place of this one (strip.js): its own boxes come as soon as the page shows it.
-window.addEventListener("optiscan:opening", stop);
+window.addEventListener("optiscan:opening", () => { turn += 1; stop(); });
+window.addEventListener("optiscan:row", () => { if (!drag) draw(); });  // the frames have other numbers (manystrips.js)
 window.addEventListener("optiscan:frame", (e) => { if (!layer && !e.detail?.saved) watch(); });
 
 // Auto crop: the server finds the picture inside every window of the holder and keeps that as the cut.

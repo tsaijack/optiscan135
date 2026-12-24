@@ -166,7 +166,7 @@ function fineFor() {
       clearTimeout(fine.timer);
       const n = state.frame, mine = ++fine.serial;
       fine.timer = setTimeout(async () => {
-        const r = await fetch(`/api/frame/${n}/density?crop=${want.join(",")}`);
+        const r = await fetch(optiscanStrip.url(`/api/frame/${n}/density?crop=${want.join(",")}`, state.scan.id));
         if (!r.ok || mine !== fine.serial) return;
         const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height"), rect = r.headers.get("X-Rect").split(",").map(Number);
         const u16 = new Uint16Array(await r.arrayBuffer());
@@ -281,12 +281,12 @@ function updateStatus() {
 }
 
 // ---------- textures: the density with a mip chain, the last few frames kept ----------
-function loadFrame(n) {
+function loadFrame(n, on = state.scan?.id) {  // on: the strip, whichever comes meanwhile (strip.js)
   let entry = textures.get(n);
   if (entry) { textures.delete(n); textures.set(n, entry); return entry.promise; }
   entry = { tex: null, whole: null };
   const level = (l) =>
-    fetch(`/api/frame/${n}/density?level=${l}`).catch(() => { throw new Error(`Frame ${n}: the server did not answer`); }).then(async (r) => {
+    fetch(optiscanStrip.url(`/api/frame/${n}/density?level=${l}`, on)).catch(() => { throw new Error(`Frame ${n}: the server did not answer`); }).then(async (r) => {
       if (!r.ok) throw new Error(`Frame ${n}: the server answered ${r.status}`);
       const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height");
       const u16 = new Uint16Array(await r.arrayBuffer());
@@ -325,11 +325,14 @@ function loadFrame(n) {
   return entry.promise;
 }
 
+// A click on a frame. While another strip is on its way into the page the click is kept, and that frame is shown then (manystrips.js).
+const pick = (n) => (between ? window.optiscanMany?.missed(state.scan?.id, n) : show(n));
+window.optiscanShows = () => state.scan?.id;  // the strip whose frames the page has now; optiscanStrip.id is ahead of it while another one comes
 async function show(n) {
   if (between) return;
   if ((n < 1 || n > state.scan.frames.length) && window.optiscanMany?.beyond(n)) return;  // the next strip of the roll (manystrips.js)
   n = Math.min(state.scan.frames.length, Math.max(1, n));
-  state.frame = n;
+  wanted = state.frame = n;
   undo = null;
   updateUi();
   if ($("app").classList.contains("tab-edit")) document.querySelector("#strip-box .win.on")?.scrollIntoView({ block: "nearest" });  // a strip longer than the window
@@ -429,7 +432,7 @@ async function send() {
       if (r.status === 409) return;  // another scan is open by now: the correction was of a frame no longer there
       if (!r.ok) throw new Error(String(r.status));
       const kept = (await r.json()).rotation;  // not the turn sent: the server had turned the frame, and the page had not heard
-      if (kept == null) return;
+      if (kept == null || state.scan?.id !== open.id) return;  // another strip has come: `known` is of its frames
       if (kept !== turn && state.settings[n]?.rotation === turn) {
         state.settings[n].rotation = kept;
         if (n === state.frame) { updateUi(); requestRedraw(); }
@@ -450,7 +453,7 @@ async function send() {
 }
 
 function refreshThumb(n) {
-  const src = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?v=${version}`);
+  const src = optiscanStrip.url(`/api/frame/${n}/thumb.jpg?v=${version}`, state.scan?.id);
   const card = document.querySelector(`.card[data-n="${n}"] img`);
   if (card) card.src = src;
   if (n === state.frame) $("nav-img").src = src;
@@ -675,7 +678,7 @@ function updateNavigator() {
     }
   }
   Object.assign($("nav-patch").style, { display: show ? "" : "none", left: `${cx * nw - mw / 2}px`, top: `${cy * nh - mh / 2}px`, width: `${mw}px`, height: `${mh}px`, borderRadius: round ? "50%" : "" });
-  const src = optiscanStrip.url(`/api/frame/${state.frame}/thumb.jpg?v=${version}`);
+  const src = optiscanStrip.url(`/api/frame/${state.frame}/thumb.jpg?v=${version}`, state.scan.id);
   if (!$("nav-img").src.endsWith(src)) $("nav-img").src = src;
 }
 
@@ -802,7 +805,7 @@ function buildStrips(from = 0) {
     el.className = f.number === state.frame ? "win on" : "win"; el.dataset.n = f.number; el.dataset.label = f.label ?? f.number; el.title = `Frame ${f.label ?? f.number}`;
     Object.assign(el.style, { left: `${(w.x / width) * 100}%`, top: `${(w.y / height) * 100}%`, width: `${(w.w / width) * 100}%`, height: `${(w.h / height) * 100}%` });
     el.innerHTML = `<span>${f.label ?? f.number}</span>`;
-    el.onclick = () => show(f.number);
+    el.onclick = () => pick(f.number);
     $("strip-box").append(el);
   }
   for (const f of state.scan.frames.slice(from)) {
@@ -810,7 +813,7 @@ function buildStrips(from = 0) {
     const bare = state.scan.no_infrared?.includes(f.label ?? f.number);  // a frame fed by hand whose infrared pass was not made
     card.className = "card"; card.dataset.n = f.number; card.title = `Frame ${f.label ?? f.number}${bare ? ". No infrared picture of it: its dust is marked by hand" : ""}`;
     card.innerHTML = `<img alt="" src="${optiscanStrip.url(`/api/frame/${f.number}/thumb.jpg?v=${version}`)}"><span>${f.label ?? f.number}</span>${bare ? "<i>no infrared</i>" : ""}`;
-    card.onclick = () => show(f.number);
+    card.onclick = () => pick(f.number);
     $("filmstrip").append(card);
   }
 }
@@ -831,14 +834,17 @@ async function start() {
 async function openScan(want = 1) {  // want: the frame to show first
   undo = null;  // what was kept belongs to the scan that was open
   const mine = ++opening;
+  wanted = want;
   if (state.scan) apart(true);
   let scan = await json("/api/scan");
+  if (mine !== opening) return;
   if (scan.error === "no scan") { $("message").textContent = "No scan is open. Scan, or open one from the list."; return; }
   // The frames the server has since the last look, into the page. Before the scan is ready these are its first frames,
   // each with the numbers it keeps (Scan.info): the first is shown while the others are made, and the filmstrip
   // grows as they come.
   let had = 0, first = null;
   const take = async () => {
+    if (mine !== opening) return;
     const news = scan.frames.slice(had), settings = {};
     const forget = () => {  // another scan in place of the open one: nothing of the old one may stay
       clearTimeout(saveTimer);  // the server has the new scan open already: an edit still unsent would land on its frames
@@ -846,10 +852,11 @@ async function openScan(want = 1) {  // want: the frame to show first
       for (const e of textures.values()) if (e.tex) renderer.free(e.tex);
       textures.clear();
       if (fine.tex) renderer.free(fine.tex);
-      Object.assign(fine, { frame: 0, rect: null, tex: null, wanted: "" });
+      clearTimeout(fine.timer);
+      Object.assign(fine, { frame: 0, rect: null, tex: null, wanted: "", serial: fine.serial + 1 });  // nor a part of it that is still on its way
     };
     if (!had && state.scan) forget();  // before the first frame of the new scan is asked for: the old one's is not taken for it
-    if (news.some((f) => f.number === want) && !hidden()) loadFrame(want).catch(() => {});  // its bytes come while the settings are asked for
+    if (news.some((f) => f.number === wanted) && !hidden()) loadFrame(wanted, scan.id).catch(() => {});  // its bytes come while the settings are asked for
     await Promise.all(news.map(async (f) => { settings[f.number] = clean(await json(`/api/frame/${f.number}/settings`)); }));
     if (mine !== opening) return;
     if (!had) {
@@ -869,7 +876,7 @@ async function openScan(want = 1) {  // want: the frame to show first
     baseNote();
     buildStrips(had);
     had = scan.frames.length;
-    if (!first && had && (had >= want || scan.ready)) { $("message").textContent = ""; first = show(Math.min(want, had)); }
+    if (!first && had && (had >= wanted || scan.ready)) { $("message").textContent = ""; first = show(Math.min(wanted, had)); }
   };
   while (!scan.ready) {
     if (scan.error) { busy(""); $("message").textContent = scan.error; return; }
@@ -891,6 +898,7 @@ async function openScan(want = 1) {  // want: the frame to show first
   if (scan.turning || (early && scan.turned?.length)) followTurn(mine);  // also a turn that ended before this look
   await first;
 }
+let wanted = 1;  // the frame to show first: `want`, or the one clicked since
 let opening = 0;  // which openScan is at work: one begun later ends the waiting of the one before
 
 // The automatic turn works on after the scan is shown (Scan._warm): the frames it turns are taken as they come.
@@ -902,15 +910,15 @@ async function followTurn(mine) {
     let info;
     try { info = await json("/api/scan"); } catch { continue; }
     if (mine !== opening || info.name !== state.scan?.name || !info.ready) return;
-    for (const n of info.turned || []) if (!taken.has(n)) { taken.add(n); await takeTurn(n).catch(() => taken.delete(n)); }
+    for (const n of info.turned || []) if (!taken.has(n)) { taken.add(n); await takeTurn(n, mine).catch(() => taken.delete(n)); }
     if (!info.turning) return;
   }
 }
 // The turn of frame n as the server has it now. Only the turn is taken: the other settings are the page's own, and a
 // turn the person made meanwhile (not the one the server last said) stays and is saved as a turn by hand.
-async function takeTurn(n) {
+async function takeTurn(n, mine) {
   const got = clean(await json(`/api/frame/${n}/settings`));
-  if (!state.settings[n]) return;
+  if (mine !== opening || !state.settings[n]) return;  // the frame n of another strip by now: it keeps its own turn
   if (state.settings[n].rotation === known[n]) state.settings[n].rotation = got.rotation;
   known[n] = got.rotation;
   version = Date.now();
@@ -927,6 +935,7 @@ const busy = (text) => { $("busy").textContent = text; $("busy").hidden = !text;
 window.addEventListener("optiscan:opened", (e) => { busy("Loading the scan…"); openScan(e.detail?.frame).catch((e) => { console.error(e); location.reload(); }).finally(() => busy("")); });
 window.addEventListener("optiscan:opening", () => { busy("Loading the scan…"); apart(true); });  // the server is about to open another one
 window.addEventListener("beforeunload", () => busy("Loading…"));
+window.addEventListener("optiscan:row", () => { if (state.scan?.ready && !between) updateUi(); });  // the frames have other numbers (manystrips.js)
 
 showBw();
 start()

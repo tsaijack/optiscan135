@@ -41,6 +41,8 @@ function show(tab) {
       const stays = dust.contentWindow?.optiscanStrip?.id === optiscanStrip.id && await dust.contentWindow?.dustShown?.(on ? parseInt(on.dataset.n, 10) || 1 : 1).catch(() => false);
       if (now !== "dust") return;
       if (stays) { dust.contentWindow.focus(); return; }
+      await dust.contentWindow?.optiscanSettled?.();  // a mark made this moment is with the server before its page goes
+      if (now !== "dust") return;
       dust.src = `dust.html?${Date.now()}&scan=${encodeURIComponent(optiscanStrip.id || "")}#frame=${on ? parseInt(on.dataset.n, 10) || 1 : 1}`;
       dust.onload = () => { if (now === "dust") dust.contentWindow.focus(); };
     });

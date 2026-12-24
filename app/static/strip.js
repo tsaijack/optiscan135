@@ -60,8 +60,10 @@
         if (path !== "/api/scan") await loaded(closed);
         r = await plain(url(u, closed), init);
       } else if (closed && !fixed && method === "GET" && closed === asked) {  // its folder is gone: what the program has open instead
-        if (mine?.id === closed) pin(null);
-        r = await plain(u, init);
+        const first = mine?.id === closed;
+        if (first) pin(null);
+        if (path === "/api/scan") r = await plain(u, init);
+        else if (first) window.dispatchEvent(new CustomEvent("optiscan:opened", { detail: { frame: 1 } }));  // and all of it: no frame of that one in the place of one of this
       } else if (closed && method !== "GET") say("Not saved: that strip is not there any more");
     }
     if (!fixed && r.ok) await heard(path, method, r);
@@ -95,32 +97,59 @@
     while (window.optiscanCutting?.()) await new Promise((f) => setTimeout(f, 100));
     return saved();
   }
-  // Another strip into the page without loading it anew, `frame` of it shown (manystrips.js): as scanner.js does with a scan just made.
-  async function swap(id, frame) {
-    if (going) return false;
-    going = true;
-    const tell = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail })), was = shown();
+  // Another strip into the page without loading it anew, `frame` of it shown (manystrips.js, rolls.js). Asked again while one is on
+  // its way (a click on a third frame), the one asked for last is the one shown. Its answer: true once the page has `id`; false when
+  // that could not be, and `why` says it; null when another was asked for after it. `aside`: the strip shown now is the
+  // next one, in the scanner: the Scan window brings it back.
+  const UNSAVED = "Not saved yet: the program did not take the last change. Try again.";
+  let last = null, bringing = null, going = false;
+  function swap(id, frame, aside = false) {
+    if (going) return Promise.resolve(false);
+    const mineOne = last = { id, frame, aside };
+    bringing ??= bring().finally(() => { bringing = null; });
+    return bringing.then((ok) => (last === mineOne ? ok : null));
+  }
+  async function bring() {
+    const tell = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
+    let was = shown(), apart = false, to;  // apart: no correction is taken until the frames of a strip are there
+    const no = (text) => { say(text); if (apart) tell("optiscan:opened", { frame: was }); return false; };
     try {
-      if (!(await settled())) { say("Not saved yet: the program did not take the last change. Try again."); return false; }
-      tell("optiscan:opening");  // no correction is taken from here until the frames of the other strip are there
-      await window.optiscanSave?.();  // one made while the last was sent
-      const r = await openIt(id), now = await r.json();
-      if (!r.ok) { say(`Strip ${id}: ${now.error || "it could not be opened"}`); tell("optiscan:opened", { frame: was }); return false; }
-      if (tab() !== "scan" && !now.preview) write("edit", about(now));  // of one roll: the one before is not offered
-      pin(now);
-      const there = new Promise((f) => window.addEventListener("optiscan:frame", f, { once: true }));
-      tell("optiscan:opened", { frame });
-      if (tab() === "dust") there.then(() => document.querySelector('#tabs [data-tab="dust"]').click());  // its page is loaded for this strip
+      do {
+        to = last;
+        if (!apart) {
+          if (!(await settled())) return no(UNSAVED);
+          if (to !== last) continue;
+          tell("optiscan:opening");
+          apart = true;
+          await window.optiscanSave?.();  // one made while the last was sent
+          if (to !== last) continue;
+        }
+        const r = await openIt(to.id), now = await r.json();
+        if (to !== last) continue;  // open in the program and not shown
+        if (!r.ok) return no(`Strip ${to.id}: ${now.error || "it could not be opened"}`);
+        if (to.aside && mine && !scanned(mine)) write("scanner", mine);
+        if ((to.aside || tab() !== "scan") && !now.preview) write("edit", about(now));  // of one roll: the one before is not offered
+        pin(now);
+        const come = (e) => {  // its first frame is shown: the Dust page is loaded for it
+          if (e.detail?.saved) return;
+          window.removeEventListener("optiscan:frame", come);
+          if (to === last && tab() === "dust") document.querySelector('#tabs [data-tab="dust"]').click();
+        };
+        window.addEventListener("optiscan:frame", come);
+        apart = false;
+        was = to.frame;
+        tell("optiscan:opened", { frame: to.frame });
+      } while (to !== last);
       return true;
-    } catch { say("The program does not answer."); tell("optiscan:opened", { frame: was }); return false; } finally { going = false; }
+    } catch { return no("The program does not answer."); }
   }
   const shown = () => +(document.querySelector("#filmstrip .card.on")?.dataset.n || 1);
-  let going = false;
   async function go(s, to) {
     if (going) return;
     going = true;
     try {
-      if (!(await saved())) { say("Not saved yet: the program did not take the last change. Try again."); return; }
+      await bringing;
+      if (!(await saved())) { say(UNSAVED); return; }
       let now = s;
       if (real(s)) {
         const r = await openIt(s.id);
@@ -208,5 +237,5 @@
     return !!r?.ok;
   }
 
-  window.optiscanStrip = { swap, hold, url, turn, made, missed, settle, get id() { return mine?.id; }, get why() { return why; } };
+  window.optiscanStrip = { swap, hold, url, turn, made, missed, settle, get id() { return mine?.id; }, get why() { return why; }, get busy() { return !!bringing; }, get settling() { return bringing; } };
 })();

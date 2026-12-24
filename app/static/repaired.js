@@ -10,7 +10,7 @@ const SIGNS = {
 const app = document.getElementById("app"), rows = ["filmstrip", "ex-frames"].map((id) => document.getElementById(id));
 const cards = () => rows.flatMap((r) => [...r.querySelectorAll("[data-n], .mate:has(img[src])")]);
 const seen = () => app.style.display !== "none" && (app.classList.contains("tab-edit") || app.classList.contains("tab-export"));
-const stripOf = (card) => card.dataset.strip || optiscanStrip.id, key = (card) => `${stripOf(card)}/${card.dataset.own || card.dataset.n}`;  // cards of other strips too (manystrips.js)
+const stripOf = (card) => card.dataset.strip || window.optiscanShows?.() || optiscanStrip.id, key = (card) => `${stripOf(card)}/${card.dataset.own || card.dataset.n}`;  // cards of other strips too (manystrips.js)
 let states = {}, read = {}, timer = 0, asked = 0;  // both by `key`
 
 function paint() {
