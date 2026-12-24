@@ -284,6 +284,20 @@ class Shown(several.Several):
         self.bring(B)
         self.assertEqual(self.pictures(B), on)
 
+    def test_a_scan_just_made_takes_it_although_it_was_opened_early(self):
+        """The strip is read while the holder is on its way back (Handler.early), and joins its roll only when the job is done."""
+        self.post(frames=self.frames())
+        before = {name: self.pictures(name) for name in (A, B)}
+        self.make(C)
+        early = server.Handler.early = server.Scan(self.scans.resolve() / C, False)
+        early.load()
+        (self.scans / "editor.json").write_text(json.dumps({"rolls": {"into": self.roll}}))
+        rolls.join(self.scans.resolve(), C)
+        self.bring(C)
+        self.assertIsNot(self.held(C), early)
+        self.assertEqual({f["exposure"] for f in self.ready(C)["frames"]}, {self.held(B).start.of[1]["exposure"]})
+        self.assertEqual({name: self.pictures(name) for name in (A, B)}, before)
+
     def test_looking_changes_no_file(self):
         self.post(frames=self.frames())
         files = lambda: {str(p): p.read_bytes() for p in self.scans.rglob("*") if p.is_file() and "app-cache" not in p.parts and p.suffix != ".raw"}  # noqa: E731
