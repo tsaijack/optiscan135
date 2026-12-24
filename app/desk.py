@@ -34,7 +34,7 @@ def busy(scan) -> bool:
 def same(kept, new) -> bool:
     """Whether `kept`, open already, is what `new` would become once loaded: the same lines, side, cut, film and calibration."""
     return (not kept.dropped and not kept.error and kept.written == new.written and kept.mirror == new.mirror
-            and kept.film == new.film and kept.ktag() == new.ktag())
+            and kept.film == new.film and kept.ktag() == new.ktag() and kept.start.mark == new.start.mark)
 
 
 class Desk:

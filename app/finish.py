@@ -44,7 +44,7 @@ from clearing import No  # noqa: E402
 IDLE = {"running": False, "what": "", "roll": None, "text": "", "part": 0.0, "stopping": False, "stopped": False, "error": None, "look": None, "parcel": None, "gone": None}
 SPARE = 500_000_000  # bytes that stay free on the disk of the parcel
 GOING: set = set()  # the folders on their way to the Recycle Bin: nobody opens them (server.Handler.open)
-WATCHED = ("pass.raw", "infrared.raw", "scan.json", "cut.json", "edit.json", "film-line.json", "turns.json", "dust-marks/marks.json")
+WATCHED = ("pass.raw", "infrared.raw", "scan.json", "cut.json", "edit.json", "film-line.json", "roll-start.json", "turns.json", "dust-marks/marks.json")
 
 
 class Stopped(Exception):

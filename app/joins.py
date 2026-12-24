@@ -845,6 +845,8 @@ def carry_settings(base: Path, out: Path, was: list, now: list, again=()) -> Non
         atomic.write(out / "film-line.json", json.dumps({"own": line["own"], **({"cmy": packs} if packs else {})}))
     except (OSError, ValueError, AttributeError, KeyError, TypeError):
         pass
+    import rollstart
+    rollstart.carry(base, out, {i: place[label] for i, label in enumerate(was, 1) if label in place})  # local addition: and the start its roll gave it
     for file, key in (("edit.json", "frames"), ("turns.json", None)):
         try:
             doc = json.loads((base / file).read_text())

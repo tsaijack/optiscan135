@@ -64,10 +64,11 @@ function setFilm(to) {
 // Where the colours start: the film's own grey line or a fresh film's (Scan.set_own_line on the server). Local addition.
 function showFilmLine() {
   $("film-line").hidden = film !== "colour" || !state.scan || state.scan.by_hand === true;
-  document.querySelectorAll("#film-line button").forEach((b) => b.classList.toggle("on", !!state.scan && (b.dataset.own === "1") === (state.scan.own === true)));
+  const own = !state.scan?.start?.frames?.[state.frame];  // else this frame starts from the colours of its roll (rollstart.js)
+  document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.classList.toggle("on", !!state.scan && own && (b.dataset.own === "1") === (state.scan.own === true)));
 }
-document.querySelectorAll("#film-line button").forEach((b) => b.addEventListener("click", async () => {
-  if (between || !state.scan?.ready || (b.dataset.own === "1") === (state.scan.own === true)) return;
+document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.addEventListener("click", async () => {
+  if (between || !state.scan?.ready || (!state.scan.start?.on && !state.scan.start?.frames?.[state.frame] && (b.dataset.own === "1") === (state.scan.own === true))) return;
   const name = state.scan.name;
   await window.optiscanSave();  // the filters set just now belong to the start they were set on
   if (between || state.scan?.name !== name) return;
@@ -223,7 +224,7 @@ function draw() {
     lod: state.lod, px: dpr, rot: s.rotation, cells: geom.cells, tiles: !!geom.tiles, tile: [(geom.tw || 0) / 2 * dpr, (geom.th || 0) / 2 * dpr], fine: fineFor(),
     side: [(geom.sw || 0) / 2 * dpr, (geom.sh || 0) / 2 * dpr], scale: geom.k || 1, round: pageLook().round * dpr, fly, mix, accent: pageLook().accent,
     hover: state.hover, cmy, br, con, rd, curved: uploadCurves(s),
-    out: outputMode(), toP3: new Float32Array(scan.colour.to_p3.flat()), lumaS: scan.colour.luma_srgb, lumaP3: scan.colour.luma_p3, sat: s.saturation, exposure: scan.strip.exposure, black: info.black, white: info.white,
+    out: outputMode(), toP3: new Float32Array(scan.colour.to_p3.flat()), lumaS: scan.colour.luma_srgb, lumaP3: scan.colour.luma_p3, sat: s.saturation, exposure: info.exposure ?? scan.strip.exposure, black: info.black, white: info.white,
     pivot: info.pivot, range: scan.strip.range, purity: scan.strip.purity,
   });
   const scale = scaleNow();
@@ -553,14 +554,18 @@ function buildControls() {
   buildCanvasInput();
   buildKeys();
   window.addEventListener("blur", () => { held = null; setBefore(false); });
-  window.addEventListener("resize", () => {  // tabs.js sends it too, when a window of the editor is shown
+  const sized = () => {
     resize();
     if (hidden()) { state.scene = ""; return; }  // shown again: no fade from the picture of before
     updateNavigator();
     detailView.request();
     if (state.scan?.ready && !textures.get(state.frame)?.tex) bring(state.frame).catch((e) => { $("message").textContent = String(e); });
     else requestRedraw();
-  });
+  };
+  window.addEventListener("resize", sized);  // tabs.js sends it too, when a window of the editor is shown
+  // When the page is loaded anew with Edit in front, the canvas grows after the first look at its size, and no window changed: the picture
+  // stayed squashed until one did. Local addition.
+  new ResizeObserver(() => { if (canvas.clientWidth && canvas.clientHeight && renderer) sized(); }).observe(canvas);
 }
 
 // The keys, each an action the settings window lists and the person can move to another key or switch off.
