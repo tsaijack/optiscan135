@@ -84,7 +84,7 @@ function show() {
     const row = work.job?.frame && roll?.list.of(strip, work.job.frame);
     bar.firstChild.style.width = `${(100 * (Math.max(0, work.at - 1) + frame)) / n}%`;
     stopRow.firstChild.disabled = work.stopping;
-    line.textContent = work.stopping ? "Stopping…" : `${work.what === "repair" ? "Repairing" : "Reading"} the roll: strip ${work.at} of ${n}${b?.of && b.at ? `, its frame ${b.at} of ${b.of}` : ""}${row ? ` (frame ${roll.list.text(row)})` : ""}${STEP[work.job?.step] ? `, ${STEP[work.job.step]}` : ""}`;
+    line.textContent = work.stopping ? "Stopping…" : `${work.what === "repair" ? "Repairing" : "Reading"} the roll: strip ${work.at} of ${n}${row ? `, frame ${roll.list.text(row)}` : b?.of && b.at ? `, its frame ${b.at} of ${b.of}` : ""}${STEP[work.job?.step] ? `, ${STEP[work.job.step]}` : ""}`;
   } else line.textContent = roll && work.strips.includes(id) ? ended(roll) : "";
   buttons();
 }

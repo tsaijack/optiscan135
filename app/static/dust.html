@@ -300,7 +300,7 @@ function going() { const [at, words] = part(), b = job.batch, of = job.frame && 
   // The bar of "Repair all" is of all its frames. In a frame the pieces are most of the time; what is before and after them has a small share.
   const share = job.step == 'mending' ? .15 + .8 * at : { developing: .05, waiting: .1, model: .1, writing: .95 }[job.step] || 0;
   const all = b.of && b.at ? (b.at - 1 + share) / b.of : 0;
-  return [all, (b.at ? `Frame ${b.at} of ${b.of} · ${Math.round(100 * all)} % of all. ` : '') + said]; }
+  return [all, (b.at ? `Frame ${b.at} of ${b.of} · ${Math.round(100 * all)} % of ${window.optiscanMany?.active ? 'this strip' : 'all'}. ` : '') + said]; }
 function part() { const s = job.step;
   if (s != 'mending' || !job.of) return [s == 'writing' ? 1 : 0, STEPS[s] || 'Repairing…'];
   const part = Math.min(.95, ((job.since || 0) + (performance.now() - (job.got || performance.now())) / 1000) / Math.max(job.piece_s || 3, .3));
@@ -365,7 +365,7 @@ function cards() { const f = $('cards');
     const read = info.infrared_read?.[n], ir = b.querySelector('b'), said = read == null ? '' : read ? 'IR ✓' : 'IR not read';
     if (ir.textContent != said) { ir.textContent = said; ir.className = read === false ? 'unread' : ''; }
     b.title = `Frame ${lab(n)} of the film` + (k ? `: ${some(k)}` : ': nothing marked') + more + (read == null ? '' : read ? ', infrared read' : ', infrared not read yet'); }); }
-window.optiscanDust = { cards: () => { if (info?.frames) { cards(); draw(); } }, follow: () => follow(false), told: () => told(), say(text) { note = text; draw(); } };  // for the frames of a whole roll (manystrips.js, rollwork.js)
+window.optiscanDust = { cards: () => { if (info?.frames) { cards(); draw(); } }, follow() { if (job) follow(false); }, told: () => told(), say(text) { note = text; draw(); } };  // for the frames of a whole roll (manystrips.js, rollwork.js)
 async function load(src) { const img = new Image(); img.src = optiscanStrip.url(src); await img.decode(); return img; }
 // An opening that another has overtaken changes nothing: every await of open() is followed by `turn != opening`. Without
 // it the marks of one frame could arrive under another and be saved there by the next stroke (the first opening of a

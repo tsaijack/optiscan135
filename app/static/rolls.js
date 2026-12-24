@@ -127,8 +127,11 @@ async function ready() {  // the scan open can be worked on
     await new Promise((r) => setTimeout(r, 200));
   }
 }
+let inExport = sessionStorage.getItem("optiscan-tab") === "export";  // it works on no strip of a roll more than on another
 window.optiscanEnter = async (tab) => {
+  inExport = tab === "export";
   if (!loaded) await first;
+  mark();
   await optiscanStrip.settling;  // the frame clicked last is the one the next window begins with
   if (tab === "rolls") { await window.optiscanSave?.(); load(); return; }  // with the colours as they are now
   if (tab === "scan") return;
@@ -239,6 +242,7 @@ function mark() {
   add.textContent = marked.size > 1 ? `New roll with ${marked.size} strips` : "New roll";
   const of = roll || (now && rollOf(now));
   nowIs.textContent = roll && !now && rows.has(open) ? when(open)  // nothing in the roll yet: the windows have the strip that is open
+    : roll && now && inExport ? `${roll.name} · ${count(there(roll).length, "strip")}`
     : [of?.name, now ? (of ? `strip ${of.strips.indexOf(now) + 1}${roll ? ` of ${of.strips.length}` : ""}, ${when(now)}` : when(now)) : roll ? "no strip" : ""].filter(Boolean).join(" · ");
 }
 async function newRoll(names) {
