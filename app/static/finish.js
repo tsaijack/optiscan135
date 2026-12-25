@@ -114,12 +114,12 @@ function question(p) {
     const them = p.unrepaired.filter((u) => u[1] === why).map((u) => u[0]);
     lines.push(li(`Dust marked but not repaired in ${them.length === 1 ? "frame" : "frames"} ${spoken(them)}: ${why}`, true));
   }
-  const inside = [note("Archive created:"), place(p.folder), make("ul", {}, ...lines)], look = ["Open folder", () => reveal(p.folder)];
+  const inside = [note("Archive created:"), place(p.folder), make("ul", {}, ...lines)], look = ["Open folder", () => reveal(p.folder), "primary"];
   if (p.refused) { show(`${p.name}: the scans stay`, [...inside, note(p.refused, true)], [look, close]); return; }
   inside.push(make("div", { className: "note finish-question", textContent: `Move the scans of ${count(p.strips.length, "strip")} (${size(p.scans)}) to the Recycle Bin?` }),
     note("Only the archive stays then. It cannot be edited here any more; until the Recycle Bin is emptied the scans can be put back."));
   if (p.crowded) inside.push(note("The Recycle Bin is nearly full: Windows will remove the oldest things in it for good to make room.", true));
-  show(`${p.name}: move the scans away?`, inside, [["Move to Recycle Bin", () => step("remove", `Archiving ${p.name}`, { confirm: p.strips }, false), "primary"], look, ["Keep the scans", () => ask.close()]]);
+  show(`${p.name}: move the scans away?`, inside, [["Move to Recycle Bin", () => step("remove", `Archiving ${p.name}`, { confirm: p.strips }, false)], look, ["Keep the scans", () => ask.close()]]);
 }
 function gone(g) {
   over = () => {  // as after a strip is deleted (strips.js): every window anew, with nothing open

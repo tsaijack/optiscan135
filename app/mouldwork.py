@@ -209,18 +209,40 @@ def _places_only(m, n: int, s: dict, lift, words) -> np.ndarray:
     out = np.array(words)
     there = _back(m, n, out, s)  # `out` itself, as lines x pixels
     gains = _gains(m, n)
+    good_col, interp = None, {}
+    if gains is not None:
+        good_col = ~np.isnan(gains)
+        cols = np.arange(len(gains))
+        for c in range(3):
+            if not good_col[:, c].all() and good_col[:, c].sum() >= 2:
+                ok = np.flatnonzero(good_col[:, c])
+                after = np.clip(np.searchsorted(ok, cols), 1, len(ok) - 1)
+                lo, hi = ok[after - 1], ok[after]
+                t = np.clip((cols - lo) / (hi - lo), 0.0, 1.0).astype(np.float32)
+                interp[c] = (lo, hi, t, np.flatnonzero(~good_col[:, c]))
     picture = scan.with_pass(lambda _, data: _colours(m, n, data))
 
     def rows(a):
-        ys, xs = np.nonzero(lift[a:a + ROWS])
+        block_lift = lift[a:a + ROWS]
+        need = block_lift > 0
+        for lo, hi, _, bad_cols in interp.values():
+            need[:, bad_cols] |= (block_lift[:, lo[bad_cols]] > 0) | (block_lift[:, hi[bad_cols]] > 0)
+        ys, xs = np.nonzero(need)
         if not len(ys):
             return
-        v = picture[a + ys, xs].astype(np.float32)
+        v = np.minimum(picture[a + ys, xs].astype(np.float32) * np.exp(block_lift[ys, xs])[:, None], 65535.0)
         if gains is not None:
-            g = gains[xs]
-            good = ~np.isnan(g).any(-1)  # a pixel of the sensor that is drawn from its neighbours has nothing of its own to lift
-            ys, xs, v = ys[good], xs[good], v[good] * g[good]
-        v *= np.exp(lift[a + ys, xs])[:, None]
+            for c in range(3):
+                gc = good_col[xs, c]
+                v[:, c] *= np.where(gc, gains[xs, c], 1.0)
+                if c in interp and not gc.all():
+                    bad = ~gc
+                    yb, xb = ys[bad], xs[bad]
+                    lo, hi, t, _ = interp[c]
+                    li, hi_i = lo[xb], hi[xb]
+                    lv = np.minimum(picture[a + yb, li, c].astype(np.float32) * np.exp(block_lift[yb, li]), 65535.0) * gains[li, c]
+                    hv = np.minimum(picture[a + yb, hi_i, c].astype(np.float32) * np.exp(block_lift[yb, hi_i]), 65535.0) * gains[hi_i, c]
+                    v[bad, c] = lv * (1.0 - t[xb]) + hv * t[xb]
         v = develop.render_wide(develop.density(v[:, None], numbers, n), numbers, n, s)
         there[a + ys, xs] = np.round(develop.burn(v, None)[:, 0] * 65535).astype("<u2")
     for _ in develop.in_order(rows, range(0, len(lift), ROWS)):
@@ -314,6 +336,34 @@ def for_all(m, n: int | None, state: bool) -> list:
     return done
 
 
+def off_all(m, n: int | None) -> list:
+    """Switches Repair mould off on every frame where it is on, but for frame n (None: every frame). Returns their numbers. A frame with the
+    strength it began with is as one never touched again, so that `for_all` can switch it on once more; a strength that was set is kept.
+    The records that wait for a cut to come back ("aside") too: a frame would take the switch from them (`Marks.follow`)."""
+
+    def off(entry) -> bool:
+        if not isinstance(entry, dict) or not isinstance(entry.get("mould"), dict) or entry["mould"].get("on") is not True:
+            return False
+        if entry["mould"].get("strength", 100) == 100:
+            del entry["mould"]
+        else:
+            entry["mould"] = {**entry["mould"], "on": False}
+        return True
+    with m.lock:
+        done = [k for k in range(1, m.count + 1) if k != n and off(m.data["frames"].get(str(k)))]
+        waiting = [off(e) for e in m.data.get("aside", []) if e.get("frame") != n]
+        if done or any(waiting):
+            m.save()
+    return done
+
+
+def unread_count(m, n: int | None) -> int:
+    """Frames (except n) where mould is untouched and infrared has not been read yet."""
+    with m.lock:
+        return sum(1 for k in range(1, m.count + 1)
+                   if k != n and "mould" not in (m.data["frames"].get(str(k)) or {}) and not m.infrared_read(k))
+
+
 def route(h, m, n: int, method: str, what: str, rest: list) -> bool:
     """The requests of the page for this; False: not one of them. `rest`: what follows the number of the frame, parted at the dots."""
     if what not in ("mould", "mould-picture", "mould-places", "mould-all"):
@@ -326,7 +376,14 @@ def route(h, m, n: int, method: str, what: str, rest: list) -> bool:
         h.json({"started": n}) if m.start("mould", n) else h.json({"error": "a repair or a search is running"}, 409)
     elif what == "mould-all" and method == "POST":
         body = h.body()  # read once: a second time waits for ever
-        h.json({"frames": for_all(m, None if body.get("every") else n, body.get("on") is True)})
+        every = None if body.get("every") else n
+        if body.get("on") is False and body.get("force"):
+            h.json({"frames": off_all(m, every)})
+        else:
+            on_state = body.get("on") is True
+            done = for_all(m, every, on_state)
+            unread = unread_count(m, every) if on_state else 0
+            h.json({"frames": done, **({"unread": unread} if unread else {})})
     elif what == "mould-places" and method == "GET":
         body = places(m, n)
         h.send(body, "image/png") if body else h.json({"error": "nothing was looked for yet"}, 404)

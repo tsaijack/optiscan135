@@ -105,6 +105,7 @@ import os
 import sys
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -963,11 +964,13 @@ class Marks:
         it: what is dark in the infrared under each, `infrared_grow` pixels wider. None: no such marks."""
         if not self.infrared_way(n):
             return None
+        with self.lock:
+            marks = [m for m in self.entry(n).get("marks", []) if has_depth(m)]
+        if not marks:
+            return None
         look = self.infrared_look(n, s)
         with np.load(self.out / f"infrared-{n}.npz") as kept:
             depth = kept["depth"]
-        with self.lock:
-            marks = [m for m in self.entry(n).get("marks", []) if has_depth(m)]
         h, w = depth.shape
         under = np.zeros((h, w), dtype=bool)
         for m in marks:
@@ -991,7 +994,7 @@ class Marks:
         with self.making(n):
             try:
                 kept = json.loads(about.read_text())
-                if kept["key"] == key and path.exists() and path.with_suffix(".npz").exists():
+                if kept["key"] == key and path.exists() and zipfile.is_zipfile(path.with_suffix(".npz")):
                     return kept
             except (OSError, ValueError, KeyError, TypeError):
                 pass
@@ -1020,9 +1023,12 @@ class Marks:
             return kept
 
     def infrared_bent(self, n: int) -> np.ndarray | None:
-        """How the infrared of frame n is bent, as the `infrared_look` before this found it; None: looked at before 2026-12-25, when it was not kept."""
-        with np.load(self.out / f"infrared-{n}.npz") as kept:
-            return kept["bent"] if "bent" in kept else None
+        """How the infrared of frame n is bent, as the `infrared_look` before this found it; None: looked at before 2026-12-25, when it was not kept, or the file is unreadable."""
+        try:
+            with np.load(self.out / f"infrared-{n}.npz") as kept:
+                return kept["bent"] if "bent" in kept else None
+        except (OSError, ValueError, zipfile.BadZipFile):
+            return None
 
     def infrared_untouched(self, n: int) -> bool:
         """Whether frame n still has just what was put in by an earlier way of looking (irmarks.VERSION; none: before it was
@@ -1342,7 +1348,7 @@ class Marks:
             try:
                 with np.load(path) as kept:
                     if str(kept["key"]) == key:
-                        return {"rows": kept["rows"], "cols": kept["cols"], "words": kept["words"], "marks": len(marks), "made": False}
+                        return {"rows": kept["rows"], "cols": kept["cols"], "words": kept["words"], "marks": len(marks), "made": False, "mould": "painted" in kept}
             except Exception:  # missing, cut short or damaged: made again
                 pass
             step and step("model")
@@ -1389,7 +1395,7 @@ class Marks:
             self.out.mkdir(exist_ok=True)
             with atomic.writing(path) as f:
                 np.savez(f, key=np.array(key), rows=rows.astype(np.int32), cols=cols.astype(np.int32), words=words, **painted)
-            return {"rows": rows, "cols": cols, "words": words, "marks": len(marks), "made": True}
+            return {"rows": rows, "cols": cols, "words": words, "marks": len(marks), "made": True, "mould": bool(laid)}
 
     def mend(self, n: int, s: dict, words: np.ndarray, space: str | None, frame, progress=None) -> bool:
         """Puts the repair of frame n into `words`, in place: the frame developed with `s` as it is about to be
@@ -1448,7 +1454,7 @@ class Marks:
             same()
             entry = self.data["frames"].setdefault(str(n), {})
             entry["repaired"] = {"marks": p["marks"], "pixels": int(len(p["rows"])), "frame": self.scan.frame_key(n, s),
-                                 **({"mould": mouldwork.setting(self, n)["strength"]} if mouldwork.on(self, n) else {"grow": self.infrared_grow(n)} if self.infrared_way(n) else {})}
+                                 **({"mould": mouldwork.setting(self, n)["strength"]} if p.get("mould") else {"grow": self.infrared_grow(n)} if any(w[0] == "infrared" for w in self.infrared_way(n)) else {})}
             entry["review"] = [v for v in entry.get("review", []) if v["verdict"] == "good"]  # what was bad is to be looked at again
             self.save()
 
