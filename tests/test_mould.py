@@ -194,7 +194,7 @@ class InTheRepair(unittest.TestCase):
             self.assertEqual(self.m.repair_state(1), state)
 
     def test_nothing_of_it_is_in_the_key_a_developed_frame_is_kept_under(self):
-        self.assertEqual(list((ROOT / "optiscan" / "picture").glob("*mould*")), [])  # develop.code() reads that folder
+        self.assertEqual(list((ROOT / "optiscan" / "picture").glob("*mould*")), [])  # most of that folder is in develop.code()
         for path in (ROOT / "optiscan" / "picture").glob("*.py"):
             self.assertNotIn("mould.py", path.read_text(encoding="utf-8"), path.name)
 

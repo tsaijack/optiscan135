@@ -4,7 +4,9 @@ rows at a time (threads.by_parts), the means of negative.binned and negative.win
 
 import re
 import shutil
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -105,9 +107,54 @@ class Stamp(unittest.TestCase):
             own = self.code()
         with mock.patch.object(samepicture, "SAME", {own: "before"}):
             self.assertEqual(self.code(), "before")
-            for change in (("develop.py", b"\n"), ("threads.py", b"# x"), ("frames.py", b" "), ("another.py", b"x = 1")):
+            for change in [(p.name, b"\n# x") for p in develop._sources()]:
                 with self.subTest(change=change):
                     self.assertNotIn(self.code(change), ("before", own))
+
+    def test_a_file_that_develops_nothing_does_not_count(self):
+        own = self.code()
+        for name in ("irmarks.py", "irjpeg.py", "infrared.py", "drift.py", "another.py"):
+            with self.subTest(name=name):
+                self.assertEqual(self.code((name, b"\n# x")), own)
+
+    def test_a_new_file_counts_as_soon_as_it_is_imported(self):
+        for line in ("from . import another", "from .another import a", "from optiscan.picture import (chain,\n    another)", "def f():\n    from .another import a",
+                     "from optiscan.picture.another import a", "import optiscan.picture.another as b", "from ..picture import another"):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp:
+                package = Path(shutil.copytree(Path(develop.__file__).parent, Path(tmp) / "picture", ignore=shutil.ignore_patterns("__pycache__")))
+                (package / "another.py").write_text("a = 1\n")
+                with open(package / "threads.py", "a") as fh:  # which develop.py imports
+                    fh.write(f"\n{line}\n")
+                with mock.patch.object(develop, "__file__", str(package / "develop.py")):
+                    self.assertIn("another.py", [p.name for p in develop._sources()])
+
+    def test_every_file_a_frame_is_developed_with_counts(self):
+        """Not by the imports: by what runs while a strip is measured and frames are developed, on every thread."""
+        package, ran = Path(develop.__file__).resolve().parent, set()
+
+        def seen(frame, event, arg):
+            if event == "call":
+                ran.add(frame.f_code.co_filename)
+        data = (np.random.default_rng(8).random((400, 5184, 3)) ** 2 * 50000 + 900).astype("<u2")
+        sys.setprofile(seen)
+        threading.setprofile(seen)
+        try:
+            gains = stripes.gains(data, 3600)
+            for positive in (False, True):
+                numbers = develop.measure([negative.binned(negative.window(data, 20, 360, 900, 1500, 3600, False, gains), 3)] * 2, None, positive, auto=True)
+                for settings in ({}, {"sharpen": 1.0, "grain": -0.5, "clarity": 0.5, "saturation": 1.3, "rotation": 90}):
+                    for space in ("srgb", "prophoto"):
+                        s = develop.chain.clean(settings)
+                        develop.developed(data, [20, 360, 900, 1500], 3600, False, gains, numbers, 1, s, develop.detail.measure_grain(
+                            np.random.default_rng(9).random((300, 300, 3)).astype(np.float32), 1.0), space=space)
+        finally:
+            sys.setprofile(None)
+            threading.setprofile(None)
+        ran = {Path(f).resolve() for f in ran if not f.startswith("<")}
+        counted = {p.resolve() for p in develop._sources()}
+        ours = {p for p in ran if package.parent in p.parents}
+        self.assertLessEqual({"develop.py", "chain.py", "colour.py", "detail.py", "negative.py", "stripes.py", "threads.py", "frames.py"}, {p.name for p in ours})
+        self.assertEqual(ours - counted, set())
 
     def test_the_table_is_of_stamps_and_leads_nowhere_twice(self):
         for new, before in samepicture.SAME.items():

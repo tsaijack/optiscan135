@@ -1,8 +1,8 @@
 # Mould threads: lifted instead of painted over
 
 Local addition of this fork (2026-12-25), not upstream. Code: `optiscan/mould.py` (what is found in a frame),
-`app/mouldwork.py` (the record, the repair, the requests), `app/static/mould.js` (the page). Not in `optiscan/picture`: that folder is part of the
-key developed frames are kept under, and a frame repaired before stays "Repaired" as long as its switch is off. Hooks in `app/dust.py`, `app/static/dust.html`,
+`app/mouldwork.py` (the record, the repair, the requests), `app/static/mould.js` (the page). Not in `optiscan/picture`: the files
+there that develop a frame are part of the key it is kept under, and a frame repaired before stays "Repaired" as long as its switch is off. Hooks in `app/dust.py`, `app/static/dust.html`,
 `rollfolder.key`, `clearing.py`.
 
 ## Why

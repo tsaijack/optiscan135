@@ -16,8 +16,8 @@ and the repair model then has to invent most of what lies under the web (a pearl
 Measured on eight pieces of four frames of family negatives and on real mould laid over clean film: docs/mould.md. In log light
 throughout. Works on lines x pixels of the frame's window as the pass has them. Needs cv2.
 
-Not in optiscan/picture: what lies there is part of the key every developed frame and every repair is kept under (develop.code), and with
-the switch off nothing of a frame is other than before."""
+Not in optiscan/picture: what develops a frame lies there and is part of the key every developed frame and every repair is kept under
+(develop.code), and with the switch off nothing of a frame is other than before."""
 
 from __future__ import annotations
 
