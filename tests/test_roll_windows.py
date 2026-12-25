@@ -104,8 +104,9 @@ class RepairRoll(Roll):
         self.assertEqual((self.kept(C)["frames"]["3"]["brightness"], self.kept(A), self.kept(B)), (0.25, None, None))
 
     def test_stop_ends_the_strip_in_work_and_begins_no_other(self):
-        self.mark(A, 1); self.mark(B, 1)
-        for stop in ("/api/rolls/work/stop", f"/api/dust/stop?scan={A}"):  # the bar of the roll, and that of the strip itself
+        self.mark(B, 1)
+        for n, stop in enumerate(("/api/rolls/work/stop", f"/api/dust/stop?scan={A}"), 1):  # the bar of the roll, and that of the strip itself
+            self.mark(A, n)  # another frame each time: a stop at the last piece of a frame comes when it is repaired (0.3.0)
             self.slow(A)
             self.begin()
             self.assertTrue(self.began.wait(30))

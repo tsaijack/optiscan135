@@ -428,16 +428,12 @@ class Station(LivePicture):
         preview_bytes = session.pass_lines(meter.PRESCAN_DPI) * session.LINE_BYTES  # a preview made by the command line has no scan.json
         # (a preview made frame by frame has the size of a preview, but its frames are not at exposure 1: no plan comes from it)
         with self._lock:
-            loaded_at, holder_out, now = self._loaded_at, self._holder is False, self._plan
+            loaded_at, holder_out = self._loaded_at, self._holder is False
         if raw.exists() and loaded_at and raw.stat().st_mtime < loaded_at:  # made before the holder now inside was loaded (or taken out)
             if holder_out:
                 return {"error": "Frames are measured on a preview: press Preview first."}
-            # a scan made before is open: the frames are those of the strip in the scanner, once it was previewed
-            strip = self.scans / now[1]["name"] / "pass.raw" if now else None
-            if strip and strip.exists() and strip.stat().st_mtime >= loaded_at:
-                found = self.plan(strip.parent)
-                if "frames" in found:
-                    return {**found, "kept": True}
+            # upstream (0.3.0) gives the frames of the strip in the scanner here; with several strips open every strip answers for its own
+            # film, so that none is scanned in the name of another (tests/test_several_strips.py). Local addition
             return {"error": "The holder was loaded after this preview: press Preview to find the frames of the film inside."}
         if not raw.exists() or about.get("dpi", meter.PRESCAN_DPI) != meter.PRESCAN_DPI or raw.stat().st_size != preview_bytes or "frames" in about:
             # A whole scan is open: the frames of the last preview still stand while that film is in the holder. The

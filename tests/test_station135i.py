@@ -164,15 +164,16 @@ class Round(Rounds):
         return s
 
     def test_every_pass_forward_when_the_person_says_so(self):
-        """Settings, General, Passes of the frames: Forward only. The same frames as ever, and none on the way back."""
+        """Settings, General, Passes of the frames: Forward only. The same frames as ever, and none on the way back. Here the last
+        frame of the strip, which comes first, is made forward either way (framesjob.last_forward, local addition)."""
         colour = lambda s: [p for p in json.loads((Path(s["last_scan"]) / "passes.json").read_text())["passes"] if not p.get("crossing")]
-        for order, back in (("both", True), ("forward", False)):
+        for order, back in (("both", [False, True]), ("forward", [False, False])):
             (self.folder / scanner.PREFS_FILE).write_text(json.dumps({"passorder": order, "infrared_mode": "separate", "infrared_dpi": 1800}))
             io, station = self.connected()
             self.preview(station)
             s = self.frames(station, 5, 6)
             self.assertIsNone(s["error"])
-            self.assertEqual([bool(p.get("reverse")) for p in colour(s)], [back, back], order)
+            self.assertEqual([bool(p.get("reverse")) for p in colour(s)], back, order)
             self.assertEqual([f["number"] for f in json.loads((Path(s["last_scan"]) / "scan.json").read_text())["frames"]], [5, 6])
             self.assertFalse(any(framesjob.NOT_FORWARD in line for line in s["log"]), s["log"])
             self.assertTrue(station._strip_open())
@@ -183,7 +184,7 @@ class Round(Rounds):
         io, station = self.connected()
         self.preview(station)
         with mock.patch.object(framescan, "forward_fits", return_value=False):
-            s = self.frames(station, 6)
+            s = self.frames(station, 5)  # not the last one: that is made forward in any case (local addition)
         self.assertIsNone(s["error"])
         passes = json.loads((Path(s["last_scan"]) / "passes.json").read_text())["passes"]
         self.assertTrue(any(p.get("reverse") and not p.get("crossing") for p in passes))
@@ -254,7 +255,7 @@ class Round(Rounds):
         import framesjob
         with mock.patch.object(framesjob, "infrared_place", wraps=framesjob.infrared_place) as placed:
             s = self.frames(station, 6)
-        self.assertEqual(placed.call_args.args[4], {1: False})  # one exposure on the way back, the infrared forward
+        self.assertEqual(placed.call_args.args[4], {1: True})  # the last frame: one exposure forward, the infrared too (local addition)
         self.assertIsNone(s["error"])
         self.assertEqual([p["infrared"] for p in io.passes][-2:], [False, True])
         stored = infrared.stored(Path(s["last_scan"]), 5184, 36219)

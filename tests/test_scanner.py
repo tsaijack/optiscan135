@@ -131,7 +131,7 @@ class Order(Base):
         station.prepare(); s = wait(station)  # the simulation takes the new connection for a power cycle
         self.assertEqual((s["error"], s["status"]["simulated_state"]), (None, "loaded"))
 
-    def test_an_earlier_scan_open_keeps_the_frames_of_the_strip_inside(self):
+    def test_an_earlier_scan_open_is_not_given_the_frames_of_the_strip_inside(self):
         from optiscan import meter, session
         station, now = scanner.Station(lambda report: None, self.scans), time.time()
         before, preview = self.scans / "20261201-100000", self.scans / "20261224-100000"
@@ -145,7 +145,7 @@ class Order(Base):
         raw = preview / "pass.raw"
         key = (str(preview), raw.stat().st_mtime_ns, scanner.holder_choice(self.scans), station._longest(scanner.model_of(preview)))
         station._plan = (key, {"name": preview.name, "frames": [{"number": 1}]})
-        self.assertEqual(station.plan(before), {"name": preview.name, "frames": [{"number": 1}], "kept": True})
+        self.assertNotIn("frames", station.plan(before))  # local addition: upstream gives them; here the strip inside is open beside it
         station._holder = False
         self.assertIn("error", station.plan(before))
 

@@ -103,7 +103,8 @@ class Passes(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.seen._mmap.close()
+        if hasattr(cls.seen, "_mmap"):  # read, not mapped, since 0.3.1
+            cls.seen._mmap.close()
         cls.tmp.cleanup()
 
     CHOSEN = {"number": 6, "first_line": AT, "window": [AT + 100, AT + LINES - 100, 870, 4297], "exposure": 5, "sweep": [5, 7]}
