@@ -616,7 +616,7 @@ class Scan(Exports):
         """Who made the cut in force, where that can be shown: {"by": "auto", "trim": per cent} for the very windows Auto
         crop gives with one of the trims of the page, {"by": "scan"} for those the scan wrote with its frames; None for any
         other (the person's). A scan that frames were added to is never "scan": the frames that stayed have the windows
-        the person may have given them (scanner.cut_windows). Local addition."""
+        the person may have given them (joins.cut_windows). Local addition."""
         if self.cut is None:
             return None
         now = [tuple(int(v) for v in w) for w in self.cut]

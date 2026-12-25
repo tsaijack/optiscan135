@@ -1,6 +1,7 @@
 // A sign on the small pictures of Edit and Export: this frame is repaired (its dust, in the Dust window), or was and has to be
-// again. The server says it by what "Repair all" goes by (app/dust.py Marks.repair_state). Its only contact with main.js and
-// export.js is the DOM: their cards carry the number of the frame (data-n), and a frame that goes out has the class "on" in Export.
+// again. The server says it by what "Repair all" goes by (app/dust.py Marks.repair_state). Its contact with main.js and
+// export.js is the DOM: their cards carry the number of the frame (data-n), and a frame that goes out has the class "on" in Export;
+// main.js says besides which strip is shown (optiscanShows) and what a frame is called (optiscanLabel).
 // Above the Export button it says which of those have an infrared picture nobody read (Dust window, Read): what dust it would show
 // is not known, so it is not repaired in the files. Nothing is held back for it. Local addition (Film-scanner), not upstream.
 const SIGNS = {

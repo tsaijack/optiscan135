@@ -1,6 +1,6 @@
 # Several strips open at once
 
-Local addition (Film-scanner, 2026-12-24), not upstream. Tried with the simulated driver only, not yet with a real strip.
+Local addition (Film-scanner, 2026-12-24), not upstream. Made and measured with the simulated driver.
 
 ## How it works
 
@@ -40,9 +40,10 @@ deleted, or the roll is undone. The strip whose frame is worked on is never exch
   whichever strip is looked at and when the page is loaded anew; not when the program ends. `GET /api/rolls/work` says how far it is. Stop ends it, also the
   Stop of the strip in work.
 - **Export** sends a request for each strip, one after another, from the page; Stop ends it after the frame in work (`POST /api/export/stop`). A page loaded anew goes
-  on with the strips left (`sessionStorage`), a page that is closed does not. Files are named by the number on the strip, not the number in the row.
+  on with the strips left (`sessionStorage`), a page that is closed does not. Files are named by the number on the strip; a box in Export
+  puts the number in the row before it. What has no folder of its own goes into one with the name of the roll (`app/rollfolder.py`).
 - **Copy to all frames of the roll** (`static/rollcopy.js`), an icon, is beside "Copy to all frames", which stays of the one strip. It asks first and can be taken back.
-- Of the strip of the frame chosen only: the kind of film, **Start colours**, Auto crop.
+- Of the strip of the frame chosen only: the kind of film, **Start colours** (but for Roll: `roll-start.md`), Auto crop.
 - For a roll of more than `KEEP` - 2 strips the program holds as many as it has (`Desk.room`), up to `MOST`. Tried with a small `KEEP`, not with so long a roll.
 
 ## Memory and time

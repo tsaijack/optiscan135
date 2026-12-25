@@ -1,4 +1,4 @@
-"""The strips scanned before, for the page: a list with a small picture each (static/strips.js), and the straightening of a
+"""The strips scanned before, for the page: a list with a small picture each (static/rolls.js), and the straightening of a
 strip whose holder swung (optiscan/picture/drift.py). Local addition (Film-scanner, 2026-12-22), not upstream; server.py
 calls `route` for /api/strips/..., the station calls `straightened` when the frames of a scan are put together.
 Since 2026-12-24 strips are also taken away here, into the Recycle Bin, and what the program can make again is cleared: what
