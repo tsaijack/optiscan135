@@ -700,11 +700,11 @@ function updateGuides(s) {
       const half = 180 / secs.length;
       wheel.innerHTML = wheel.querySelector("title").outerHTML + secs.map((sec) => {
         const a = sec.angle - half, b = sec.angle + half;
-        return `<path fill="${hue(sec)}" d="M${at(a, 16)} L${at(a, 46)} A46 46 0 0 0 ${at(b, 46)} L${at(b, 16)} A16 16 0 0 1 ${at(a, 16)} Z"/><text x="${at(sec.angle, 58)[0]}" y="${at(sec.angle, 58)[1]}">${LETTER[sec.cmy.join()] || ""}</text>`;
+        return `<path class="sector" fill="${hue(sec)}" d="M${at(a, 16)} L${at(a, 46)} A46 46 0 0 0 ${at(b, 46)} L${at(b, 16)} A16 16 0 0 1 ${at(a, 16)} Z"/><text x="${at(sec.angle, 58)[0]}" y="${at(sec.angle, 58)[1]}">${LETTER[sec.cmy.join()] || ""}</text>`;
       }).join("") + `<circle class="mid" r="14"/><circle class="at" r="4"/>`;
     }
   }
-  wheel.querySelectorAll("path").forEach((p, k) => p.classList.toggle("on", k === state.hover));
+  wheel.querySelectorAll("path.sector").forEach((p, k) => p.classList.toggle("on", k === state.hover));
   const dot = wheel.querySelector(".at");
   if (!colour) {
     tags.querySelectorAll("b").forEach((b, k) => b.classList.toggle("on", k === state.hover));
