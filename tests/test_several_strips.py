@@ -16,7 +16,6 @@ from unittest import mock
 import test_dustexport as bed  # it sets the path to app/
 import desk
 import dust
-import framelist
 import scanner
 import server
 import simulated
@@ -551,19 +550,10 @@ class Page(unittest.TestCase):
 
 
 class Row(Several):
-    """The frames of several strips in one row, and back (app/framelist.py, static/framelist.js)."""
-
-    def test_there_and_back(self):
-        strips = [("a", 6), ("b", 0), ("c", 3), ("d", None), ("e", 6)]
-        row = framelist.row(strips)
-        self.assertEqual((len(row), row[0], row[6], row[14]), (15, ("a", 1), ("c", 1), ("e", 6)))
-        for n, place in enumerate(row, 1):
-            self.assertEqual(framelist.number(row, *place), n)
-        self.assertIsNone(framelist.number(row, "b", 1))
-        self.assertEqual(framelist.row([("a", 2)]), [("a", 1), ("a", 2)])  # one strip: its own numbers
+    """The frames of several strips in one row, and back (static/framelist.js, app/framelist.py)."""
 
     @unittest.skipIf(shutil.which("node") is None, "node is not installed")
-    def test_the_page_has_the_same_row(self):
+    def test_there_and_back(self):
         strips = [("a", 6), ("b", 0), ("c,\u00e9 1", 3), ("d", None), ("e", 6)]
         js = f"""import {{ frameList }} from {json.dumps((STATIC / 'framelist.js').as_uri())};
             const strips = {json.dumps([{"id": s, "frames": None if n is None else [k + 2 for k in range(n)]} for s, n in strips])}, l = frameList(strips);
@@ -572,7 +562,7 @@ class Row(Several):
         r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         row, back, none, before, after, label, text, all_known = json.loads(r.stdout)
-        self.assertEqual([tuple(p) for p in row], framelist.row(strips))
+        self.assertEqual(row, [[s, n] for s, count in strips for n in range(1, (count or 0) + 1)])
         self.assertEqual(back, list(range(1, 16)))
         self.assertEqual((none, before, after, label), (0, None, None, 2))
         self.assertEqual((text, all_known), (["1", "9", "\u2026", "\u2026"], "15"))  # no number is told that may be another one once strip d is open
@@ -597,10 +587,9 @@ class Row(Several):
         by strip and number, and the correction is where it was made."""
         self.make(NEW)
         self.open_strip(NEW)
-        place = framelist.row([(OLD, 6), (NEW, 6)])[7]
         windows = self.ask("GET", f"/api/cut?scan={OLD}")[1]["windows"]
         self.ask("POST", f"/api/cut?scan={OLD}", {"windows": windows[:4]})
-        self.assertEqual(self.ask("PUT", f"/api/frame/{place.number}/settings?scan={place.strip}", SETTINGS)[0], 200)
+        self.assertEqual(self.ask("PUT", f"/api/frame/2/settings?scan={NEW}", SETTINGS)[0], 200)
         self.assertEqual(list(self.kept(NEW)["frames"]), ["2"])
         self.until(lambda: self.ask("GET", f"/api/scan?scan={OLD}")[1], lambda s: s["ready"])
         self.assertNotIn("2", {n for n, s in self.kept(OLD)["frames"].items() if s.get("brightness")})

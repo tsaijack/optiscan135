@@ -1,33 +1,17 @@
-"""The frames of several strips as one row: frame 1 to 42 of a roll, and back. What a frame is called for good is its strip and
-its number in that strip (Place); the number in the row only says where it is shown, and is another one as soon as a strip
-before it is cut into more frames. So nothing is ever saved under it. static/framelist.js is the same for the page. Local
-addition (Film-scanner, 2026-12-24), not upstream: docs/several-strips.md."""
+"""What the page needs to lay out the frames of several strips as one row, frame 1 to 42 of a roll (static/framelist.js does it),
+before they are open. What a frame is called for good is its strip and its number in that strip; the number in the row only says
+where it is shown, and is another one as soon as a strip before it is cut into more frames. So nothing is ever saved under it.
+Local addition (Film-scanner, 2026-12-24), not upstream: docs/several-strips.md."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import NamedTuple
 
 import jsonfile  # app/jsonfile.py
 import openscan  # app/openscan.py
 import scanner  # app/scanner.py
 from projects import scan_label  # app/projects.py
-
-
-class Place(NamedTuple):
-    strip: str  # Scan.id
-    number: int  # of the frame in that strip, from 1: what /api/frame/N and edit.json go by
-
-
-def row(strips) -> list[Place]:
-    """The frames of `strips` ((id, how many frames) of each, in the order of the film): row(...)[n - 1] is frame n."""
-    return [Place(strip, n) for strip, count in strips for n in range(1, (count or 0) + 1)]
-
-
-def number(places: list[Place], strip: str, n: int) -> int | None:
-    """The number in the row of frame `n` of `strip`; None when it is not in it."""
-    return places.index(Place(strip, n)) + 1 if Place(strip, n) in places else None
 
 
 def folder_of(strip: str) -> Path:

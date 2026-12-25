@@ -1,6 +1,6 @@
 // The frames of several strips as one row: frame 1 to 42 of a roll, and back. What a frame is called for good is its strip
 // and its number in that strip; the number in the row only says where it is shown, and is another one as soon as a strip
-// before it is cut into more frames. So nothing is ever saved under it. app/framelist.py is the same for the server. Local
+// before it is cut into more frames. So nothing is ever saved under it. app/framelist.py says which frames there are. Local
 // addition (Film-scanner, 2026-12-24), not upstream: docs/several-strips.md.
 /** `strips`: [{id, frames: [the numbers on the film] or null when not known yet, ...}] in the order of the film. */
 export function frameList(strips) {
