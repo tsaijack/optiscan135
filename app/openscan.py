@@ -24,8 +24,9 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, editor8200i, framefind, frames, meter, models, stored  # noqa: E402
-from optiscan.picture import chain, colour, crop, defects, detail, develop, fill, negative, noise, sharpness, stripes  # noqa: E402
+from optiscan.picture import chain, chroma, colour, crop, defects, detail, develop, fill, negative, noise, sharpness, stripes  # noqa: E402
 from optiscan.picture.threads import by_parts  # noqa: E402
+import colournoise  # noqa: E402  (app/colournoise.py)
 import joins  # noqa: E402  (app/joins.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import memory  # noqa: E402  (app/memory.py)
@@ -395,6 +396,8 @@ class Scan(Exports):
             self.ckey += self._grown()
         self.found = None  # what found_windows said of the frames (None: the person's cut, or a cache made before it)
         self.used = self._used()
+        self.quiet_from = colournoise.came(directory)  # the colour noise of its frames while nobody has set it; local addition
+        self.quiets, self.quiets_lock = {}, threading.Lock()  # (frame, colour noise): its density with that taken out (_quiet), the last two
         rollstart.mend(directory)
         self.start = rollstart.Start(directory)  # the start of the colours its roll gave it, if any; local addition
         edit = directory / "edit.json"
@@ -448,6 +451,8 @@ class Scan(Exports):
         self.density.rest()
         with self.lock:
             self.levels.clear()
+        with self.quiets_lock:
+            self.quiets.clear()
         with self.crops_lock:
             self.crops.clear()
         if self.detail_lock.acquire(blocking=False):  # else the whole frame is being made just now
@@ -1364,7 +1369,7 @@ class Scan(Exports):
                 strip={"exposure": self.exposure, "range": chain.RANGE, "purity": chain.PURITY,
                        "width": self.strip_size[0], "height": self.strip_size[1],
                        "ratio": self.pass_ratio()},
-                defaults={"saturation": chain.SATURATION, "contrast": chain.CONTRAST},
+                defaults={"saturation": chain.SATURATION, "contrast": chain.CONTRAST, "colour_noise": self.quiet_from},
                 fill=self.fill,
                 colour={"to_p3": colour.SRGB_TO_P3.tolist(), "luma_srgb": colour.SRGB_LUMA.tolist(), "luma_p3": colour.P3_LUMA.tolist()},
                 sectors={m: [{"angle": a, "name": n, "cmy": list(c), "brightness": b, "contrast": k}
@@ -1406,7 +1411,26 @@ class Scan(Exports):
                     atomic.write(path, json.dumps(self.sharp[key]))
             return self.sharp[key]
 
-    def level(self, n: int, level: int) -> np.ndarray:
+    def quiet_of(self, n: int, said=None) -> float:
+        """How far the colour noise is taken out of frame `n` (chroma.py): `said`, or without it what its settings say; none for a film
+        that is not a colour negative (look). Local addition, as _quiet."""
+        return self.look(self.settings(n) if said is None else chain.clean({"colour_noise": said}))["colour_noise"]
+
+    def _quiet(self, n: int, amount: float) -> np.ndarray:
+        """The density of frame `n` with its colour noise taken out, for the page's pictures: what it shows is then what an export
+        writes. Made once for a place of the slider."""
+        d, key = self.density[n], (n, amount)
+        with self.quiets_lock:
+            if key not in self.quiets:
+                while len(self.quiets) > 1:
+                    del self.quiets[next(iter(self.quiets))]  # the oldest
+                cols = develop.frame_size(self.windows[n - 1], self.dpi, self.width)[1]
+                self.quiets[key] = chroma.density(d, amount, develop.pitch_dpi(self.dpi, self.width) * d.shape[1] / cols, self.numbers_of(n)["exposure"], *self.stats[n])
+            return self.quiets[key]
+
+    def level(self, n: int, level: int, quiet: float = 0.0) -> np.ndarray:
+        if quiet and level < 2:  # in the smaller ones there is none left
+            return negative.binned(self._quiet(n, quiet), 2**level).astype(np.float32, copy=False)
         d = self.density[n]  # developed under the frame's own lock: the settings are not held up meanwhile
         with self.lock:
             key = (n, level)
@@ -1414,7 +1438,7 @@ class Scan(Exports):
                 self.levels[key] = negative.binned(d, 2**level).astype(np.float32, copy=False)  # level 0 is the density itself
             return self.levels[key]
 
-    def density_crop(self, n: int, u0: float, v0: float, u1: float, v1: float):
+    def density_crop(self, n: int, u0: float, v0: float, u1: float, v1: float, quiet: float = 0.0):
         """The balanced density at full size of a part of frame n, for the page's close views: (u0, v0) to
         (u1, v1) are shares of the columns and rows of the frame as the page's texture has it (rows turned
         over for a mirrored pass, not rotated). At most FINE_SIDE pixels a side, cut round the middle.
@@ -1433,18 +1457,26 @@ class Scan(Exports):
         p0, p1 = (rows - r1, rows - r0) if self.mirror else (r0, r1)  # rows of the sensor
         x0, _, y0, _ = self.windows[n - 1]
         across, along = frames.picture_steps(self.dpi, self.width)
+        pitch = develop.pitch_dpi(self.dpi, self.width)
+        m = chroma.margin(chroma.radius(quiet, pitch)) if quiet else 0  # and so much round it for the colour noise to be found
+        a0, a1, b0, b1 = max(0, p0 - m), min(rows, p1 + m), max(0, c0 - m), min(cols, c1 + m)
         picture = self.with_pass(lambda samples, data: negative.window(
-            data, x0 + c0 * along, x0 + c1 * along, y0 + p0 * across, y0 + p1 * across, self.dpi, self.mirror, self.gains))
-        return develop.density(picture, self.numbers_of(n), n), (c0 / cols, r0 / rows, c1 / cols, r1 / rows)
+            data, x0 + b0 * along, x0 + b1 * along, y0 + a0 * across, y0 + a1 * across, self.dpi, self.mirror, self.gains))
+        d = develop.density(picture, self.numbers_of(n), n)
+        if quiet:
+            top = a1 - p1 if self.mirror else p0 - a0
+            d = chroma.density(d, quiet, pitch, self.numbers_of(n)["exposure"], *self.stats[n])[top : top + r1 - r0, c0 - b0 : c0 - b0 + c1 - c0]
+        return d, (c0 / cols, r0 / rows, c1 / cols, r1 / rows)
 
     def settings(self, n: int) -> dict:
-        return chain.clean(self.edits.get(str(n)))
+        return chain.clean({colournoise.KEY: self.quiet_from, **(self.edits.get(str(n)) or {})})
 
     def frame_key(self, n: int, s: dict) -> str:
         """What frame n developed with the settings `s` (cleaned, after look()) depends on, as a short text: another
         key, another picture. The code that develops, the pass, the streaks and bad columns taken out of it, the side
         of the film, the cut, the numbers of the strip and the settings; what was kept of a developed frame (the dust
-        page's frame, the patch of a repair) is kept under it."""
+        page's frame, the patch of a repair) is kept under it. Not the colour noise: it is taken out last of all, after the repair
+        (Exports._last), so what is kept under this key is the frame with it still in."""
         try:
             about = (self.dir / "pass.raw").stat()
             raw = [about.st_mtime_ns, about.st_size]
@@ -1457,7 +1489,7 @@ class Scan(Exports):
                 self._gains_key = (self.gains, zlib.crc32(np.ascontiguousarray(self.gains).tobytes()))
             gains = self._gains_key[1]
         what = [develop.code(), n, bool(self.mirror), [int(v) for v in self.windows[n - 1]], self.dpi, self.width, self.numbers_of(n),
-                {k: v for k, v in s.items() if k != "patch"}, raw, gains]
+                {k: v for k, v in s.items() if k not in ("patch", colournoise.KEY)}, raw, gains]
         return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
 
     def put_settings(self, n: int, settings: dict) -> dict:
@@ -1483,7 +1515,7 @@ class Scan(Exports):
         frame rendered with the colour settings but without detail work; kept in memory per frame
         and those settings (a change of colour measures again; the detail sliders do not). `settings`: as the
         picture is made with them (cleaned, after look(), which on a slide must not be done twice)."""
-        key = (n, json.dumps({k: v for k, v in settings.items() if k not in ("rotation", "patch", *detail.KEYS)}, sort_keys=True))
+        key = (n, json.dumps({k: v for k, v in settings.items() if k not in ("rotation", "patch", colournoise.KEY, *detail.KEYS)}, sort_keys=True))
         with self.grain_lock:
             if key not in self.grain:
                 plain = chain.Clean({**settings, **{k: 0.0 for k in detail.KEYS}})
@@ -1526,7 +1558,7 @@ class Scan(Exports):
         W, H = self.final_size(n, s["rotation"])
         w, h = max(1, min(w, W)), max(1, min(h, H))
         x0, y0 = min(max(round(cx * W - w / 2), 0), W - w), min(max(round(cy * H - h / 2), 0), H - h)
-        key = (self.frame_key(n, s), x0, y0, w, h)
+        key = (self.frame_key(n, s), s["colour_noise"], x0, y0, w, h)
         with self.crops_lock:
             kept = self.crops.get(key)
             if kept is not None:
@@ -1538,13 +1570,18 @@ class Scan(Exports):
         rows, cols = develop.frame_size(self.windows[n - 1], self.dpi, self.width)
         pitch = develop.pitch_dpi(self.dpi, self.width)
         r0, r1, c0, c1 = develop.pre_box((rows, cols), self.mirror, s["rotation"], (x0, x0 + w, y0, y0 + h))
-        m = detail.margin(pitch) if detail.active(s) else 0
+        m, r = detail.margin(pitch) if detail.active(s) else 0, chroma.radius(s["colour_noise"], pitch)
+        room = chroma.margin(r) if r else 0  # what the colour noise is found in, with the margin of the detail controls round it
+        m += room
         region = (max(0, r0 - m), min(rows, r1 + m), max(0, c0 - m), min(cols, c1 + m))
         v = self.with_pass(lambda samples, data: develop.render_float(
             data, self.windows[n - 1], self.dpi, self.gains, self.numbers_of(n), n, s, region, grain, pitch, progress=check))
         # burned per pixel, so in blocks on threads (develop.burn_rows) and before the turn: the same values
-        crop = develop.orient(develop.burn_rows(v[r0 - region[0] : r1 - region[0], c0 - region[2] : c1 - region[2]], progress=check), self.mirror, s["rotation"])
-        body = jpeg(crop, 92)
+        k0, k1, l0, l1 = max(0, r0 - room), min(rows, r1 + room), max(0, c0 - room), min(cols, c1 + room)
+        crop = develop.burn_rows(v[k0 - region[0] : k1 - region[0], l0 - region[2] : l1 - region[2]], words=bool(r), progress=check)
+        if r:
+            crop = chroma.smooth(crop, s["colour_noise"], pitch)[r0 - k0 : r1 - k0, c0 - l0 : c1 - l0] / np.float32(65535)
+        body = jpeg(develop.orient(crop, self.mirror, s["rotation"]), 92)
         with self.crops_lock:
             self.crops[key] = body
             while len(self.crops) > 1 and sum(len(b) for b in self.crops.values()) > CROPS_KEPT:
@@ -1571,7 +1608,7 @@ class Scan(Exports):
         that waited for the render of an older one and is itself no longer the newest renders nothing."""
         check = self.latest(kind)
         s = self.look(chain.clean(settings))
-        key = (n, json.dumps({k: v for k, v in s.items() if k not in ("patch",)}, sort_keys=True))
+        key = (n, json.dumps({k: v for k, v in s.items() if k not in ("patch", colournoise.KEY)}, sort_keys=True))
         grain = self.grain_level(n, s) if self.needs_grain(s) else None
         with self.detail_lock:  # one whole frame is kept (107 MB): one render at a time
             check()
@@ -1583,7 +1620,10 @@ class Scan(Exports):
             words = self.fit_cache["words"]
         k = min(1.0, fit / max(words.shape[:2]))
         size = (max(1, round(words.shape[1] * k)), max(1, round(words.shape[0] * k)))
-        return develop.page_picture(Image.fromarray(develop.to_8bit(words)).resize(size, Image.LANCZOS), quality=92)
+        small = np.array(Image.fromarray(develop.to_8bit(words)).resize(size, Image.LANCZOS))
+        if s["colour_noise"]:  # what is left of it at this size
+            small = develop.to_8bit(chroma.smooth(small.astype("<u2") * 257, s["colour_noise"], develop.pitch_dpi(self.dpi, self.width) * k))
+        return develop.page_picture(small, quality=92)
 
     def upright(self, n: int) -> int | None:
         """The turn that puts frame n upright, or None when it is not sure (the turn already set is then left alone)."""

@@ -426,15 +426,16 @@ class Handler(BaseHTTPRequestHandler):
     def frame_route(self, method: str, scan: Scan, n: int, what: str, query: dict):
         if what == "density" and "crop" in query:  # a part at full size: crop=u0,v0,u1,v1
             try:
-                d, rect = scan.density_crop(n, *(float(v) for v in query["crop"].split(",")[:4]))
+                d, rect = scan.density_crop(n, *(float(v) for v in query["crop"].split(",")[:4]), quiet=scan.quiet_of(n, query.get("noise")))
             except (TypeError, ValueError) as e:
                 return self.json({"error": str(e)}, 400)
             body = np.round(np.clip(d, 0, 1) * 65535).astype("<u2").tobytes()
             return self.send(body, "application/octet-stream", headers={"X-Width": d.shape[1], "X-Height": d.shape[0], "X-Rect": ",".join(repr(v) for v in rect)})
-        if what == "density":
-            d = scan.level(n, qint(query, "level", 0, 0, 3))
+        if what == "density":  # noise: how far the colour noise is taken out of it (without: as the settings of the frame say)
+            quiet = scan.quiet_of(n, query.get("noise"))
+            d = scan.level(n, qint(query, "level", 0, 0, 3), quiet)
             body = np.round(d * 65535).astype("<u2").tobytes()
-            return self.send(body, "application/octet-stream", headers={"X-Width": d.shape[1], "X-Height": d.shape[0]})
+            return self.send(body, "application/octet-stream", headers={"X-Width": d.shape[1], "X-Height": d.shape[0], "X-Noise": quiet})
         if what == "sharpness":
             return self.json(scan.sharpness(n))
         if what == "optisave":  # how large OptiSave would write the frame
@@ -462,10 +463,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": str(e)}, 400)
             return self.send(body, "image/jpeg")
         if what == "pixel":
-            d = scan.level(n, qint(query, "level", 0, 0, 3))
+            settings = json.loads(query["settings"]) if "settings" in query else None  # instead of the saved ones
+            d = scan.level(n, qint(query, "level", 0, 0, 3), scan.quiet_of(n, settings and settings.get("colour_noise", 0)))
             # x, y in texel units of that level, a texel's centre at +0.5: bilinear, as the GPU samples
             x, y = qfloat(query, "x", None), qfloat(query, "y", None)
-            settings = json.loads(query["settings"]) if "settings" in query else None  # instead of the saved ones
             if not (0 <= y <= d.shape[0] and 0 <= x <= d.shape[1]):
                 return self.json({"error": "outside"}, 400)
             x, y = x - 0.5, y - 0.5

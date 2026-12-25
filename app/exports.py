@@ -15,7 +15,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import dng  # noqa: E402
-from optiscan.picture import chain, develop, negative  # noqa: E402
+from optiscan.picture import chain, chroma, develop, negative  # noqa: E402
 import dust  # noqa: E402  (app/dust.py)
 
 PREVIEW = 720  # the longest side of the export preview
@@ -204,9 +204,10 @@ class Exports:
                         done(job, path[id(job)])
                     if dev:
                         grain = self.grain_level(n, s) if self.needs_grain(s) else None
-                        touch = {sp: self._dust(n, s, grain, label, sp, data) for sp in spaces}
+                        mend = {sp: self._dust(n, s, grain, label, sp, data) for sp in spaces}
+                        touch = {sp: self._last(mend[sp], s, sp, pitch) for sp in spaces}
                         # the rows fill the bar of the frame up to here; a repair still to be made takes far longer than they do
-                        top = EXPORT_ROWS_MENDING if touch[spaces[0]] and self._to_mend(n, s) else EXPORT_ROWS
+                        top = EXPORT_ROWS_MENDING if mend[spaces[0]] and self._to_mend(n, s) else EXPORT_ROWS
                         args = (data, window, self.dpi, self.mirror, self.gains, self.numbers_of(n), n, s)
                     if len(dev) == 1 and dev[0]["ext"] == "tif":  # one TIFF: written from the blocks, the frame held once
                         job, sp = dev[0], spaces[0]
@@ -320,8 +321,8 @@ class Exports:
         other formats give the reduced frame as is. The kept patch of the
         dust repair is put in when there is one for the frame as it is now, and never made here. Returns the JPEG and
         what is known of the dust: "repaired", "marks" (marked, no current patch) or None."""
-        d = self.density[n]
         s = self.look(self.settings(n))
+        d = self.level(n, 0, s["colour_noise"])
         rgb = chain.to_bytes(self.render(n, negative.binned(d, max(1, -(-max(d.shape[:2]) // size)) if size else 1)))
         rgb = np.ascontiguousarray(np.rot90(rgb, -s["rotation"] // 90))
         state = None
@@ -342,6 +343,20 @@ class Exports:
                 out = np.asarray(Image.fromarray(out).resize((max(1, round(w * f)), max(1, round(h * f))), Image.LANCZOS))
             rgb = out
         return develop.page_picture(rgb, quality=88), state
+
+    def _last(self, mend, s: dict, space: str, pitch: int):
+        """What is done to the developed frame (16 bit, turned) before it is written: `mend` (the dust repair, None: nothing marked), then
+        the colour noise taken out. In this order, so that a repair kept from before is right whatever the slider says, and no
+        colour of a speck runs into the film round it. None when there is nothing to do. Local addition."""
+        if not s["colour_noise"]:
+            return mend
+
+        def touch(words):
+            if mend:
+                mend(words)
+            chroma.smooth(words, s["colour_noise"], pitch, space)
+
+        return touch
 
     def _dust(self, n: int, s: dict, grain, label, space: str, data):
         """What puts the dust repair (app/dust.py) into the developed frame n just before it is written:

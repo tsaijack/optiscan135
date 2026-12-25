@@ -13,9 +13,10 @@ RANGE = 2.5
 PURITY = 0.2
 SATURATION = 1.0   # 1.15 until 2026-12-13: against the same frames from a Frontier the colours were too strong
 CONTRAST = 1.8
-# grain, sharpen and microcontrast are the detail controls (optiscan/picture/detail.py), applied to the finished picture, not by render()
+# grain, sharpen and microcontrast are the detail controls (optiscan/picture/detail.py), applied to the finished picture, not by render();
+# colour_noise (optiscan/picture/chroma.py) after them and after the dust repair
 LIMITS = {"brightness": (-60.0, 60.0), "contrast": (0.5, 3.0), "saturation": (0.0, 2.0),
-          "grain": (-100.0, 100.0), "sharpen": (0.0, 100.0), "microcontrast": (0.0, 100.0)}
+          "grain": (-100.0, 100.0), "sharpen": (0.0, 100.0), "microcontrast": (0.0, 100.0), "colour_noise": (0.0, 100.0)}
 PATCH_SIZE = (0.05, 1.5)
 STEPS = (2.5, 5.0, 10.0, 20.0)
 
@@ -29,6 +30,7 @@ DEFAULTS = {
     "grain": 0.0,
     "sharpen": 0.0,
     "microcontrast": 0.0,
+    "colour_noise": 0.0,  # a frame edited before there was one keeps its look; what a new scan starts with: app/colournoise.py
     # a correction in each tonal range: cmy not normalised, brightness
     "ranges": {r: {"cmy": [0.0, 0.0, 0.0], "brightness": 0.0} for r in ("shadows", "mids", "highs")},
     # curves of the sRGB-encoded value, master after the channel's own
@@ -98,7 +100,7 @@ def mono(settings: dict) -> dict:
     """Cleaned settings as a black and white film takes them: no colour left in the picture and none of the colour
     corrections applied (the frame's cmy, the cmy of the ranges, the curves of the colours). Tone settings stay."""
     s = copy.deepcopy(settings)
-    s["saturation"] = 0.0
+    s["saturation"] = s["colour_noise"] = 0.0
     s["cmy"] = [0.0, 0.0, 0.0]
     for r in s["ranges"].values():
         r["cmy"] = [0.0, 0.0, 0.0]
@@ -114,6 +116,7 @@ def slide(settings: dict) -> dict:
     s = copy.deepcopy(settings)
     s["contrast"] = float(s["contrast"]) / CONTRAST
     s["saturation"] = float(s["saturation"]) / SATURATION
+    s["colour_noise"] = 0.0  # its grain is that of a film without a mask, finer: left as it is
     return s
 
 

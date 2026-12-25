@@ -74,11 +74,12 @@ def label(doc: dict, n) -> str:
 
 
 def _looks(settings) -> dict:
-    return {k: v for k, v in chain.clean(settings if isinstance(settings, dict) else None).items() if k not in ("patch", "rotation")}
+    return {k: v for k, v in chain.clean(settings if isinstance(settings, dict) else None).items() if k not in ("patch", "rotation", "colour_noise")}
 
 
 def corrected(settings) -> bool:
-    """Whether the person set anything of the look of a frame: a turn, a cut and the place looked at are none."""
+    """Whether the person set anything of the look of a frame that has to do with where its colours start: a turn, a cut, the place
+    looked at and the colour noise are none."""
     return _looks(settings) != _looks(None)
 
 

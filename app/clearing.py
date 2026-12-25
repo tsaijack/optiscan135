@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic  # noqa: E402
 from optiscan.picture import chain  # noqa: E402
+import colournoise  # noqa: E402  (app/colournoise.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import projects  # noqa: E402  (app/projects.py)
 import scanner  # noqa: E402  (app/scanner.py)
@@ -121,12 +122,13 @@ def edited(folder: Path) -> bool:
     rest = lambda s: {k: v for k, v in s.items() if k != "rotation"}  # noqa: E731
     if not isinstance(kept, dict):
         return (folder / "edit.json").exists()  # not to be read: taken for work
+    came = {colournoise.KEY: colournoise.came(folder)}
     for n, s in kept.items():
         try:
-            s = chain.clean(s)
+            s = chain.clean({**came, **s})
         except (ValueError, TypeError, AttributeError, KeyError):
             return True
-        if rest(s) != rest(chain.clean(None)) or s["rotation"] and turned.get(n) != "auto":
+        if rest(s) != rest(chain.clean(came)) or s["rotation"] and turned.get(n) != "auto":
             return True
     return False
 

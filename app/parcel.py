@@ -206,13 +206,13 @@ def _n(v) -> str:
     return f"{v:.4g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else ", ".join(f"({_n(x)})" if isinstance(x, (list, tuple)) else _n(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
 
 
-def corrections(s: dict) -> list[str]:
-    """What the person set of a frame, where it is not as it came: ["brightness 0.25", ...]."""
-    usual, out = chain.clean(None), []
+def corrections(s: dict, came: float = 0.0) -> list[str]:
+    """What the person set of a frame, where it is not as it came: ["brightness 0.25", ...]. `came`: with what the colour noise was taken out."""
+    usual, out = chain.clean({"colour_noise": came}), []
     for k, v in s.items():
         if k in ("patch", "ranges", "curves", "rotation") or v == usual.get(k):
             continue
-        out.append(f"filters C {_n(v[0])}, M {_n(v[1])}, Y {_n(v[2])}" if k == "cmy" else f"{k} {_n(v)}")
+        out.append(f"filters C {_n(v[0])}, M {_n(v[1])}, Y {_n(v[2])}" if k == "cmy" else f"{k.replace('_', ' ')} {_n(v)}")
     for name, r in s["ranges"].items():
         if r != usual["ranges"][name]:
             out.append(f"{name}: filters {_n(r['cmy'])}, brightness {_n(r['brightness'])}")
@@ -233,7 +233,7 @@ def of_strip(scan) -> dict:
 
 def of_frame(scan, n: int) -> dict:
     marks = dust.marks_of(scan).entry(n).get("marks") or []
-    return {"corrections": corrections(scan.settings(n)), "dust": len(marks), "by_hand": sum(1 for m in marks if not m.get("ir")), "numbers": scan.numbers_of(n)["frames"][n - 1], **scan.start.noted(scan, n)}
+    return {"corrections": corrections(scan.settings(n), scan.quiet_from), "dust": len(marks), "by_hand": sum(1 for m in marks if not m.get("ir")), "numbers": scan.numbers_of(n)["frames"][n - 1], **scan.start.noted(scan, n)}
 
 
 def notes(roll: dict, strips: list, made: str) -> str:
