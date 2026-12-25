@@ -8,12 +8,12 @@ import { count, noteOf, paint } from "./histogram.js";
 import { pref, setPref } from "./prefs.js";
 import { action } from "./settings.js";
 import * as tone from "./tonemarks.js";
-import { clampPatch, clean, CURVES, curveTable, displayed, fullText, geometry, hitSector, isIdentity, modeText, mono, slide, normalizeCmy, panPatch, patchAtScale, PATCH_SIZE, RANGES, rangeDelta, scaleOf, sectorSettings, shownRect, sourceUv, TILE_ROUND, zoomPatch } from "./ring.js";
+import { clampPatch, clean, CURVES, curveTable, DEFAULTS, displayed, fullText, geometry, hitSector, isIdentity, modeText, mono, slide, normalizeCmy, panPatch, patchAtScale, PATCH_SIZE, RANGES, rangeDelta, scaleOf, sectorSettings, shownRect, sourceUv, TILE_ROUND, zoomPatch } from "./ring.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("gl");
 const STEPS = [2.5, 5, 10, 20];
-const DETAIL = ["sharpen", "grain", "microcontrast"];
+const DETAIL = ["sharpen", "grain", "microcontrast", "colour_noise"];
 const ZOOMS = [0.25, 0.5, 1];  // the scale buttons: screen pixels for a pixel of the full-size frame
 const LAYOUTS = ["large", "tiles", "ring"];  // ring.js geometry()
 const state = { scan: null, frame: 1, settings: {}, mode: "colour", step: STEPS.includes(pref("step")) ? pref("step") : 10, cells: true, layout: LAYOUTS.includes(pref("layout")) ? pref("layout") : "large", view: "whole", range: "all", dprev: "off", preview: "display", hover: -1, lod: -1, plain: false };
@@ -165,14 +165,14 @@ function fineFor() {
   // the whole frame when all of it is on screen (a small frame, such as one of a preview pass, is enlarged even then)
   const whole = !geom.patch, need = whole ? [0, 0, 1, 1] : sourceRect(shownRect(geom)), have = fine.frame === state.frame && fine.tex ? fine.rect : null;
   const covered = have && need[0] >= have[0] - 1e-6 && need[1] >= have[1] - 1e-6 && need[2] <= have[2] + 1e-6 && need[3] <= have[3] + 1e-6;
-  if (!covered) {
-    const want = whole ? need : sourceRect(shownRect(geom, 1.6)), key = `${state.frame}:${want.map((v) => v.toFixed(4))}`;
+  if (!covered || fine.quiet !== look(cur()).colour_noise) {
+    const want = whole ? need : sourceRect(shownRect(geom, 1.6)), quiet = look(cur()).colour_noise, key = `${state.frame}:${quiet}:${want.map((v) => v.toFixed(4))}`;
     if (key !== fine.wanted) {
       fine.wanted = key;
       clearTimeout(fine.timer);
       const n = state.frame, mine = ++fine.serial;
       fine.timer = setTimeout(async () => {
-        const r = await fetch(optiscanStrip.url(`/api/frame/${n}/density?crop=${want.join(",")}`, state.scan.id));
+        const r = await fetch(optiscanStrip.url(`/api/frame/${n}/density?crop=${want.join(",")}&noise=${quiet}`, state.scan.id));
         if (!r.ok || mine !== fine.serial) return;
         const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height"), rect = r.headers.get("X-Rect").split(",").map(Number);
         const u16 = new Uint16Array(await r.arrayBuffer());
@@ -180,7 +180,7 @@ function fineFor() {
         const data = new Float32Array(u16.length);
         for (let i = 0; i < u16.length; i++) data[i] = u16[i] / 65535;
         if (fine.tex) renderer.free(fine.tex);
-        Object.assign(fine, { frame: n, rect, tex: renderer.makePlain(w, h, data) });
+        Object.assign(fine, { frame: n, rect, quiet, tex: renderer.makePlain(w, h, data) });
         requestRedraw();
       }, 120);
     }
@@ -237,6 +237,7 @@ function draw() {
   $("zoom-now").textContent = scale ? `${Math.round(scale * 100)} %` : "";
   updateStatus();
   updateGuides(s);
+  requiet();
   if (detailView) detailView.layout();
   state.lastDraw = performance.now() - t0;
   histogramSoon();
@@ -287,19 +288,51 @@ function updateStatus() {
 }
 
 // ---------- textures: the density with a mip chain, the last few frames kept ----------
+// One of the four sizes of a frame's density. `quiet`: how far its colour noise is taken out (chroma.py), without it as the settings the
+// server has say; what it was comes back with it.
+const densityLevel = (n, l, on, quiet = null) =>
+  fetch(optiscanStrip.url(`/api/frame/${n}/density?level=${l}${quiet == null ? "" : `&noise=${quiet}`}`, on)).catch(() => { throw new Error(`Frame ${n}: the server did not answer`); }).then(async (r) => {
+    if (!r.ok) throw new Error(`Frame ${n}: the server answered ${r.status}`);
+    const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height"), quiet = +r.headers.get("X-Noise");
+    const u16 = new Uint16Array(await r.arrayBuffer());
+    const data = new Float32Array(u16.length);
+    for (let i = 0; i < u16.length; i++) data[i] = u16[i] / 65535;
+    return { w, h, data, quiet };
+  });
+// The slider Colour noise has moved (or Reset, Copy, the kind of film): the two large sizes of the frame shown are asked for again, one
+// request at a time and always the newest place of the slider; the picture on the screen stays until they are here. Every other slider
+// and the cells work on what is there already.
+let quieting = false, quietTimer = 0;
+function requiet() {
+  const n = state.frame, entry = textures.get(n);
+  if (quieting || !entry?.large || entry.quiet === look(cur()).colour_noise) return;
+  clearTimeout(quietTimer);
+  quietTimer = setTimeout(async () => {
+    const quiet = state.frame === n && look(cur()).colour_noise;
+    if (quieting || quiet === false || textures.get(n) !== entry || entry.quiet === quiet) return;
+    quieting = true;
+    try {
+      const large = await Promise.all([0, 1].map((l) => densityLevel(n, l, state.scan?.id, quiet)));
+      if (textures.get(n) !== entry) return;
+      const before = entry.tex;
+      entry.tex = renderer.makeTexture([...large, ...entry.small]);
+      entry.quiet = quiet;
+      renderer.free(before);
+    } catch (e) {
+      entry.quiet = quiet;  // not asked for again and again: with the next move of the slider
+      if (state.frame === n) $("message").textContent = e.message;
+    } finally {
+      quieting = false;
+      requestRedraw();  // and with it the next, when the slider has gone on
+    }
+  }, 80);
+}
+
 function loadFrame(n, on = state.scan?.id) {  // on: the strip, whichever comes meanwhile (strip.js)
   let entry = textures.get(n);
   if (entry) { textures.delete(n); textures.set(n, entry); return entry.promise; }
   entry = { tex: null, whole: null };
-  const level = (l) =>
-    fetch(optiscanStrip.url(`/api/frame/${n}/density?level=${l}`, on)).catch(() => { throw new Error(`Frame ${n}: the server did not answer`); }).then(async (r) => {
-      if (!r.ok) throw new Error(`Frame ${n}: the server answered ${r.status}`);
-      const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height");
-      const u16 = new Uint16Array(await r.arrayBuffer());
-      const data = new Float32Array(u16.length);
-      for (let i = 0; i < u16.length; i++) data[i] = u16[i] / 65535;
-      return { w, h, data };
-    });
+  const level = (l) => densityLevel(n, l, on);
   // The two small levels first, a sixteenth of the bytes: the frame is on the screen with them at once (a little soft
   // where it is shown large). `whole`: the two large ones have come too, and the texture of all four has taken the
   // small one's place; the picture is then the same as when the four were waited for.
@@ -309,6 +342,7 @@ function loadFrame(n, on = state.scan?.id) {  // on: the strip, whichever comes 
       if (textures.get(n) !== entry) return;  // dropped meanwhile, and its small texture freed there
       const before = entry.tex;
       entry.tex = renderer.makeTexture([...large, ...small]);
+      Object.assign(entry, { small, large: true, quiet: large[0].quiet });
       renderer.free(before);
       if (state.frame === n) requestRedraw();
     });
@@ -891,6 +925,7 @@ async function openScan(want = 1) {  // want: the frame to show first
       clearTimeout(fine.timer);
       Object.assign(fine, { frame: 0, rect: null, tex: null, wanted: "", serial: fine.serial + 1 });  // nor a part of it that is still on its way
     };
+    DEFAULTS.colour_noise = scan.defaults?.colour_noise ?? 0;  // before the settings of its frames are read
     if (!had && state.scan) forget();  // before the first frame of the new scan is asked for: the old one's is not taken for it
     if (news.some((f) => f.number === wanted) && !hidden()) loadFrame(wanted, scan.id).catch(() => {});  // its bytes come while the settings are asked for
     await Promise.all(news.map(async (f) => { settings[f.number] = clean(await json(`/api/frame/${f.number}/settings`)); }));

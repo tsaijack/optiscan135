@@ -468,6 +468,8 @@ body > #busy::before { content: ""; display: inline-block; width: 8px; height: 8
 #frames-cut .row button:first-child:last-child { flex: 1; }
 #cut-note { min-height: 2.7em; }  /* it comes and goes while the frames are cut: nothing under it moves */
 #frames-cut .row button { white-space: nowrap; }
+/* the colour noise of a colour negative only (chroma.py) */
+#app:is(.bw, .positive) .slider:has(#colour_noise) { display: none; }
 /* parts being tried, off in the settings (settings.js applyTrials) */
 .no-grain .slider:has(#grain) { display: none; }
 /* a dot of its correction's colour in the corner of every cell, and the wheel of the colours in the corner: which way each colour lies */

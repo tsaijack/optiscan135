@@ -36,6 +36,7 @@ const state = { scan: null, frame: 1, settings: {} }, textures = new Map(), know
 let version = 0, between = false, undo = null, saveTimer = 0, film = "colour", bw = false, saving = Promise.resolve();
 const $ = any, json = (u) => fetch(u).then((r) => r.json()), clean = (s) => ({ ...s }), filmOf = () => "colour", hidden = () => false, busy = () => {};
 const showBw = () => {}, baseNote = () => {}, updateUi = () => {}, buildStrips = () => {}, loadFrame = async () => {}, bring = async () => {}, followTurn = () => {};
+const DEFAULTS = {};  // ring.js: what the frames of the open scan come with
 function apart(on) { between = on; }
 window.optiscanSave = async () => {
   await saving;

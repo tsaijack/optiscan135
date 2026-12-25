@@ -26,7 +26,7 @@ def key_of(scan, n: int) -> str:
     """What frame `n` looks like, as far as the files say; `scan` need not be loaded (openscan.Scan of the folder is enough)."""
     about = (scan.dir / "pass.raw").stat()
     what = [1, develop.code(), about.st_mtime_ns, about.st_size, scan.ktag(), scan.film, scan.start.label(scan, n),
-            {k: v for k, v in scan.settings(n).items() if k != "patch"}]
+            {k: v for k, v in scan.settings(n).items() if k not in ("patch", "colour_noise")}]  # at this size there is no colour noise left
     return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:12]
 
 

@@ -176,7 +176,7 @@ def stem(strip: str, label, number: int | None) -> str:
 # ---- what a file was made of ----
 def key(scan, n: int, s: dict | None = None) -> str:
     """What the person sees of frame `n` depends on: its settings (`s`: as they were read for the file), its cut, its marks, the start
-    of the colours and the lines of the pass. As Scan.frame_key, without the code that develops: a newer program changes nobody's frames."""
+    of the colours and the lines of the pass (no colour noise taken out: the keys from before it stay true). As Scan.frame_key, without the code that develops: a newer program changes nobody's frames."""
     s = scan.look(scan.settings(n)) if s is None else s
     numbers = {k: v for k, v in scan.numbers_of(n).items() if k != "frames"}
     entry = dust.marks_of(scan).entry(n)
@@ -185,7 +185,7 @@ def key(scan, n: int, s: dict | None = None) -> str:
     way += mouldwork.way(dust.marks_of(scan), n)  # [] with the switch off: the keys of before stay true
     gains = None if scan.gains is None else zlib.crc32(scan.gains.tobytes())
     what = [bool(scan.mirror), [int(v) for v in scan.windows[n - 1]], scan.dpi, scan.width, numbers, scan.numbers_of(n)["frames"][n - 1],
-            {k: v for k, v in s.items() if k != "patch"}, scan._written(), gains, marks, way]
+            {k: v for k, v in s.items() if k != "patch" and (v or k != "colour_noise")}, scan._written(), gains, marks, way]
     return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
 
 
