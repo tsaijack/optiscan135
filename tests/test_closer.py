@@ -116,5 +116,73 @@ class Closer(unittest.TestCase):
         self.assertLess(np.abs(laid[40:-40, 40:-40].mean((0, 1), dtype=float) - 9000).max(), 5)
 
 
+def one_line(long, k, dy, dx, turn, cols, between):
+    """A line of the grid as it was made at first, by itself: what drawn has to give to the bit."""
+    h, w = long.shape[:2]
+    x = np.arange(cols.start - 2, cols.stop + 3)
+    aside = int(np.floor(dx))
+    src = np.clip(np.clip(x, 0, w - 1) + aside, 0, w - 1)
+    p = k + dy + turn * (x - MIDDLE)
+    i0 = np.floor(p).astype(int)
+    wts = closer.TABLE[((p - i0) * 1000).astype(int)]
+    line = np.zeros((len(x), 3), np.float32)
+    for t, tap in enumerate(closer.TAPS):
+        line += long[np.clip(i0 + tap, 0, h - 1), src] * wts[:, t, None]
+    across, n = closer.TABLE[int((dx - aside) * 1000)], cols.stop - cols.start
+    inside = (x + aside >= 0) & (x + aside < w) & (i0 - 2 >= 0) & (i0 + 3 < h)
+    return sum(across[t] * line[t : t + n] for t in range(6)) if between else line[2 : 2 + n], inside[2 : 2 + n]
+
+
+def plain_feature(v, per):
+    """_feature as it was written at first."""
+    v = np.log2(np.maximum(v, 64.0, dtype=np.float32))
+    if per > 1:
+        h, w = v.shape[0] // per, v.shape[1] // per
+        v = v[: h * per, : w * per].reshape(h, per, w, per).mean(axis=(1, 3))
+    v = v - v.mean()
+    for _ in range(3):
+        v = (v[:-2] + 2 * v[1:-1] + v[2:]) / 4
+        v = (v[:, :-2] + 2 * v[:, 1:-1] + v[:, 2:]) / 4
+    r = closer.EDGE - 3
+    c = np.cumsum(np.pad(v, ((1, 0), (0, 0))), axis=0, dtype=np.float64)
+    slow = (c[2 * r + 1 :] - c[: -2 * r - 1]) / (2 * r + 1)
+    c = np.cumsum(np.pad(slow, ((0, 0), (1, 0))), axis=1)
+    slow = (c[:, 2 * r + 1 :] - c[:, : -2 * r - 1]) / (2 * r + 1)
+    return v[r:-r, r:-r] - slow.astype(np.float32)
+
+
+class SameBits(unittest.TestCase):
+    """The quick ways give what the plain ones gave: a frame joined again is the same file."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.long = np.random.default_rng(5).integers(0, 65536, (300, WIDTH, 3)).astype("<u2")
+
+    def test_lines_drawn_together_are_those_drawn_one_by_one(self):
+        y = np.arange(300)
+        places = ((4 + 2 * np.sin(y / 20), 0.4 + y / 900, np.full(300, 4e-4)), (y / 50 - 30, y / 40 - 7.3, np.full(300, -2.4e-3)),
+                  (y * 0.0 + 20, y * 0.0 + 9000, y * 0.0))  # as usual, over the ends and sides, beside the pass
+        for number, (dy, dx, turn) in enumerate(places):
+            for cols, between in ((closer.LOOK, True), (slice(0, WIDTH), True), (slice(0, WIDTH), False)):
+                for first, last in ((0, 41), (260, 300)):
+                    with self.subTest(place=number, cols=cols, between=between, first=first):
+                        got, valid = closer.drawn(self.long, first, last, dy, dx, turn, cols, slice(0, 3), between=between)
+                        for k in range(first, last, 4):
+                            line, inside = one_line(self.long, k, dy[k], dx[k], turn[k], cols, between)
+                            np.testing.assert_array_equal(got[k - first], line)
+                            np.testing.assert_array_equal(valid[k - first], inside)
+
+    def test_the_fine_structure(self):
+        for v in (self.long[:160, closer.LOOK, 1], self.long[:97, 1000:1501, 1] * np.float32(0.7)):
+            for per in (1, 2):
+                np.testing.assert_array_equal(closer._feature(v, per), plain_feature(v, per))
+
+    def test_nothing_is_kept_after_a_pass(self):
+        at = np.zeros(300)
+        laid, valid = closer.closer(self.long, self.long, at, at, None)
+        closer.share(self.long, laid, valid)
+        self.assertEqual(closer._own.__dict__, {})
+
+
 if __name__ == "__main__":
     unittest.main()

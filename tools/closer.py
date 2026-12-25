@@ -10,6 +10,8 @@ picture (least squares, over WINDOW lines), three numbers a line: along, turned 
 
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 
 import backtest as bt
@@ -28,60 +30,144 @@ PLACE, NEAR, OFF = (64, 160), 0.5, 1.0  # what is left is looked for in places o
 _x = np.arange(1001)[:, None] / 1000 - TAPS
 TABLE = np.sinc(_x) * np.sinc(_x / 3)
 TABLE = (TABLE / TABLE.sum(1, keepdims=True)).astype(np.float32)
+TAP = [np.ascontiguousarray(weights) for weights in TABLE.T]
+FEW = 32  # lines worked on at a time: fewer, and four threads wait for each other at every step (8: no quicker than one thread); more, and it leaves the processor's own memory
+_own = threading.local()  # what _room holds; a new one after every pass, or the editor would keep some 100 MB for good
 
 
-def drawn(long: np.ndarray, first: int, last: int, dy, dx, turn, cols: slice, colours: slice) -> tuple:
-    """Lines first..last of the grid out of `long` (float32) and where it has them: Lanczos 3 along (merge.resample) and across."""
+def _room(name: str, *shape: int, kind=np.float32) -> np.ndarray:
+    """An array of this thread to work in, the same memory every time: for a large new one Windows clears the memory first, which
+    took as long as the sums. What is in it holds until the thread asks for `name` again."""
+    held, size = _own.__dict__, int(np.prod(shape))
+    if name not in held or held[name].size < size or held[name].dtype != kind:
+        held[name] = np.empty(size, kind)
+    return held[name][:size].reshape(shape)
+
+
+def _let_go() -> None:
+    global _own
+    _own = threading.local()
+
+
+def drawn(long: np.ndarray, first: int, last: int, dy, dx, turn, cols: slice, colours: slice, into: tuple | None = None, between: bool = True) -> tuple:
+    """Lines first..last of the grid out of `long` (float32) and where it has them (put in the two arrays `into`, if given): Lanczos 3
+    along (merge.resample) and across (not `between` pixels: moved by whole ones). FEW lines and one colour at a time, the sums of a
+    pixel in the same order as line by line: so the bits are the same."""
     h, w = long.shape[:2]
     x = np.arange(cols.start - 2, cols.stop + 3)  # with what the taps across take
-    at = np.clip(x, 0, w - 1)
-    out = np.empty((last - first, cols.stop - cols.start, len(range(3)[colours])), np.float32)
-    valid = np.zeros(out.shape[:2], bool)
-    for k in range(first, last):
-        aside = int(np.floor(dx[k]))
-        src = np.clip(at + aside, 0, w - 1)
-        p = k + dy[k] + turn[k] * (x - (bt.STRIP.start + bt.STRIP.stop - 1) / 2)
-        i0 = np.floor(p).astype(int)
-        wts = TABLE[((p - i0) * 1000).astype(int)]
-        low, high = max(0, min(int(i0.min()) - 2, h - 1)), max(1, min(int(i0.max()) + 4, h))
-        near = long[low:high, :, colours]
-        line = np.zeros((len(x), out.shape[2]), np.float32)
-        for t, tap in enumerate(TAPS):
-            line += near[np.clip(i0 + tap, low, high - 1) - low, src] * wts[:, t, None]
-        across = TABLE[int((dx[k] - aside) * 1000)]
-        n = out.shape[1]
-        out[k - first] = sum(across[t] * line[t : t + n] for t in range(6))
-        inside = (x + aside >= 0) & (x + aside < w) & (i0 - 2 >= 0) & (i0 + 3 < h)
-        valid[k - first] = inside[2 : 2 + n]
+    at, aslant = np.clip(x, 0, w - 1), x - (bt.STRIP.start + bt.STRIP.stop - 1) / 2
+    n, colours = cols.stop - cols.start, range(3)[colours]
+    out, valid = into or (np.empty((last - first, n, len(colours)), np.float32), np.empty((last - first, n), bool))
+    for one in range(first, last, FEW):
+        k = np.arange(one, min(one + FEW, last))
+        here = slice(one - first, one - first + len(k))
+        aside = np.floor(dx[k]).astype(int)
+        p = (k + dy[k])[:, None] + turn[k][:, None] * aslant
+        line_of = np.floor(p)
+        p -= line_of
+        p *= 1000
+        part, line_of = p.astype(int), line_of.astype(int)
+        low, high = int(line_of.min()) - 2, int(line_of.max()) + 4  # the lines of the pass that the taps take
+        ok = True
+        if x[0] + aside.min() < 0 or x[-1] + aside.max() >= w:
+            ok = (x + aside[:, None] >= 0) & (x + aside[:, None] < w)
+        if low < 0 or high > h:
+            ok = ok & (line_of - 2 >= 0) & (line_of + 3 < h)
+        valid[here] = ok if ok is True else ok[:, 2 : 2 + n]
+        src = np.clip(at + aside[:, None], 0, w - 1)
+        left, right = int(src.min()), int(src.max()) + 1
+        rows = slice(low, high) if low >= 0 and high <= h else np.clip(np.arange(low, high), 0, h - 1)
+        place = line_of  # in `near`, of what the first tap takes
+        place -= low + 2
+        place *= right - left
+        place += src
+        place -= left
+        weights = [tap[part] for tap in TAP]
+        across = TABLE[((dx[k] - aside) * 1000).astype(int)]
+        near = _room("near", high - low, right - left)
+        line, total = _room("line", *part.shape), _room("total", len(k), n)
+        for c, colour in enumerate(colours):
+            near[:] = long[rows, left:right, colour]
+            for t in range(6):
+                taken = near.reshape(-1)[t * (right - left) :][place]
+                np.multiply(taken, weights[t], out=taken if t else line)
+                if t:
+                    line += taken
+            for t in range(6) if between else ():
+                more = np.multiply(line[:, t : t + n], across[:, t, None], out=taken[:, :n] if t else total)
+                if t:
+                    total += more
+            out[here, :, c] = total if between else line[:, 2 : 2 + n]
     return out, valid
 
 
-def _feature(v: np.ndarray, per: int) -> np.ndarray:
-    """The fine structure of samples, smoothed a little, without what changes slowly; EDGE less at each side (after `per`)."""
-    v = np.log2(np.maximum(v, 64.0, dtype=np.float32))
-    if per > 1:
-        h, w = v.shape[0] // per, v.shape[1] // per
-        v = v[: h * per, : w * per].reshape(h, per, w, per).mean(axis=(1, 3))
-    v = v - v.mean()
+def _feature(v: np.ndarray, per: int, out: np.ndarray | None = None) -> np.ndarray:
+    """The fine structure of samples, smoothed a little, without what changes slowly; EDGE less at each side (after `per`, 1 or 2)."""
+    a = _room("a", *v.shape)
+    np.log2(np.maximum(v, 64.0, out=a, dtype=np.float32), out=a)
+    if per == 2:
+        h, w = v.shape[0] // 2, v.shape[1] // 2
+        pairs = np.add(a[: 2 * h, : 2 * w : 2], a[: 2 * h, 1 : 2 * w : 2], out=_room("b", 2 * h, w))
+        a = np.add(pairs[::2], pairs[1::2], out=_room("a", h, w))
+        a /= 4
+    a -= a.mean()
+    h, w = a.shape
+    b = _room("b", h, w)
     for _ in range(3):
-        v = (v[:-2] + 2 * v[1:-1] + v[2:]) / 4
-        v = (v[:, :-2] + 2 * v[:, 1:-1] + v[:, 2:]) / 4
+        got = np.multiply(a[1:-1], 2, out=b[: h - 2, :w])
+        got += a[:-2]
+        got += a[2:]
+        got /= 4
+        h, w = h - 2, w - 2
+        a = np.multiply(got[:, 1:-1], 2, out=a[:h, :w])
+        a += got[:, :-2]
+        a += got[:, 2:]
+        a /= 4
     r = EDGE - 3
-    c = np.cumsum(np.pad(v, ((1, 0), (0, 0))), axis=0, dtype=np.float64)
-    slow = (c[2 * r + 1 :] - c[: -2 * r - 1]) / (2 * r + 1)
-    c = np.cumsum(np.pad(slow, ((0, 0), (1, 0))), axis=1)
-    slow = (c[:, 2 * r + 1 :] - c[:, : -2 * r - 1]) / (2 * r + 1)
-    return v[r:-r, r:-r] - slow.astype(np.float32)
+    size = 2 * r + 1
+    c = _room("c", h + 1, w, kind=np.float64)
+    c[0] = 0
+    np.cumsum(a, axis=0, dtype=np.float64, out=c[1:])
+    slow = np.subtract(c[size:], c[:-size], out=_room("slow", h - 2 * r, w, kind=np.float64))
+    slow /= size
+    c = _room("c", h - 2 * r, w + 1, kind=np.float64)
+    c[:, 0] = 0
+    np.cumsum(slow, axis=1, out=c[:, 1:])
+    slow = np.subtract(c[:, size:], c[:, :-size], out=slow[:, : w - 2 * r])
+    slow /= size
+    less = _room("less", *slow.shape)
+    less[:] = slow
+    return np.subtract(a[r:-r, r:-r], less, out=np.empty_like(less) if out is None else out)
 
 
-def _slopes(ref: np.ndarray, other: np.ndarray, valid: np.ndarray, per: int) -> tuple:
-    """(slope along, across, difference) of every place, the places that say nothing at 0."""
-    a, b = _feature(ref, per), _feature(other, per)
-    m = (a + b) / 2
-    along, across = np.zeros_like(m), np.zeros_like(m)
-    along[1:-1], across[:, 1:-1] = (m[2:] - m[:-2]) / 2, (m[:, 2:] - m[:, :-2]) / 2
-    ok = _seen(ref, valid, per) & (np.abs(b - a) < ODD)
-    return along * ok, across * ok, (b - a) * ok
+def _slopes(a: np.ndarray, b: np.ndarray, seen: np.ndarray):
+    """(slope along, across, difference) of every place of two features, the places that say nothing at 0: FEW lines at a time, in
+    arrays that the next ones are put in."""
+    h, w = a.shape
+    for first in range(0, h, FEW):
+        last = min(first + FEW, h)
+        top, end = max(first - 1, 0), min(last + 1, h)
+        m = np.add(a[top:end], b[top:end], out=_room("m", end - top, w))
+        m /= 2
+        along, across, off = (_room(name, last - first, w) for name in ("along", "across", "off"))
+        np.subtract(b[first:last], a[first:last], out=off)
+        ok = seen[first:last] & (np.abs(off, out=along) < ODD)
+        along[:], across[:] = 0, 0
+        inner = slice(1 if first == 0 else 0, last - first - (last == h))
+        np.subtract(m[2:], m[:-2], out=along[inner])
+        np.subtract(m[first - top : last - top, 2:], m[first - top : last - top, :-2], out=across[:, 1:-1])
+        along /= 2
+        across /= 2
+        for v in (along, across, off):
+            v *= ok
+        yield along, across, off
+
+
+def _exact(name: str, v: np.ndarray) -> np.ndarray:
+    """`v` in 8 bytes, to be added up."""
+    out = _room(name, *v.shape, kind=np.float64)
+    out[:] = v
+    return out
 
 
 def _seen(ref: np.ndarray, valid: np.ndarray, per: int) -> np.ndarray:
@@ -98,19 +184,34 @@ def _over(v: np.ndarray, n: int) -> np.ndarray:
     return c[np.minimum(at + n // 2, len(v))] - c[np.maximum(at - n // 2, 0)]
 
 
-def _left(ref: np.ndarray, long: np.ndarray, dy, dx, turn, per: int, window: int) -> tuple:
-    """(along, across, turn) that the pass still lies off, for every line."""
+def _left(ref: np.ndarray, long: np.ndarray, dy, dx, turn, per: int, window: int, kept: dict) -> tuple:
+    """(along, across, turn) that the pass still lies off, for every line. `kept`: the features of the reference, for the next time."""
     n, edge = len(ref), EDGE * per
     centre = ((LOOK.start + LOOK.stop - 1) / 2 - (bt.STRIP.start + bt.STRIP.stop - 1) / 2)
 
     def part(first):
         last = min(first + AT_ONCE, n - edge)
-        got, valid = drawn(long, first - edge, last + edge, dy, dx, turn, LOOK, slice(1, 2))
-        along, across, off = _slopes(ref[first - edge : last + edge, LOOK, 1], got[..., 0], valid, per)
-        x = ((np.arange(along.shape[1]) - (along.shape[1] - 1) / 2) * per / 1000).astype(np.float32)
-        by = (along, along * x, across)
-        return (np.stack([np.stack([np.einsum("ij,ij->i", p, q, dtype=np.float64) for q in by], -1) for p in by], -2),
-                np.stack([np.einsum("ij,ij->i", p, off, dtype=np.float64) for p in by], -1))
+        lines, wide = last - first + 2 * edge, LOOK.stop - LOOK.start
+        got, valid = drawn(long, first - edge, last + edge, dy, dx, turn, LOOK, slice(1, 2),
+                           (_room("got", lines, wide, 1), _room("valid", lines, wide, kind=bool)))
+        near = ref[first - edge : last + edge, LOOK, 1]
+        mine = kept.get((per, first))
+        if mine is None:
+            mine = _feature(near, per)
+            if per == ROUNDS[-1][0]:
+                kept[per, first] = mine
+        other = _feature(got[..., 0], per, _room("other", *mine.shape))
+        x = ((np.arange(mine.shape[1]) - (mine.shape[1] - 1) / 2) * per / 1000).astype(np.float32)
+        a, b, k = np.empty((len(mine), 3, 3)), np.empty((len(mine), 3)), 0
+        for along, across, off in _slopes(mine, other, _seen(near, valid, per)):
+            by = [_exact("by%d" % i, v) for i, v in enumerate((along, np.multiply(along, x, out=_room("aslant", *along.shape)), across))]
+            off, rows = _exact("off8", off), slice(k, k + len(off))
+            for i in range(3):
+                b[rows, i] = np.einsum("ij,ij->i", by[i], off)
+                for j in range(i, 3):
+                    a[rows, i, j] = a[rows, j, i] = np.einsum("ij,ij->i", by[i], by[j])
+            k = rows.stop
+        return a, b
 
     parts = list(in_order(part, range(edge, n - edge - AT_ONCE // 2, AT_ONCE)))
     a, b = (_over(np.concatenate([p[i] for p in parts]), window // per) for i in (0, 1))
@@ -128,19 +229,27 @@ def closer(ref: np.ndarray, long: np.ndarray, dy: np.ndarray, dx: np.ndarray, tu
     """(the pass on the lines of the reference as float32, valid mask) from where the blocks laid it (merge.lay)."""
     n = len(ref)
     dy, dx, turn = dy.astype(float), dx.astype(float), np.zeros(n) if turn is None else np.asarray(turn, float)
+    kept = {}
     for per, window in ROUNDS:
-        along, across, turned = _left(ref, long, dy, dx, turn, per, window)
+        along, across, turned = _left(ref, long, dy, dx, turn, per, window, kept)
         dy, dx, turn = dy - along, dx - across, turn - turned
+    del kept
+    return whole(long, n, dy, dx, turn)
+
+
+def whole(long: np.ndarray, n: int, dy, dx, turn, between: bool = True) -> tuple:
+    """(`n` lines of the grid over the whole width, 0 where the pass has nothing, valid mask): drawn."""
     out, valid = np.empty((n, long.shape[1], 3), np.float32), np.empty((n, long.shape[1]), bool)
 
     def part(first):
         last = min(first + AT_ONCE, n)
-        got, valid[first:last] = drawn(long, first, last, dy, dx, turn, slice(0, long.shape[1]), slice(0, 3))
-        got[~valid[first:last]] = 0
-        out[first:last] = got
+        got, ok = drawn(long, first, last, dy, dx, turn, slice(0, long.shape[1]), slice(0, 3), (out[first:last], valid[first:last]), between)
+        if not ok.all():
+            got[~ok] = 0
 
     for _ in in_order(part, range(0, n, AT_ONCE)):
         pass
+    _let_go()
     return out, valid
 
 
@@ -157,16 +266,28 @@ def share(ref: np.ndarray, laid: np.ndarray, valid: np.ndarray) -> np.ndarray:
         for per in (1, 2):  # by two pixels brought together as well: what lies three lines off is not seen for what it is by single ones
             pad = EDGE * (per - 1)
             above, below = max(0, pad - first), max(0, last + pad - n)
-            band = [np.pad(v[max(0, first - pad) : last + pad, LOOK.start - pad : LOOK.stop + pad], ((above, below), (0, 0)), mode=how)
-                    for v, how in ((ref[..., 1], "edge"), (laid[..., 1], "edge"), (valid, "constant"))]
-            s = [m[:, : cols * wide // per].reshape(len(m), cols, wide // per) for m in _slopes(*band, per)]
-            said += [np.einsum("ijk,ijk->j", s[i], s[j], dtype=np.float64) for i, j in ((0, 0), (1, 1), (0, 1), (0, 2), (1, 2))]
+            band = [v[max(0, first - pad) : last + pad, LOOK.start - pad : LOOK.stop + pad] for v in (ref[..., 1], laid[..., 1], valid)]
+            if above or below:
+                band = [np.pad(v, ((above, below), (0, 0)), mode=how) for v, how in zip(band, ("edge", "edge", "constant"))]
+            seen = _seen(band[0], band[2], per)
+            a, b = (_feature(v, per, _room(name, *seen.shape)) for v, name in zip(band, ("mine", "other")))
+            of_places = lambda name, v: _exact(name, v[:, : cols * wide // per]).reshape(len(v), cols, wide // per)
+            sums = lambda v, pairs: [np.einsum("ijk,ijk->ij", v[i], v[j]) for i, j in pairs]
+            lines = []
+            for s in _slopes(a, b, seen):
+                s = [of_places("by%d" % i, v) for i, v in enumerate(s)]
+                lines.append(sums(s, ((0, 0), (1, 1), (0, 1), (0, 2), (1, 2))))
+            said += [np.add.reduce(np.concatenate(v)) for v in zip(*lines)]
             if per == 1:
-                fa, fb = (_feature(m, 1) * _seen(band[0], band[2], 1) for m in band[:2])
-        fa, fb = (m[:, : cols * wide].reshape(len(m), cols, wide) for m in (fa, fb))
-        return np.stack(said + [np.einsum("ijk,ijk->j", x, y, dtype=np.float64) for x, y in ((fa, fa), (fb, fb), (fa, fb))])
+                lines = []
+                for k in range(0, len(a), FEW):
+                    s = [of_places("by%d" % i, v[k : k + FEW] * seen[k : k + FEW]) for i, v in enumerate((a, b))]
+                    lines.append(sums(s, ((0, 0), (1, 1), (0, 1))))
+                both = [np.add.reduce(np.concatenate(v)) for v in zip(*lines)]
+        return np.stack(said + both)
 
     said = np.stack(list(in_order(part, range(max(1, rows - 1)))), 1)
+    _let_go()
     off = 0.0
     for i, per in ((0, 1), (5, 2)):
         yy, xx, xy, yd, xd = said[i : i + 5]
@@ -189,4 +310,8 @@ def share(ref: np.ndarray, laid: np.ndarray, valid: np.ndarray) -> np.ndarray:
     at = np.clip((np.arange(w) - pixels[0]) / wide, 0, cols - 1)
     i = np.minimum(at.astype(int), cols - 2)
     f = (at - i).astype(np.float32)
-    return (along[:, i] * (1 - f) + along[:, i + 1] * f).astype(np.float32)
+    out = np.empty((n, w), np.float32)
+    for k in range(0, n, AT_ONCE):
+        rows = along[k : k + AT_ONCE]
+        out[k : k + AT_ONCE] = rows[:, i] * (1 - f) + rows[:, i + 1] * f
+    return out
