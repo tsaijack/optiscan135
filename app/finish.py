@@ -232,7 +232,7 @@ class Finish:
                     key, s = rollfolder.key(scan, n), scan.look(scan.settings(n))
                     keys[folder, n] = key
                     pictures[folder, n] = scan.thumb(n, parcel.CELL)
-                    told[folder, n] = {"number": number, "label": scan.labels[n - 1], "name": None, "infrared": False, **parcel.of_frame(scan, n, s)}
+                    told[folder, n] = {"number": number, "label": scan.labels[n - 1], "name": None, "infrared": False, **parcel.of_frame(scan, n)}
                     if (folder, n) not in kept:
                         continue
                     for path in [p for p, f in files.items() if f["frame"] == (folder.name, n)]:

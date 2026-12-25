@@ -231,7 +231,7 @@ def of_strip(scan) -> dict:
             "mirror": bool(scan.mirror), "method": method(scan), "code": develop.code(), "numbers": numbers}
 
 
-def of_frame(scan, n: int, s: dict) -> dict:
+def of_frame(scan, n: int) -> dict:
     marks = dust.marks_of(scan).entry(n).get("marks") or []
     return {"corrections": corrections(scan.settings(n)), "dust": len(marks), "by_hand": sum(1 for m in marks if not m.get("ir")), "numbers": scan.numbers_of(n)["frames"][n - 1], **scan.start.noted(scan, n)}
 
