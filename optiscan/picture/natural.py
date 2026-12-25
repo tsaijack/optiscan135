@@ -33,6 +33,7 @@ SHOULDER, TOE = 2.8, 6.0        # how sharply the line turns into them (higher: 
 SEPARATION = 1.12  # the three print densities spread from their middle by this
 SATURATION = 1.0   # of Oklab, at the setting chain.SATURATION
 AUTO_NEUTRAL = 0.5
+CLICK = 0.5        # density of the film for 100 of a filter or of the brightness, at the slope 1: a click is then about as much as in Classic
 
 # ---- what is measured ----
 BLOCKS = 72        # blocks along the shorter side of a frame: the middle value of each stands for it, so grain and dust do not count
@@ -40,6 +41,7 @@ TEXTURE = 0.05     # density a place spans with its neighbours, from which it co
 FAR = 0.30         # a frame whose colour lies so far off the middle of the roll is left out of the neutral axis
 CAST_LIMIT = 0.12  # density the neutral axis is moved at most
 BANDS = (0.15, 0.5, 0.85)  # the middle of the shadows, the mids and the lights on the way from the thinnest to the densest things
+TRUST = 0.5        # how sure an anchor of the axis has to be to count: at least 5 in 100 of its tone are about grey
 _FADE = develop.AUTO_FOOT
 
 
@@ -47,10 +49,18 @@ def _log(picture: np.ndarray) -> np.ndarray:
     return np.log10(np.maximum(np.asarray(picture, dtype=np.float32), 1.0))
 
 
+def _base(roll: dict) -> np.ndarray:
+    """The clear film of a roll, never so low that a logarithm fails."""
+    return np.maximum(np.asarray(roll["base"], dtype=np.float32), 2.0)
+
+
 def blocks(picture: np.ndarray) -> np.ndarray:
     """The logarithm of the light of a frame in blocks (rows, columns, 3), each the middle value of its samples, without the holder and
     a margin at the edges (negative.film_only, negative.inner's share)."""
-    p = negative.film_only(np.asarray(picture))
+    p = np.asarray(picture)
+    if p.size == 0:
+        raise ValueError("an empty picture")
+    p = negative.film_only(p)
     m = round(negative.MARGIN / negative.SIDE * min(p.shape[:2]))
     p = p[m : p.shape[0] - m, m : p.shape[1] - m]
     k = max(1, round(min(p.shape[:2]) / BLOCKS))
@@ -123,10 +133,17 @@ def _cast(frames: list) -> tuple:
         sure = sure / (sure + 0.05)
         u = float((w * green).sum() / max(w.sum(), 1e-12))
         anchors.append({"green": u, "red": float(middle[0]), "blue": float(middle[1]), "sure": sure})
-    out = {"from": float(low), "to": float(high)}
+    known = [i for i, a in enumerate(anchors) if a["sure"] >= TRUST]
+    if not known:
+        return None, anchors
+    # a tone with hardly any grey says nothing of the axis (its anchor lies at the edge of the next one): it takes the value of the nearest
+    # tone that does, and outside the last such tone the axis is held
+    near = [min(known, key=lambda k: abs(k - i)) for i in range(len(anchors))]
+    out = {"from": float(low) if known[0] == 0 else anchors[known[0]]["green"],
+           "to": float(high) if known[-1] == len(anchors) - 1 else anchors[known[-1]]["green"]}
     for c, name in enumerate(("red", "blue")):
-        x = np.array([a["green"] + a[name] for a in anchors])
-        y = np.array([np.clip(a[name] * a["sure"], -CAST_LIMIT, CAST_LIMIT) for a in anchors])
+        x = np.array([a["green"] + a[name] if i in known else low + at * span for i, (a, at) in enumerate(zip(anchors, BANDS))])
+        y = np.array([np.clip(anchors[k][name] * anchors[k]["sure"], -CAST_LIMIT, CAST_LIMIT) for k in near])
         out[name] = _parabola(x, y, low, high)
     return out, anchors
 
@@ -189,7 +206,8 @@ def _tones(y: np.ndarray) -> tuple:
 
     def middle(v):
         a, b = np.percentile(v, [20, 80])
-        return float(v[(v >= a) & (v <= b)].mean())
+        there = v[(v >= a) & (v <= b)]
+        return float((there if there.size else v).mean())
     return float(np.percentile(y, 2)), (1.0 - BARE) * middle(things) + BARE * middle(y), float(np.percentile(things, 98)), float(np.percentile(y, 75))
 
 
@@ -199,7 +217,7 @@ def _steepness(darks: float, lights: float) -> float:
 
 def measure_frame(picture: np.ndarray, roll: dict, strength: float = AUTO_NEUTRAL) -> dict:
     """{"shift", "slope"}: what is added to the densities of this frame, and how steep it is printed (a share of SLOPE)."""
-    d = (np.log10(np.asarray(roll["base"])) - blocks(picture)).astype(np.float32)
+    d = (np.log10(np.maximum(np.asarray(roll["base"]), 2.0)) - blocks(picture)).astype(np.float32)
     darks, middle, lights, broad = _tones(neutral(on_line(d, roll["line"]), roll["cast"], strength) @ LUMA)
     slope = float(np.clip(_steepness(darks, lights), *(roll["slope"] * v for v in STEEPER)))
     shift = -middle
@@ -216,11 +234,13 @@ def measure_frame(picture: np.ndarray, roll: dict, strength: float = AUTO_NEUTRA
 def densities(picture: np.ndarray, roll: dict, frame: dict, settings: dict, strength: float = AUTO_NEUTRAL) -> np.ndarray:
     """Samples -> the exposure of the three layers of the print: the film's density in green's measure, the neutral axis taken off, then
     the frame's place, the filters and the brightness added. The axis comes before the filters: it was measured on the film, and a filter
-    must not move the tones it is read at. More of a filter takes its colour out of the picture (chain.render), the brightness kept."""
-    d = np.maximum(np.log10(np.asarray(roll["base"], dtype=np.float32)) - _log(picture), -0.05)
-    pack = np.asarray(settings["cmy"], dtype=np.float32) / 100.0
+    must not move the tones it is read at. What the person sets is counted on the print, not on the film: divided by the frame's slope, so
+    that a click does the same to a thin film as to another. More of a filter takes its colour out of the picture (chain.render), the brightness kept."""
+    d = np.maximum(np.log10(_base(roll)) - _log(picture), -0.05)
+    unit = CLICK / 100.0 / frame["slope"]
+    pack = np.asarray(settings["cmy"], dtype=np.float32) * np.float32(unit)
     return (neutral(on_line(d, roll["line"]), roll["cast"], strength)
-            + (pack - float(pack @ LUMA)) + np.float32(frame["shift"] + settings["brightness"] / 100.0)).astype(np.float32)
+            + (pack - float(pack @ LUMA)) + np.float32(frame["shift"] + settings["brightness"] * unit)).astype(np.float32)
 
 
 def _soft(x: np.ndarray, a: float) -> np.ndarray:

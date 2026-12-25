@@ -105,6 +105,43 @@ class Roll(unittest.TestCase):
             out = natural.neutral(g, {"red": q, "blue": q, "from": 0.02, "to": 0.9}, 1.0)
             self.assertGreater(np.diff(out[:, 0]).min(), 0)
 
+    def test_lights_without_grey_take_the_axis_of_the_mids(self):
+        pics = []
+        for i in range(4):  # greys from 0.3 to 0.9 with blue 0.08 off, a third of the frame strongly coloured and far denser
+            g = scene(i, 0.3, 0.9, tint=(0.0, 0.08), colours=0.01)
+            r = np.random.default_rng(i)
+            def patches(v):
+                return np.repeat(np.repeat(v, 24, axis=0), 24, axis=1)
+            tone, there = patches(r.uniform(1.8, 2.0, (12, 18, 1))), patches(r.random((12, 18, 1)) < 0.33)  # in patches: whole columns so dense pass for the holder
+            pics.append(film(np.where(there, tone + np.array([-0.6, 0.0, 0.6]), g)))
+        roll = natural.measure_roll(pics, BASE)
+        self.assertLess(roll["anchors"][2]["sure"], natural.TRUST)
+        def off(u):
+            return u - natural.neutral(np.full((1, 3), u), roll["cast"], 1.0)[0, 2]
+        self.assertGreater(off(0.7), 0.04)
+        for u in (1.0, 1.4, 1.9):
+            self.assertAlmostEqual(off(u), off(0.85), delta=0.02)
+
+    def test_a_tone_without_any_grey_and_a_roll_without_any(self):
+        g = np.concatenate([np.repeat(np.random.default_rng(0).uniform(0.3, 0.9, (4000, 1)), 3, axis=1) + np.array([0.0, 0.0, 0.08]),
+                            np.random.default_rng(1).uniform(1.8, 2.0, (2000, 1)) + np.array([[2.0, 0.0, -2.0]])])  # weight 0 there
+        cast, _ = natural._cast([g])
+        u = np.linspace(0.3, 2.0, 50)
+        out = natural.neutral(np.stack([u] * 3, axis=-1), cast, 1.0)
+        self.assertGreater((u - out[:, 2]).min(), 0.03)
+        self.assertIsNone(natural._cast([g[4000:] + np.linspace(0, 0.5, 2000)[:, None]])[0])
+
+    def test_odd_input(self):
+        self.assertTrue(np.isfinite(natural._tones(np.array([[0.0, 1.0]]))).all())
+        roll = natural.measure_roll([film(scene(0))])
+        for size in ((1, 2), (2, 1), (1, 1)):
+            self.assertTrue(np.isfinite(list(natural.measure_frame(film(np.random.default_rng(0).random((*size, 3))), roll).values())).all())
+        with self.assertRaises(ValueError):
+            natural.measure_frame(np.zeros((0, 10, 3), dtype=np.float32), roll)
+        broken = {**roll, "base": [0.0, 16000.0, 9000.0]}
+        p = film(scene(0))
+        self.assertTrue(np.isfinite(shown(p, broken, natural.measure_frame(p, broken))).all())
+
     def test_no_tones_to_tell_from(self):
         roll = natural.measure_roll([film(scene(0, 0.1, 0.15))])
         self.assertIsNone(roll["cast"])
@@ -200,6 +237,18 @@ class Pixel(unittest.TestCase):
             self.assertEqual(int(np.argmax(d)), c)
         a, b = (np.ptp(shown(film(scene(4)), self.roll, self.frame, {"contrast": k}).mean(axis=-1)) for k in (1.4, 2.2))
         self.assertGreater(b, a)
+
+    def test_a_click_does_the_same_on_every_film(self):
+        there = film(grey(0.4))
+        def lighter(slope, **s):
+            frame = {"slope": slope, "shift": -0.4}
+            a, b = (shown(there, {**self.roll, "cast": None}, frame, x)[0, 0] for x in (None, s))
+            return b - a
+        for s in ({"brightness": 5}, {"cmy": [5, 0, 0]}):
+            of = [lighter(slope, **s) for slope in (0.85, 1.0, 1.5, 2.2, 2.75)]
+            step = [d.mean() if "brightness" in s else d[0] - d[1] for d in of]
+            self.assertLess(max(step) - min(step), 0.004)
+            self.assertTrue(0.02 < step[1] < 0.035, step)  # Classic: 0.026 to 0.030
 
     def test_no_saturation_is_grey_and_oklab_keeps_grey(self):
         v = shown(self.pics[0], self.roll, self.frame, {"saturation": 0.0})
