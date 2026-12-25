@@ -24,7 +24,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, dng, frames  # noqa: E402
-from optiscan.picture import chain, develop, infrared, irjpeg, irmarks, negative  # noqa: E402
+from optiscan.picture import chain, develop, irjpeg, irmarks, negative  # noqa: E402
 import dust  # noqa: E402  (app/dust.py)
 
 NOTES, SHEET, EARLIER = "darkroom-notes.txt", "contact-sheet.jpg", "earlier exports"

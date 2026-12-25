@@ -4,7 +4,7 @@ Local addition (Film-scanner, 2026-12-22), not upstream.
 The same numbers with the batch fixed to one and every Fourier transform written as plain matrix products on the last two axes: no
 transposes, no five-dimensional tensors, nothing worked out anew at every run. It loads in a second instead of 16, runs a fifth sooner
 on the processor, and DirectML takes it (it refuses the original): 0.22 s a piece on a Radeon 890M against 1.6 s."""
-import sys,time,collections,re,os,numpy as np,onnx,onnxruntime as o
+import sys,collections,os,numpy as np,onnx,onnxruntime as o
 from onnx import helper as H, numpy_helper as nh
 src,dst=sys.argv[1:3]; tmp=dst+'.fixed'
 so=o.SessionOptions(); so.log_severity_level=3; so.add_free_dimension_override_by_name('batch',1); so.graph_optimization_level=o.GraphOptimizationLevel.ORT_ENABLE_BASIC; so.optimized_model_filepath=tmp

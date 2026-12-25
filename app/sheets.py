@@ -13,7 +13,6 @@ import json
 import sys
 import threading
 import time
-from pathlib import Path
 
 from optiscan import atomic
 from optiscan.picture import develop
