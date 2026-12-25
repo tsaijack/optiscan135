@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import contextlib
 import gc
-import json
 import re
 import threading
 from pathlib import Path
@@ -16,19 +15,12 @@ from pathlib import Path
 from optiscan import atomic, recycle
 from optiscan.picture import drift
 import clearing  # app/clearing.py
+import jsonfile  # app/jsonfile.py
 import projects  # app/projects.py
 from clearing import No
 
 CACHED = re.compile(r"(meta|preview|strip|table[23]|noise|sharpness)-.*|gains.*\.npy|auto-crop.*\.json")  # of app-cache: made anew from the pass
 _busy = threading.Lock()
-
-
-def _json(path: Path) -> dict:
-    try:
-        doc = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
-    return doc if isinstance(doc, dict) else {}
 
 
 def picture(folder: Path) -> Path | None:
@@ -42,8 +34,8 @@ def listed(scans: Path, entries: list) -> list:
     the newest scan of every strip loaded, or its preview when nothing else was made of it."""
     out, seen = [], set()
     for e in entries:
-        folder, about = scans / e["name"], _json(scans / e["name"] / "scan.json")
-        made = _json(folder / "pass.json")
+        folder, about = scans / e["name"], jsonfile.read(scans / e["name"] / "scan.json")
+        made = jsonfile.read(folder / "pass.json")
         numbers = [f["number"] for f in about.get("frames") or [] if isinstance(f, dict) and f.get("number")]
         dpi = made.get("dpi") or about.get("dpi")
         # those of several passes, straightened before the join (joins.straight_passes): there is nothing to undo
@@ -81,7 +73,7 @@ def in_use(scan) -> bool:
 def _marked(folder: Path, places: dict) -> list:
     """The frames in `places` ({number on the film: place in the scan}) with dust marked: their marks lie where the picture
     was. marks.json goes by the place."""
-    marks = _json(folder / "dust-marks" / "marks.json").get("frames") or {}
+    marks = jsonfile.read(folder / "dust-marks" / "marks.json").get("frames") or {}
     return [n for n, i in places.items() if isinstance(marks.get(str(i)), dict) and marks[str(i)].get("marks")]
 
 
