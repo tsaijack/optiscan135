@@ -48,9 +48,9 @@ From 125 % of the measured strength dark threads begin to show; at 150 % they ar
 - Offered for colour negatives at 3600 dpi with infrared only. 1800 dpi, slides and black and white film were not tried.
 
 ## Time and room
-The threads are found once for a frame, when the switch is moved or at its Repair: 7 to 10 s, 23 s where the web is densest. After that a preview of
+The threads are found once for a frame, when the switch is moved or at its Repair: 3 to 6 s, 7 s where the web is densest (half of what it was at first). After that a preview of
 the part in the window takes half a second, and only the pixels that get light back are developed again (1 to 2 s). The model has less to paint, so a
-whole repair, from nothing, takes about as long or less (seconds; one run each):
+whole repair, from nothing, takes about as long or less (seconds; one run each, with the slower search of the first version):
 
 | | ordinary | lifted |
 |---|---|---|
