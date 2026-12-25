@@ -500,14 +500,17 @@ def _turned(doc: dict, edits: dict, to: str, more: dict) -> tuple | None:
 def _act(does):
     """An act on a strip for `_change`: `does(doc, edits)` in the develop the strip is in, and the same thought through in the other one if it has ever
     been there, where other frames may be corrected: so the way back to it, by a turn or by the undo after one, is as if the act had been done there.
+    `does` gives None for a side it changes nothing of; the other one is asked all the same.
     Which of Measured and Standard the strip is on (film-line.json) is Classic's alone: its side says it, in use or not (`_own_too`)."""
     def twice(doc: dict, edits: dict) -> tuple | None:
         said = does(doc, edits)
-        if said is None or OWN not in (doc.get("starts") or {}):
+        if OWN not in (doc.get("starts") or {}):
             return said
         there, changes = _turned(doc, edits, CLASSIC if developed(doc) == NATURAL else NATURAL, {})
-        there, _ = does(there, _with(edits, changes)) or (there, {})
-        new, changes = said
+        other = does(there, _with(edits, changes))
+        if said is None and other is None:
+            return None
+        (there, _), (new, changes) = other or (there, {}), said or (doc, {})
         if developed(new) == NATURAL:
             new, _ = on_own(new, _with(edits, changes), there["line"]["own"])  # no frame is on Classic's own start here: what is put by changes over
         return {**new, "starts": {**there["starts"], **new["starts"]}, "left": _view(there)}, changes
@@ -565,15 +568,19 @@ def _take_back(act: str):
 
 
 def leave(folder: Path) -> bool:
-    """The strip back on its own start (Measured or Standard was pressed), every frame of it, in the develop it is in; `use` brings back what was."""
+    """The strip back on its own start (Measured or Standard was pressed), every frame of it, in both develops; `use` brings back what was. Nothing when
+    the develop in use is on it already: a button that is lit changes nothing, also not where nobody sees it."""
+    def there(doc):
+        return (doc.get("roll") or "") == (OWN if developed(doc) == NATURAL else "") and not doc.get("stay")
+
     def does(doc, edits):
-        own = OWN if developed(doc) == NATURAL else ""
-        if (doc.get("roll") or "") == own and not doc.get("stay"):
+        if there(doc):
             return None
+        own = OWN if developed(doc) == NATURAL else ""
         new, cmy = arranged({"starts": {}, **doc}, edits, own, {})
         return {**new, "back": _state(doc), **({"undo": {**doc["undo"], "left": True}} if doc.get("undo") else {})}, cmy
     with _acting:
-        return _change(folder, _act(does))
+        return _change(folder, lambda doc, edits: None if there(doc) else _act(does)(doc, edits))
 
 
 def show(picture: Path) -> None:
@@ -694,16 +701,17 @@ def joined(scans: Path, roll_id: str, names: list) -> None:
                 return
             start, act = _start(roll), (roll.get("start-undo") or {}).get("act", "")
 
+            def takes(doc, edits):  # a side that has it already (the strip was in this roll before) keeps all as it is
+                return None if doc.get("roll") in _entries(start) else _give(doc, edits, start, act)
+
             def comes(doc, edits, colour):
-                if doc.get("roll") in _entries(start):
-                    return None
                 to = NATURAL if start["method"] == NATURAL else CLASSIC
                 fresh = colour and OWN not in (doc.get("starts") or {}) and not any(corrected(s) for s in edits.values())
                 doc, turned = fresh and _turned(doc, edits, to, _entries(start)) or (doc, {})
                 if not _fits(_facing(start, developed(doc)), developed(doc)):
                     return None
-                new, changes = _act(lambda *a: _give(*a, start, act))(doc, _with(edits, turned))
-                return new, _merged(turned, changes)
+                said = _act(takes)(doc, _with(edits, turned))
+                return said and (said[0], _merged(turned, said[1]))
             for folder in _folders(scans, roll, names):
                 if _takes(folder):
                     _ready([folder])

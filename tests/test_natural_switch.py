@@ -365,6 +365,21 @@ class Mixed(Files):
         self.turn("c", CLASSIC)
         self.assertEqual(self.labels("c"), ["K1"] * 4)
 
+    def test_a_strip_that_comes_back_has_the_start_in_the_develop_that_lacks_it_too(self):
+        self.edit("a", {})
+        self.give("K1", every=True)
+        self.turn("a", NATURAL)
+        self.turn("a", CLASSIC)
+        rollstart.give(self.scans, self.now(), start("K2", twin=False), True, "measure")  # Natural stays on NK1
+        rolls.move(self.scans, ["a"], None)
+        rolls._write(self.scans, self.now(), start=start("K2"))  # as `both` measures it
+        rolls.move(self.scans, ["a"], self.roll)
+        self.assertEqual((self.labels("a"), self.doc("a")["left"]["roll"]), (["K2"] * 4, "NK2"))
+        before = self.state("a")
+        self.undo()  # of the act it joined on: the side that took nothing by it, too
+        self.turn("a", NATURAL)
+        self.assertEqual((before[0][0], self.labels("a")), ("K2", ["NK1"] * 4))
+
     def test_follows_knows_the_start_by_both_its_keys_and_from_either_develop(self):
         self.edit("a", {})
         self.assertFalse(rollstart.follows(self.scans / "a", {"start": start("K1")}))
@@ -387,19 +402,48 @@ class Mixed(Files):
         said = self.all_of(name)
         return {**said, "undo": None, "left": said["left"] and {**said["left"], "undo": None}}
 
+    def same_from_either_side(self, names, act, said):
+        """`act` with the strips `names` in the develop they are in, and from the other one with a turn before and after it: the very same files."""
+        def told():
+            out = {s: json.loads(json.dumps(self.all_of(s))) for s in names}
+            for of in out.values():
+                for side in (of, of["left"]):
+                    side["undo"] = side["undo"] and {**side["undo"], "act": ""}  # a time
+            return out
+        had, results = self.everything(), []
+        for around in (False, True):
+            at = {s: rollstart.developed(self.doc(s)) for s in names}
+            for s in names if around else ():
+                self.turn(s, CLASSIC if at[s] == NATURAL else NATURAL)
+            act()
+            for s in names if around else ():
+                self.turn(s, at[s])
+            results.append(told())
+            for path in self.scans.rglob("*.json"):
+                if (name := str(path.relative_to(self.scans))) not in had:
+                    path.unlink()
+                elif path.read_bytes() != had[name]:
+                    path.write_bytes(had[name])
+        self.assertEqual(self.everything(), had)
+        self.assertEqual(*results, said)
+
     def test_anything_in_any_order_on_a_mixed_roll(self):
-        for seed in (1, 2, 3, time.time_ns() % 10**6):  # three the same every time and a new one
+        for seed in (4, 15, 17, time.time_ns() % 10**6):  # three that found something once, and a new one
             with self.subTest(seed=seed):
                 print(f"mixed roll: seed {seed}", flush=True)
                 self.wander(np.random.default_rng(seed), 70)
 
     def wander(self, rng, steps):
         names, some = ["a", "b", "c"], lambda *of: of[int(rng.integers(len(of)))]
-        rolls.move(self.scans, ["c"], None)
-        for name in names:
+
+        def new(name):
             (self.scans / name / rollstart.FILE).unlink(missing_ok=True)
             self.edit(name, {})
+            self.film(name, "colour")
             (self.scans / name / rollstart.LINE).write_text(json.dumps({"own": some(True, False)}))
+        rolls.move(self.scans, ["c"], None)
+        for name in names:
+            new(name)
         rolls._write(self.scans, self.now(), start=None, **{"start-undo": None})
         filters, tone, both, count = {}, {}, {}, 0  # what was set on each start, in each develop, and in both
 
@@ -412,8 +456,14 @@ class Mixed(Files):
                     brightness, contrast = tone.get((name, n, at), (0, chain.CONTRAST))
                     self.assertEqual((cmy, *rest), (filters.get((name, n, key or own), [0, 0, 0]), brightness, contrast, both.get((name, n), 1)), (said, name, n, key))
 
+        def colour(name):
+            return json.loads((self.scans / name / "scan.json").read_text())["film"] == "colour"
+
         def there_and_back(name):
             at, had = rollstart.developed(self.doc(name)), self.all_of(name)
+            if not colour(name):
+                self.assertEqual([self.turn(name, to) for to in (NATURAL, CLASSIC)], [False, False])
+                return self.assertEqual(self.all_of(name), had)
             for to in (NATURAL, CLASSIC) if at == CLASSIC else (CLASSIC, NATURAL):
                 self.assertTrue(self.turn(name, to))
             now = self.all_of(name)
@@ -443,8 +493,14 @@ class Mixed(Files):
                 of = rollstart._facing(start(f"K{count}"), some(CLASSIC, NATURAL))
                 if some(0, 0, 1):
                     del of["twin"]
-                rollstart.give(self.scans, self.now(), of, some(True, False), "measure")
+                two_sided = [s for s in self.now()["strips"] if colour(s) and self.doc(s).get("left")]
+                every = some(True, False)
+                if "twin" in of:
+                    self.same_from_either_side(two_sided, lambda: rollstart.give(self.scans, self.now(), of, every, "measure"), "give")
+                rollstart.give(self.scans, self.now(), of, every, "measure")
             else:
+                if (self.now()["start"] or {}).get("twin") and colour(name) and self.doc(name).get("left"):
+                    self.same_from_either_side([name], lambda: self.use(name), "use")
                 had = {s: self.all_of(s) for s in names}
                 try:
                     self.use(name)
@@ -455,7 +511,7 @@ class Mixed(Files):
             return True
 
         for step in range(steps):
-            what, name = some("correct", "correct", "correct", "turn", "turn", "turn all", "give", "give", "use", "use", "measured", "undo", "move"), some(*names)
+            what, name = some("correct", "correct", "correct", "turn", "turn", "turn all", "give", "give", "use", "use", "measured", "undo", "move", "move", "film", "film"), some(*names)
             said = (step, what, name)
             others = {s: self.all_of(s) for s in names if s != name}
             of_roll = name in self.now()["strips"]
@@ -465,14 +521,15 @@ class Mixed(Files):
                 there_and_back(name)
                 self.turn(name, some(CLASSIC, NATURAL))
             elif what == "turn all":
-                to = some(CLASSIC, NATURAL)
+                to, films = some(CLASSIC, NATURAL), {s: self.all_of(s) for s in names if not colour(s)}
                 rollstart.turn(self.scans, rollstart._folders(self.scans, self.now()), to, self.now(), every=True)
-                self.assertEqual({rollstart.developed(self.doc(s)) for s in self.now()["strips"]}, {to})
+                self.assertEqual({s: self.all_of(s) for s in films}, films)
+                self.assertLessEqual({rollstart.developed(self.doc(s)) for s in self.now()["strips"] if colour(s)}, {to})
             elif what in ("give", "use") and (what == "give" or of_roll):
                 had, start_, then = {s: self.seen(s) for s in names}, self.now()["start"], some("go on", "undo", "turn, undo")
                 if act(what, name) and then != "go on":
                     check(said)
-                    turned = [s for s in names if some(0, 1)] if then == "turn, undo" else []
+                    turned = [s for s in names if some(0, 1) and colour(s)] if then == "turn, undo" else []
                     at = {s: rollstart.developed(self.doc(s)) for s in turned}
                     for s in turned:
                         self.turn(s, CLASSIC if at[s] == NATURAL else NATURAL)
@@ -487,13 +544,40 @@ class Mixed(Files):
                             self.assertEqual(now["left"], had[s]["left"], (said, then, s))
                     self.assertEqual(self.now()["start"], start_)
             elif what == "measured":
-                self.measured(name, some(True, True, False))
+                had, own = self.all_of(name), some(True, True, False)
+                self.measured(name, own)
+                self.assertEqual(self.line(name)["own"], had["line"]["own"] if rollstart.developed(self.doc(name)) == NATURAL else own)
                 self.assertEqual(set(self.labels(name)), {OWN if rollstart.developed(self.doc(name)) == NATURAL else ""})
             elif what == "undo" and self.now().get("start-undo"):
+                self.same_from_either_side([s for s in self.now()["strips"] if colour(s) and self.doc(s).get("left")], self.undo, "undo")
                 self.undo()
-            elif what == "move":
-                rolls.move(self.scans, ["c"], None if "c" in self.now()["strips"] else self.roll)
-            if what in ("correct", "turn", "use", "measured"):
+            elif what == "film":
+                had = self.all_of(name)
+                self.film(name, some("colour", "colour", "bw", "positive"))
+                self.assertEqual(self.all_of(name), had)
+            elif what == "move" and name != "b" and of_roll:  # b stays: a roll is never empty
+                had = self.all_of(name)
+                rolls.move(self.scans, [name], None)
+                self.assertEqual(self.all_of(name), had)
+            elif what == "move" and name != "b":
+                if some(0, 1):  # another strip, which nobody has seen yet
+                    new(name)
+                    for of in (filters, tone, both):
+                        for key in [k for k in of if k[0] == name]:
+                            del of[key]
+                into, doc = self.now()["start"], self.doc(name)
+                at, worked = rollstart.developed(doc), doc.get("left") or self.state(name) != [("", [0, 0, 0], 0, chain.CONTRAST, 1)] * 4
+                if (into or {}).get("twin") and colour(name) and doc.get("left"):
+                    self.same_from_either_side([name], lambda: rolls.move(self.scans, [name], self.roll), "move")
+                rolls.move(self.scans, [name], self.roll)
+                doc = self.doc(name)
+                if worked or not colour(name) or not into:
+                    self.assertEqual(rollstart.developed(doc), at, said)
+                elif not doc.get("back"):
+                    self.assertEqual(doc["roll"], into["key"], said)
+                    if doc.get("left") and into.get("twin"):
+                        self.assertEqual(doc["left"]["roll"], into["twin"]["key"], said)
+            if what in ("correct", "turn", "use", "measured", "film", "move"):
                 self.assertEqual({s: {**self.all_of(s), "undo": 0, "left": 0} for s in others}, {s: {**v, "undo": 0, "left": 0} for s, v in others.items()}, said)
             check(said)
 
