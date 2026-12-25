@@ -1,9 +1,10 @@
-# One start of the colours for a roll
+# One start of the colours for a roll, and Natural beside Classic
 
-Local addition (Film-scanner, 2026-12-24), not upstream. Code: `app/rollstart.py`, `app/static/rollstart.js`; tests: `tests/test_roll_start.py`.
+Local addition (Film-scanner, 2026-12-24; Natural 2026-12-26), not upstream. Code: `app/rollstart.py`, `app/static/rollstart.js`; tests: `tests/test_roll_start.py`,
+`tests/test_natural_switch.py`.
 
 Every strip measures where its colours start by itself (`develop.measure_auto`): its base, its densest place, the grey line of the film and
-the exposure. Two strips of one film with other pictures on them start differently. Edit has a third choice, **Roll**, beside Measured and Standard when a
+the exposure. Two strips of one film with other pictures on them start differently. Edit has a second choice, **Roll**, beside Measured when a
 roll is chosen: one start for all its strips, measured from the frames ticked in the filmstrip.
 
 ## Which frame starts from what
@@ -12,8 +13,10 @@ roll is chosen: one start for all its strips, measured from the frames ticked in
 - A frame that was corrected (any slider, filter, range or curve; not a turn, a cut or the place looked at) stays on the start it was corrected on. The frames of
   one strip can so start from different ones: `Scan.numbers_of(n)` instead of `Scan.numbers`. Everything that develops a frame asks for that.
 - Filters (CMY) belong to the start they were set on. They are put by when the frame gets another one and come back with the old one.
-- Measured or Standard takes the whole strip off the start of the roll. Roll brings back what was: also which of the two the frames were on that never had
-  the roll's start (`back`, with `own`). Filters set meanwhile on Standard or Measured stay with that one.
+- Measured takes the whole strip off the start of the roll. Roll brings back what was (`back`, with `own`). Filters set meanwhile on Measured stay with that.
+- **Standard is not in the page any more** (upstream has it; its calculation, `Scan.own` and `set_own_line`, is untouched). A strip that was on it (`film-line.json`
+  with `own: false`; without that file it is Measured) opens as it was, with nothing lit in Start colours. Measured moves it, and there is no button back; the
+  filters set on Standard stay in `film-line.json`. The row is not shown when Measured is the only choice and the strip is on it.
 - A strip that joins the roll takes its start when it joins, but for the corrected frames.
 - Without `roll-start.json` nothing is different, to the byte.
 
@@ -32,6 +35,21 @@ comes out grey. The line is the table `balance` of the start that Apply gives (`
 line (`Samples`). Each frame is read once while the person chooses (1.4 MB a frame) and let go at Cancel or Apply, or after five minutes without a question.
 A tick redraws the points at once (5 ms); the line follows in 0.25 s with 6 frames, 0.45 with 12, about 1.2 with 36, and is pale until then. Ticks made meanwhile are measured
 together. The line of red need not go through the middle of the points: `develop.own_line` takes red halfway only.
+
+## Natural and Classic
+`Develop` in Edit says which of the two makes the picture: Classic (`chain.py`) or Natural (`natural.py`, made from `design/natural-develop.md` of the project). It is not a
+setting of its own: **the method of a frame's start says it** (`METHOD_OF`), so everything that asks `Scan.numbers_of(n)` is right by itself. `numbers["pipeline"] == "natural"`
+is what `develop` looks at.
+- `""` is the strip's own start in Classic, `own-natural` its own in Natural. The numbers of the second are measured when the strip is opened (`Start.settle`) and again when its
+  cut or `natural.VERSION` changed. A start of a roll has a `twin`, the other develop measured from the same frames; a roll from before gets one when it is first needed.
+- `turn` changes a strip, or every strip of the roll. Each frame goes to the counterpart of its start (`_turned`). Filters are put by for each start as before, **brightness
+  and contrast for each develop** (`tone`), and `left` has the labels to go back to, so there and back is exactly what it was. Saturation, ranges, curves and Detail belong to both.
+- Nothing is written for a strip nobody has turned: Classic without `roll-start.json` is the same to the byte, and so are the names of what is kept (`frame_key`, `Scan.read_by`).
+- `Auto neutral` (0 to 100, 50) is a setting of the frame like the others, for Natural only.
+- **What a new scan starts with is one constant, `rollstart.NEW_DEVELOP`** (Classic). With Natural there, `scan.json` of a new scan says so (`newscan.py`); older scans stay.
+- Slides and black and white film take neither: the row is not shown, and what was chosen is kept for when the film is colour again.
+- The page gets the density of Natural as 16 bit over `natural.SENT` with the place of the frame in it (`Scan.packed`, header `X-Span`); `gl.js` does the rest, checked by `/?check`.
+- The plots show the three greys the line was drawn through (a hollow one had hardly any grey and was not counted), the line of the film without them (dashed), and a `!` on frames that stand apart from the others.
 
 ## Undo
 One step back for the roll: the last of Measure, Apply to all frames, Roll for a strip and for one frame. It is kept in the files, so it works after the program was started

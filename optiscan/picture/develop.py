@@ -285,11 +285,20 @@ def measure(pictures, strip: dict | None = None, positive: bool = False, stock: 
             "exposure": float(exposure), "frames": per_frame}
 
 
+def natural_of(numbers: dict) -> bool:
+    """Whether these numbers are of the Natural develop (natural.py); those without the field are developed as ever. Local addition."""
+    return numbers.get("pipeline") == "natural"
+
+
 @by_parts
 def density(picture: np.ndarray, numbers: dict, frame_number: int | None = None) -> np.ndarray:
     """Samples of the film -> the balanced density 0..1 (float32) of the strip; for the numbers of a positive film
     (measure_slide) what stands for it there (slide_density). For numbers of measure_auto frame
-    `frame_number` has its own shift (none when no frame is named: a picture of the whole pass)."""
+    `frame_number` has its own shift (none when no frame is named: a picture of the whole pass). For numbers of the Natural
+    develop (`natural_of`): the density of the film in green's measure, not 0..1 (natural.on_film)."""
+    if natural_of(numbers):
+        from . import natural
+        return natural.on_film(picture, numbers)
     if numbers.get("positive"):
         return slide_density(picture, numbers["high"]).astype(np.float32)
     if numbers.get("auto"):
@@ -301,6 +310,8 @@ def density(picture: np.ndarray, numbers: dict, frame_number: int | None = None)
 
 def render(d: np.ndarray, numbers: dict, frame_number: int, settings: dict) -> np.ndarray:
     """Balanced density -> sRGB-encoded 0..1 with the settings of a frame."""
+    if natural_of(numbers):
+        return colour.to_srgb(render_wide(d, numbers, frame_number, settings))
     f = numbers["frames"][frame_number - 1]
     return chain.render(d, settings, numbers["exposure"], f["black"], f["white"], f["pivot"])
 
@@ -309,6 +320,9 @@ def render_wide(d: np.ndarray, numbers: dict, frame_number: int, settings: dict)
     """Balanced density -> extended sRGB-encoded values (chain.render_wide); colour.to_srgb or
     colour.to_prophoto burn them when a file is written."""
     f = numbers["frames"][frame_number - 1]
+    if natural_of(numbers):
+        from . import natural
+        return natural.print_of(d, numbers, f, settings)
     return chain.render_wide(d, settings, numbers["exposure"], f["black"], f["white"], f["pivot"])
 
 

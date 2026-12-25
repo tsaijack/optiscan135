@@ -40,8 +40,8 @@ def grey(level):
     return np.full((4, 4, 3), level)
 
 
-def shown(picture, roll, frame, settings=None, strength=natural.AUTO_NEUTRAL):
-    return colour.to_srgb(natural.render(picture, roll, frame, settings, strength))
+def shown(picture, roll, frame, settings=None):
+    return colour.to_srgb(natural.render(picture, roll, frame, settings))
 
 
 def tint_of(v):
@@ -76,7 +76,7 @@ class Roll(unittest.TestCase):
         roll = natural.measure_roll(pics)
         frame = natural.measure_frame(pics[0], roll)
         there = film(grey(0.45) + np.array([0.05, 0.0, 0.05]))
-        off = [sum(tint_of(shown(there, roll, frame, None, s))) for s in (0.0, 0.5, 1.0)]
+        off = [sum(tint_of(shown(there, roll, frame, {"auto_neutral": 100 * s}))) for s in (0.0, 0.5, 1.0)]
         self.assertGreater(off[0], off[1])
         self.assertGreater(off[1], off[2])
         self.assertLess(abs(off[2]), 0.35 * off[0])
@@ -86,7 +86,7 @@ class Roll(unittest.TestCase):
         roll = natural.measure_roll(pics)
         frame = natural.measure_frame(pics[0], roll)
         there = film(grey(0.45) + np.array([0.10, 0.0, -0.16]))
-        full, half = (tint_of(shown(there, roll, frame, None, s)) for s in (0.0, natural.AUTO_NEUTRAL))
+        full, half = (tint_of(shown(there, roll, frame, {"auto_neutral": 100 * s})) for s in (0.0, natural.AUTO_NEUTRAL))
         self.assertGreater(half[0] - half[1], 0.6 * (full[0] - full[1]))
 
     def test_a_frame_of_another_colour_is_left_out(self):

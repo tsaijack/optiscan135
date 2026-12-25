@@ -62,24 +62,38 @@ function setFilm(to) {
   updateUi(); requestRedraw();
   if (detailView) detailView.request(0);
 }
-// Where the colours start: the film's own grey line or a fresh film's (Scan.set_own_line on the server). Local addition.
+// How the frame is developed, Natural or Classic (Scan.info "natural"), and where the colours start: measured from the strip itself or from
+// its roll (rollstart.js). A strip corrected on the grey of a fresh film, a choice there was once, keeps that until Measured is pressed:
+// then nothing is lit. Local addition.
+const naturalOf = (n) => !!state.scan?.frames?.[n - 1]?.natural;
+const measured = () => !state.scan?.start?.frames?.[state.frame] && (naturalOf(state.frame) || state.scan?.own === true);
 function showFilmLine() {
-  $("film-line").hidden = film !== "colour" || !state.scan || state.scan.by_hand === true;
-  const own = !state.scan?.start?.frames?.[state.frame];  // else this frame starts from the colours of its roll (rollstart.js)
-  document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.classList.toggle("on", !!state.scan && own && (b.dataset.own === "1") === (state.scan.own === true)));
+  const away = film !== "colour" || !state.scan || state.scan.by_hand === true, natural = naturalOf(state.frame);
+  for (const id of ["develop-line", "film-line"]) $(id).hidden = away;
+  $("neutral-row").hidden = away || !natural;
+  document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.classList.toggle("on", !!state.scan && measured()));
+  document.querySelectorAll("#develop-line button").forEach((b) => b.classList.toggle("on", !!state.scan && (b.dataset.develop === "natural") === natural));
 }
 const again = () => {  // the strip shown was opened anew by the server: into the page, on the frame shown (rollstart.js does the same)
   window.dispatchEvent(new CustomEvent("optiscan:opened", { detail: { frame: state.frame } }));
   window.optiscanMany?.changed([state.scan.id]);  // its small pictures in the row of a roll
 };
-document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.addEventListener("click", async () => {
-  if (between || !state.scan?.ready || (!state.scan.start?.on && !state.scan.start?.frames?.[state.frame] && (b.dataset.own === "1") === (state.scan.own === true))) return;
+const press = async (ask) => {
   const name = state.scan.name;
   if ((await window.optiscanSave()) === false || between || state.scan?.name !== name) return;  // the filters set just now belong to the start they were set on
   window.dispatchEvent(new Event("optiscan:opening"));  // no correction is taken until the frames are here with that start: it would carry the filters of this one over
-  fetch(`/api/film-line?scan=${encodeURIComponent(state.scan.id)}`, { method: "POST", body: JSON.stringify({ own: b.dataset.own === "1" }) })
+  ask(encodeURIComponent(state.scan.id))
     .then((r) => r.json()).then((said) => said.error, () => "The server did not take the start of the colours")
     .then((wrong) => { again(); if (wrong) $("message").textContent = wrong; });
+};
+document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.addEventListener("click", () => {
+  if (between || !state.scan?.ready || (!state.scan.start?.on && measured())) return;
+  press((id) => fetch(`/api/film-line?scan=${id}`, { method: "POST", body: JSON.stringify({ own: true }) }));
+}));
+document.querySelectorAll("#develop-line button").forEach((b) => b.addEventListener("click", () => {
+  const to = b.dataset.develop;
+  if (between || !state.scan?.ready || state.scan.frames.every((f) => !!f.natural === (to === "natural"))) return;
+  press((id) => fetch(`/api/develop?scan=${id}`, { method: "POST", body: JSON.stringify({ develop: to }) }));
 }));
 const frameInfo = () => state.scan.frames[state.frame - 1];
 const sectors = () => state.scan.sectors[state.mode];
@@ -175,10 +189,8 @@ function fineFor() {
         const r = await fetch(optiscanStrip.url(`/api/frame/${n}/density?crop=${want.join(",")}&noise=${quiet}`, state.scan.id));
         if (!r.ok || mine !== fine.serial) return;
         const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height"), rect = r.headers.get("X-Rect").split(",").map(Number);
-        const u16 = new Uint16Array(await r.arrayBuffer());
+        const data = numbersOf(r, await r.arrayBuffer());
         if (mine !== fine.serial) return;
-        const data = new Float32Array(u16.length);
-        for (let i = 0; i < u16.length; i++) data[i] = u16[i] / 65535;
         if (fine.tex) renderer.free(fine.tex);
         Object.assign(fine, { frame: n, rect, quiet, tex: renderer.makePlain(w, h, data) });
         requestRedraw();
@@ -231,6 +243,7 @@ function draw() {
     hover: state.hover, cmy, br, con, rd, curved: uploadCurves(s),
     out: outputMode(), toP3: new Float32Array(scan.colour.to_p3.flat()), lumaS: scan.colour.luma_srgb, lumaP3: scan.colour.luma_p3, sat: s.saturation, exposure: info.exposure ?? scan.strip.exposure, black: info.black, white: info.white,
     pivot: info.pivot, range: scan.strip.range, purity: scan.strip.purity,
+    natural: info.natural ? { frame: info.natural, print: scan.strip.natural, neutral: s.auto_neutral / 100 } : null,
   });
   const scale = scaleNow();
   document.querySelectorAll("#zoom button").forEach((b) => b.classList.toggle("on", b.dataset.z === "fit" ? state.view === "whole" : Math.abs(scale / +b.dataset.z - 1) < 0.01));
@@ -294,11 +307,14 @@ const densityLevel = (n, l, on, quiet = null) =>
   fetch(optiscanStrip.url(`/api/frame/${n}/density?level=${l}${quiet == null ? "" : `&noise=${quiet}`}`, on)).catch(() => { throw new Error(`Frame ${n}: the server did not answer`); }).then(async (r) => {
     if (!r.ok) throw new Error(`Frame ${n}: the server answered ${r.status}`);
     const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height"), quiet = +r.headers.get("X-Noise");
-    const u16 = new Uint16Array(await r.arrayBuffer());
-    const data = new Float32Array(u16.length);
-    for (let i = 0; i < u16.length; i++) data[i] = u16[i] / 65535;
-    return { w, h, data, quiet };
+    return { w, h, data: numbersOf(r, await r.arrayBuffer()), quiet };
   });
+// The 16-bit words of an answer as densities: 0 to 1, or the span it names (the Natural develop, Scan.packed).
+function numbersOf(answer, buffer) {
+  const u16 = new Uint16Array(buffer), data = new Float32Array(u16.length), [lo, hi] = (answer.headers.get("X-Span") || "0,1").split(",").map(Number), step = (hi - lo) / 65535;
+  for (let i = 0; i < u16.length; i++) data[i] = lo + step * u16[i];
+  return data;
+}
 // The slider Colour noise has moved (or Reset, Copy, the kind of film): the two large sizes of the frame shown are asked for again, one
 // request at a time and always the newest place of the slider; the picture on the screen stays until they are here. Every other slider
 // and the cells work on what is there already.
@@ -510,9 +526,9 @@ function updateUi() {
     $(id).style.boxShadow = on ? "inset 0 -2px 0 var(--accent)" : "";  // lit while the next click takes the step back
   }
   $("frame-title").textContent = `Frame ${label(state.frame)}`;
-  for (const k of ["brightness", "contrast", "saturation", ...DETAIL]) {
+  for (const k of ["brightness", "contrast", "saturation", "auto_neutral", ...DETAIL]) {
     $(k).value = s[k];
-    $(k).nextElementSibling.textContent = k === "brightness" ? String(Math.round(s[k])) : DETAIL.includes(k) ? String(Math.round(s[k])) : s[k].toFixed(2);
+    $(k).nextElementSibling.textContent = k === "brightness" || k === "auto_neutral" ? String(Math.round(s[k])) : DETAIL.includes(k) ? String(Math.round(s[k])) : s[k].toFixed(2);
   }
   document.querySelectorAll("#dprev button").forEach((b) => b.classList.toggle("on", b.dataset.v === state.dprev));
   $("preview").classList.toggle("on", state.preview === "proof");
@@ -531,7 +547,7 @@ function updateUi() {
 function buildControls() {
   document.querySelectorAll("#dprev button").forEach((b) => (b.onclick = () => { state.dprev = b.dataset.v; updateUi(); requestRedraw(); detailView.request(0); }));
   $("preview").onclick = () => { state.preview = state.preview === "proof" ? "display" : "proof"; updateUi(); requestRedraw(); };
-  for (const k of ["brightness", "contrast", "saturation", ...DETAIL]) {
+  for (const k of ["brightness", "contrast", "saturation", "auto_neutral", ...DETAIL]) {
     $(k).addEventListener("input", () => { cur()[k] = +$(k).value; changed(); });
     $(k).addEventListener("change", () => $(k).blur());
     // anywhere on the row: the name, the slider, the number; the clicks before it have moved the slider already
@@ -583,7 +599,8 @@ function buildControls() {
     const before = structuredClone(state.settings);
     for (let n = 1; n <= state.scan.frames.length; n++) {
       if (n === state.frame) continue;
-      state.settings[n] = clean({ ...cur(), patch: state.settings[n].patch, rotation: state.settings[n].rotation });
+      const { brightness, contrast, cmy, patch, rotation } = state.settings[n];
+      state.settings[n] = clean({ ...cur(), ...(naturalOf(n) === naturalOf(state.frame) ? {} : { brightness, contrast, cmy }), patch, rotation });  // those three mean something else in the other develop
       dirty.add(n);
     }
     changed(true);

@@ -65,8 +65,11 @@ button.onclick = async () => {
   if (ofThis(roll)) { back(); return; }
   const chosen = await get(from), frames = [], n = roll.list.text(roll.list.of(from.strip, from.number));
   try {
+    const { strips = {} } = await answer(await fetch(`/api/rolls/start?strip=${encodeURIComponent(from.strip)}`));  // which frames are Natural (rollstart.about)
+    const natural = (p) => (strips[p.strip]?.develop === "natural") !== !!strips[p.strip]?.apart?.includes(p.number);
     for (const p of roll.list.row) if (p.strip !== from.strip || p.number !== from.number) {
-      const before = await get(p), after = clean({ ...chosen, patch: before.patch, rotation: before.rotation });
+      const before = await get(p), { brightness, contrast, cmy } = before;
+      const after = clean({ ...chosen, ...(natural(p) === natural(from) ? {} : { brightness, contrast, cmy }), patch: before.patch, rotation: before.rotation });  // as Copy in main.js
       if (!same(before, after)) frames.push({ strip: p.strip, number: p.number, before, after });
     }
   } catch (e) { show("Copy to all frames of the roll?", [`The frames could not be read: ${e.message}`], "", null); return; }

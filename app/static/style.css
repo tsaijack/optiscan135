@@ -495,7 +495,7 @@ body > #busy::before { content: ""; display: inline-block; width: 8px; height: 8
 
 /* ---- Infrared (settings, General): the rows are there only where there is infrared, never for an OpticFilm 135 (settings.js drawInfrared) ---- */
 #sc-infrared-row[hidden], #sc-infrared-note[hidden], #set-infrared-row[hidden], #set-infrared-mode-row[hidden], #set-infrared-dpi-row[hidden] { display: none; }
-#film-line { align-items: center; }
-#film-line[hidden] { display: none; }
-#film-line .seg { flex: 1; }
-#film-line .seg button { flex: 1; }
+#film-line, #develop-line { align-items: center; }
+#film-line[hidden], #develop-line[hidden] { display: none; }
+#film-line .seg, #develop-line .seg { flex: 1; }
+#film-line .seg button, #develop-line .seg button { flex: 1; }

@@ -24,7 +24,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, editor8200i, framefind, frames, meter, models, stored  # noqa: E402
-from optiscan.picture import chain, chroma, colour, crop, defects, detail, develop, fill, negative, noise, sharpness, stripes  # noqa: E402
+from optiscan.picture import chain, chroma, colour, crop, defects, detail, develop, fill, natural, negative, noise, sharpness, stripes  # noqa: E402
 from optiscan.picture.threads import by_parts  # noqa: E402
 import colournoise  # noqa: E402  (app/colournoise.py)
 import joins  # noqa: E402  (app/joins.py)
@@ -411,6 +411,13 @@ class Scan(Exports):
         self.own = not self.by_hand and self._own_line().get("own", True)  # local addition: the colours start from the film's own grey line (develop.own_line)
 
     # ---- the start of a roll (app/rollstart.py; local addition) ----
+    def film_pictures(self) -> list | None:
+        """The frames of the pass of the whole film this scan was made of (_film_numbers), about 300 per inch; None when there is no such pass."""
+        def work(data, windows, dpi, gains):
+            k = max(1, round(dpi / 300))
+            return [negative.film_only(negative.binned(negative.window(data, *w, dpi, self.mirror, gains), k)) for w in windows]
+        return self._film_numbers(work)
+
     def numbers_of(self, n: int) -> dict:
         """The numbers frame `n` is developed with: the strip's own, or those of the start its roll gave it."""
         return self.start.of.get(n) or self.numbers
@@ -515,7 +522,7 @@ class Scan(Exports):
         numbers are others (develop.measure_slide), and the scan has to be opened anew."""
         jsonfile.change(self.dir / "scan.json", "bw", film=film)
         with self.detail_lock:
-            anew = (film == "positive") != self.positive
+            anew = (film == "positive") != self.positive or film != self.film and self.start.wants_natural(self)
             self.film = film
             self.fit_cache.clear()
         sheets.later(self)
@@ -934,11 +941,13 @@ class Scan(Exports):
             print(f"{self.dir.name}: the cache cannot be read and is made again ({type(e).__name__}: {e})", file=sys.stderr)
             return None, {}
         self.gains = self._with_defects(gains)
+        self.start.settle(self, previews)  # the name of the strip's picture says the start of its frames
         try:
             strip = self.strip_path().read_bytes()
             with Image.open(io.BytesIO(strip)) as picture:
                 picture.load()
             self.strip_jpg = strip
+            rollstart.show(self.strip_path())
         except (OSError, SyntaxError, ValueError):  # what Pillow says of a picture that is none: the strip alone is made again
             pass
         return meta, previews
@@ -948,7 +957,8 @@ class Scan(Exports):
         windows, numbers = [tuple(w) for w in meta["windows"]], meta["numbers"]
         stats = {n: (f["black"], f["white"], f["pivot"]) for n, f in enumerate(numbers["frames"], 1)}
         for n, given in self.start.of.items():  # those of the start of its roll stay (rollstart.Start.offer)
-            stats[n] = tuple(given["frames"][n - 1][k] for k in ("black", "white", "pivot"))
+            if not develop.natural_of(given):
+                stats[n] = tuple(given["frames"][n - 1][k] for k in ("black", "white", "pivot"))
         if len(stats) != len(windows) or any(len(w) != 4 for w in windows):
             raise ValueError("the frames and their numbers do not go together")
         self.dpi, self.exposure = meta["dpi"], numbers["exposure"]
@@ -1010,6 +1020,7 @@ class Scan(Exports):
                 strip = strip.result()
             self.stage = "statistics"
             pictures, passes = [previews[n] for n in numbers], self._frame_passes()
+            self.start.settle(self, previews)
             if self.by_hand:
                 strip = self._hand_numbers(data, dpi, previews)
             with ThreadPoolExecutor(workers(8.0 * max(p.nbytes for p in pictures) if pictures else 1.0), thread_name_prefix="open-") as pool:
@@ -1107,12 +1118,13 @@ class Scan(Exports):
                 pass  # a folder that cannot be written: found again the next time
         return head
 
-    def _film_numbers(self) -> dict | None:
+    def _film_numbers(self, work=None) -> dict | None:
         """The look numbers of the whole film for a scan made of a pass of it (scan.json "of": the preview, which has every
         frame), measured on that pass as the editor opens it: its cut, else the frames found in it, its streaks taken out,
         strip_numbers. So a frame is developed as its strip is and as the preview shows it, whether it was scanned alone or
         with others, once or more, at any resolution. None when the scan has no such pass: its own numbers then. Only the
-        three numbers of each frame (black, white, pivot) are its own, measured on its own picture."""
+        three numbers of each frame (black, white, pivot) are its own, measured on its own picture. `work(data, windows, dpi,
+        gains)`: what it gives of that pass instead."""
         if not (self.dir / "scan.json").exists():
             return None
         try:
@@ -1136,6 +1148,8 @@ class Scan(Exports):
                         gains = None
                 if gains is None or gains.shape != (width, 3):
                     gains = stripes.gains(data, dpi, frames.film_place(samples, dpi, width, self.model.profile.across))
+                if work:
+                    return work(data, windows, dpi, gains)
                 numbers = strip_numbers(data, windows, dpi, self.mirror, gains, positive=self.positive, own=self.own)
             return {k: numbers[k] for k in ("auto", "low", "high", "balance", "exposure") if k in numbers}
         except Exception:  # an unreadable neighbour is no reason not to open this scan: its own numbers then
@@ -1190,18 +1204,29 @@ class Scan(Exports):
         if self.flipped:
             picture, film = picture[:, ::-1], film[:, ::-1]
         whole = self.start.strip(self)
-        d = develop.density(picture, whole)
-        black, white, pivot = np.mean(list(self.stats.values()), axis=0)
-        rgb = colour.to_srgb(chain.render_wide(d, self.look(chain.clean(None)), whole["exposure"], black, white, pivot))
+        rgb = self._between(picture, whole)
         cols = picture.shape[1]
         for n, (x0, x1, y0, y1) in enumerate(self.windows, 1):  # a frame with its own shift, black, white and pivot, as Edit shows it
             if n in self.stats:
                 r, c0, c1 = slice(-(-x0 // kl), -(-x1 // kl)), -(-y0 // kp), -(-y1 // kp)
                 c = slice(cols - c1, cols - c0) if self.flipped else slice(c0, c1)
                 own = develop.density(picture[r, c], self.numbers_of(n), n)
-                rgb[r, c] = colour.to_srgb(chain.render_wide(own, self.look(chain.clean(None)), self.numbers_of(n)["exposure"], *self.stats[n]))
+                rgb[r, c] = colour.to_srgb(self._wide(n, own, self.look(chain.clean(None))))
         rgb[~film] = HOLDER
         return jpeg(rgb, 88)
+
+    def _between(self, picture: np.ndarray, whole: dict) -> np.ndarray:
+        """The samples of the whole pass with the numbers of the strip (Start.strip) and the middle of those of its frames, sRGB."""
+        d, look = develop.density(picture, whole), self.look(chain.clean(None))
+        if develop.natural_of(whole):
+            return colour.to_srgb(develop.render_wide(d, whole, 1, look))
+        black, white, pivot = np.mean(list(self.stats.values()), axis=0)
+        return colour.to_srgb(chain.render_wide(d, look, whole["exposure"], black, white, pivot))
+
+    def _wide(self, n: int, d: np.ndarray, look: dict) -> np.ndarray:
+        """The density of frame `n`, or a part of it, developed with its numbers: extended sRGB-encoded values."""
+        numbers = self.numbers_of(n)
+        return develop.render_wide(d, numbers, n, look) if develop.natural_of(numbers) else chain.render_wide(d, look, numbers["exposure"], *self.stats[n])
 
     def _table_picture(self, data) -> np.ndarray:
         """The reduced pass of the table picture (TABLE_FINER times finer than the strip), float32 rows x columns x 3: the
@@ -1292,9 +1317,7 @@ class Scan(Exports):
                 top = self._raw_top_of(picture)
                 self._keep_raw_top(top)
                 return jpeg(np.clip(picture / top, 0, 1) ** (1 / 2.2), 88)
-            black, white, pivot = np.mean(list(self.stats.values()), axis=0)
-            whole = self.start.strip(self)
-            rgb = colour.to_srgb(chain.render_wide(develop.density(picture, whole), self.look(chain.clean(None)), whole["exposure"], black, white, pivot))
+            rgb = self._between(picture, self.start.strip(self))
             rgb[~picture.any(axis=(1, 2))] = HOLDER  # a scan frame by frame has no lines between its frames: not the white of a positive
             return jpeg(rgb, 88)
 
@@ -1321,6 +1344,7 @@ class Scan(Exports):
         numbers of another kind make it again."""
         n = self.start.strip(self)
         words = [CACHE_VERSION, self.film == "positive", *(["own"] if self.own else []), *([self.start.label(self)] if self.start.label(self) else [])] + [float(f"{float(v):.2g}") for v in [*n.get("low", []), *n.get("high", []), n.get("exposure", 0.0)]]
+        words += [self.start.named(self)] if develop.natural_of(n) else []
         return "%08x" % zlib.crc32(json.dumps(words).encode())
 
     # ---- queries ----
@@ -1366,7 +1390,7 @@ class Scan(Exports):
             out["written"] = str((self.dir / "pass.raw").stat().st_mtime_ns)  # a pass straightened since (app/strips.py) is another picture
             out["lines"], out["pixels"] = self.pass_lines(), self.width  # of the pass: what raw crops are asked in
             out.update(
-                strip={"exposure": self.exposure, "range": chain.RANGE, "purity": chain.PURITY,
+                strip={"exposure": self.exposure, "range": chain.RANGE, "purity": chain.PURITY, "natural": natural.for_page(),
                        "width": self.strip_size[0], "height": self.strip_size[1],
                        "ratio": self.pass_ratio()},
                 defaults={"saturation": chain.SATURATION, "contrast": chain.CONTRAST, "colour_noise": self.quiet_from},
@@ -1375,7 +1399,8 @@ class Scan(Exports):
                 sectors={m: [{"angle": a, "name": n, "cmy": list(c), "brightness": b, "contrast": k}
                              for a, n, c, b, k in table] for m, table in chain.SECTORS.items()},
                 frames=[{"number": n, "label": self.labels[n - 1] if n <= len(self.labels) else n, "width": self.density.shape(n)[1], "height": self.density.shape(n)[0],
-                         **({"exposure": self.start.of[n]["exposure"]} if n in self.start.of else {}),  # its roll's start; else the strip's
+                         **({"exposure": self.start.of[n]["exposure"]} if "exposure" in self.start.of.get(n, {}) else {}),  # its roll's start; else the strip's
+                         **({"natural": {**self.start.of[n]["frames"][n - 1], "cast": self.start.of[n]["cast"]}} if develop.natural_of(self.numbers_of(n)) else {}),
                          "black": self.stats[n][0], "white": self.stats[n][1], "pivot": self.stats[n][2],
                          "window": self.strip_window(self.windows[n - 1]),
                          "fill": self.fills.get(n),  # how full the converter was in this frame alone
@@ -1425,8 +1450,14 @@ class Scan(Exports):
                 while len(self.quiets) > 1:
                     del self.quiets[next(iter(self.quiets))]  # the oldest
                 cols = develop.frame_size(self.windows[n - 1], self.dpi, self.width)[1]
-                self.quiets[key] = chroma.density(d, amount, develop.pitch_dpi(self.dpi, self.width) * d.shape[1] / cols, self.numbers_of(n)["exposure"], *self.stats[n])
+                self.quiets[key] = self._quieted(n, d, amount, develop.pitch_dpi(self.dpi, self.width) * d.shape[1] / cols)
             return self.quiets[key]
+
+    def _quieted(self, n: int, d: np.ndarray, amount: float, pitch: float) -> np.ndarray:
+        numbers = self.numbers_of(n)
+        if develop.natural_of(numbers):
+            return chroma.film(d, amount, pitch, numbers, numbers["frames"][n - 1])
+        return chroma.density(d, amount, pitch, numbers["exposure"], *self.stats[n])
 
     def level(self, n: int, level: int, quiet: float = 0.0) -> np.ndarray:
         if quiet and level < 2:  # in the smaller ones there is none left
@@ -1437,6 +1468,16 @@ class Scan(Exports):
             if key not in self.levels:
                 self.levels[key] = negative.binned(d, 2**level).astype(np.float32, copy=False)  # level 0 is the density itself
             return self.levels[key]
+
+    def packed(self, n: int, d: np.ndarray) -> tuple:
+        """(the density `d` of frame `n` as the page gets it, 16 bit, what it has to know to read it). Natural's is not 0..1: it is sent from the
+        place of the frame on, so that the numbers are near 0 where the picture is and the half floats of a texture finest."""
+        size = {"X-Width": d.shape[1], "X-Height": d.shape[0]}
+        if not self.start.is_natural(self, n):
+            return np.round(np.clip(d, 0, 1) * 65535).astype("<u2").tobytes(), size
+        lo, hi = natural.SENT
+        v = (d + np.float32(self.start.of[n]["frames"][n - 1]["shift"]) - lo) / (hi - lo)
+        return np.round(np.clip(v, 0, 1) * 65535).astype("<u2").tobytes(), {**size, "X-Span": f"{lo},{hi}"}
 
     def density_crop(self, n: int, u0: float, v0: float, u1: float, v1: float, quiet: float = 0.0):
         """The balanced density at full size of a part of frame n, for the page's close views: (u0, v0) to
@@ -1465,7 +1506,7 @@ class Scan(Exports):
         d = develop.density(picture, self.numbers_of(n), n)
         if quiet:
             top = a1 - p1 if self.mirror else p0 - a0
-            d = chroma.density(d, quiet, pitch, self.numbers_of(n)["exposure"], *self.stats[n])[top : top + r1 - r0, c0 - b0 : c0 - b0 + c1 - c0]
+            d = self._quieted(n, d, quiet, pitch)[top : top + r1 - r0, c0 - b0 : c0 - b0 + c1 - c0]
         return d, (c0 / cols, r0 / rows, c1 / cols, r1 / rows)
 
     def settings(self, n: int) -> dict:
@@ -1489,8 +1530,14 @@ class Scan(Exports):
                 self._gains_key = (self.gains, zlib.crc32(np.ascontiguousarray(self.gains).tobytes()))
             gains = self._gains_key[1]
         what = [develop.code(), n, bool(self.mirror), [int(v) for v in self.windows[n - 1]], self.dpi, self.width, self.numbers_of(n),
-                {k: v for k, v in s.items() if k not in ("patch", colournoise.KEY)}, raw, gains]
+                self.read_by(n, s), raw, gains]
         return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
+
+    def read_by(self, n: int, s: dict) -> dict:
+        """Of the settings `s` those that make the developed frame `n`: not the place looked at, not the colour noise (frame_key), and Auto neutral
+        with the Natural develop alone. So what was kept before there was such a setting is still right."""
+        out = ("patch", colournoise.KEY) if self.start.is_natural(self, n) else ("patch", colournoise.KEY, "auto_neutral")
+        return {k: v for k, v in s.items() if k not in out}
 
     def put_settings(self, n: int, settings: dict) -> dict:
         s = chain.clean(settings)
@@ -1505,10 +1552,9 @@ class Scan(Exports):
     def render(self, n: int, d: np.ndarray, settings: dict | None = None, space: str = "srgb") -> np.ndarray:
         """The picture burned for an output: "srgb" (previews, thumbnails), "p3" (Display P3, what a P3 canvas
         shows), "p3proof" (the sRGB burn re-expressed in P3: what the sRGB file looks like on a P3 canvas)."""
-        black, white, pivot = self.stats[n]
-        look, exposure = self.look(self.settings(n) if settings is None else chain.clean(settings)), self.numbers_of(n)["exposure"]
+        look = self.look(self.settings(n) if settings is None else chain.clean(settings))
         burn = {"srgb": colour.to_srgb, "p3": colour.to_display_p3, "p3proof": colour.srgb_proof_in_p3}[space]
-        return by_parts(lambda d: burn(chain.render_wide(d, look, exposure, black, white, pivot)))(d)
+        return by_parts(lambda d: burn(self._wide(n, d, look)))(d)
 
     def grain_level(self, n: int, settings: dict) -> dict:
         """The grain level of frame n by tone (detail.measure_grain), measured on the centre of the

@@ -10,10 +10,11 @@ Three steps, each a function:
   density of the clear film, the grey line of the film, and how far the greys in the pictures lie off that line in the shadows, the
   middle and the lights, the contrast such a film needs, and the frames of another colour that did not count for the greys;
 - `measure_frame(picture, roll)`: {"shift", "slope"}, the exposure and the contrast of one frame;
-- `render(picture, roll, frame, settings)`: extended sRGB-encoded values as chain.render_wide gives them, for colour.to_srgb and
-  the others (which hold `colour.compress`).
-Everything measured is plain numbers for json. `render` works on each pixel alone, with the constants below and no table, so that the shader can
-do the same steps (`densities` to `picture_of`, in that order). Densities are decimal logarithms; "green's measure" is the density of green
+- `on_film(picture, roll)`, the density the editor keeps of a frame, and `print_of(density, roll, frame, settings)`: extended sRGB-encoded
+  values as chain.render_wide gives them, for colour.to_srgb and the others (which hold `colour.compress`). develop.density and
+  develop.render_wide call these two for numbers that say {"pipeline": "natural"} (`numbers_of`); `render` is both in one.
+Everything measured is plain numbers for json. All after `on_film` works on each pixel alone, with the constants below and no table but the
+curves of the person, and the shader (app/static/gl.js) does the same steps in the same order. Densities are decimal logarithms; "green's measure" is the density of green
 that a grey place would have."""
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ D_MIN, D_MAX = 0.06, 2.30       # the white and the black of the paper
 SHOULDER, TOE = 2.8, 6.0        # how sharply the line turns into them (higher: a harder corner)
 SEPARATION = 1.12  # the three print densities spread from their middle by this
 SATURATION = 1.0   # of Oklab, at the setting chain.SATURATION
-AUTO_NEUTRAL = 0.5
+AUTO_NEUTRAL = 0.5  # what a frame is placed with, whatever the slider says: so that the slider moves the colours and not the brightness
 CLICK = 0.5        # density of the film for 100 of a filter or of the brightness, at the slope 1: a click is then about as much as in Classic
 
 # ---- what is measured ----
@@ -185,6 +186,30 @@ def measure_roll(pictures, base=None) -> dict:
             "left_out": [i for i in range(len(things)) if i not in kept]}
 
 
+SENT = (-2.5, 2.5)  # what the page gets of a density with the shift of its frame added; the paper is black or white long before either end
+
+
+def for_page() -> dict:
+    """The constants of the print for the shader (gl.js, `natural`); the matrices row by row."""
+    return {"slope": SLOPE / chain.CONTRAST, "middle": MIDDLE, "ends": [D_MIN, D_MAX], "soft": [SHOULDER, TOE], "separation": SEPARATION, "saturation": SATURATION / chain.SATURATION,
+            "click": CLICK / 100.0, "lms": _LMS.ravel().tolist(), "lab": _LAB.ravel().tolist(), "lms_back": _LMS_BACK.ravel().tolist(), "lab_back": _LAB_BACK.ravel().tolist()}
+
+
+def numbers_of(roll: dict) -> dict:
+    """What of `measure_roll` a frame is developed with, as develop.density and render_wide take it once "frames" is there."""
+    return {"pipeline": "natural", **{k: roll[k] for k in ("base", "line", "cast", "slope")}}
+
+
+def axis(roll: dict, green: np.ndarray, strength: float) -> dict:
+    """{"red", "blue"}: the densities of the film that come out grey at each density of `green`, for a plot."""
+    out = {}
+    for c, name in ((0, "red"), (2, "blue")):
+        x = np.linspace(-0.2, 3.0 * float(np.max(green)) + 1.0, 4000)
+        there = neutral(on_line(np.stack([x] * 3, axis=-1), roll["line"]), roll["cast"], strength)[:, c]
+        out[name] = np.interp(green, there, x)
+    return out
+
+
 # where a frame is put: exposure (green's measure times the contrast of the frame) counted from the print density MIDDLE
 LIGHTS = 0.56      # the lights of a frame (its 98th percentile) come to this at most: about L* 90 ...
 LIGHTS_LOW = 0.36  # ... and to this at least, by LIFT of what they lack
@@ -230,16 +255,20 @@ def measure_frame(picture: np.ndarray, roll: dict, strength: float = AUTO_NEUTRA
     return {"shift": float(shift), "slope": slope}
 
 
-# ---- one pixel: the steps of the shader ----
-def densities(picture: np.ndarray, roll: dict, frame: dict, settings: dict, strength: float = AUTO_NEUTRAL) -> np.ndarray:
-    """Samples -> the exposure of the three layers of the print: the film's density in green's measure, the neutral axis taken off, then
+# ---- one pixel: the steps of the shader, from `print_of` on ----
+def on_film(picture: np.ndarray, roll: dict) -> np.ndarray:
+    """Samples -> the density of the film above its clear place, in green's measure (float32, -0.1 to about 3)."""
+    return on_line(np.maximum(np.log10(_base(roll)) - _log(picture), -0.05), roll["line"]).astype(np.float32)
+
+
+def exposed(g: np.ndarray, roll: dict, frame: dict, settings: dict) -> np.ndarray:
+    """`on_film` -> the exposure of the three layers of the print: the neutral axis taken off by the setting "auto_neutral", then
     the frame's place, the filters and the brightness added. The axis comes before the filters: it was measured on the film, and a filter
     must not move the tones it is read at. What the person sets is counted on the print, not on the film: divided by the frame's slope, so
     that a click does the same to a thin film as to another. More of a filter takes its colour out of the picture (chain.render), the brightness kept."""
-    d = np.maximum(np.log10(_base(roll)) - _log(picture), -0.05)
     unit = CLICK / 100.0 / frame["slope"]
     pack = np.asarray(settings["cmy"], dtype=np.float32) * np.float32(unit)
-    return (neutral(on_line(d, roll["line"]), roll["cast"], strength)
+    return (neutral(g, roll["cast"], settings["auto_neutral"] / 100.0)
             + (pack - float(pack @ LUMA)) + np.float32(frame["shift"] + settings["brightness"] * unit)).astype(np.float32)
 
 
@@ -276,15 +305,24 @@ def saturate(x: np.ndarray, amount: float) -> np.ndarray:
     return ((lab @ _LAB_BACK.T) ** 3) @ _LMS_BACK.T
 
 
-def picture_of(e: np.ndarray, frame: dict, settings: dict) -> np.ndarray:
-    """Exposure of the print -> extended sRGB-encoded values."""
+def printed(e: np.ndarray, frame: dict, settings: dict) -> np.ndarray:
+    """Exposure of the print -> its linear light."""
     p = curve(e, SLOPE * frame["slope"] * settings["contrast"] / chain.CONTRAST)
     middle = (p @ LUMA)[..., None]
-    p = middle + np.float32(SEPARATION) * (p - middle)
-    return chain.srgb_encode(saturate(light(p), SATURATION * settings["saturation"] / chain.SATURATION))
+    return light(middle + np.float32(SEPARATION) * (p - middle))
 
 
-def render(picture: np.ndarray, roll: dict, frame: dict, settings: dict | None = None, strength: float = AUTO_NEUTRAL) -> np.ndarray:
-    """Samples of a frame -> extended sRGB-encoded values (float32), to be burned by colour.to_srgb and the like."""
+def picture_of(e: np.ndarray, frame: dict, settings: dict) -> np.ndarray:
+    """Exposure of the print -> extended sRGB-encoded values."""
+    return chain.srgb_encode(saturate(printed(e, frame, settings), SATURATION * settings["saturation"] / chain.SATURATION))
+
+
+def print_of(g: np.ndarray, roll: dict, frame: dict, settings: dict | None = None) -> np.ndarray:
+    """`on_film` -> extended sRGB-encoded values (float32), to be burned by colour.to_srgb and the like."""
     s = settings if isinstance(settings, chain.Clean) else chain.clean(settings)
-    return picture_of(densities(picture, roll, frame, s, strength), frame, s)
+    return chain.toned(picture_of(exposed(np.asarray(g, dtype=np.float32), roll, frame, s), frame, s), s)
+
+
+def render(picture: np.ndarray, roll: dict, frame: dict, settings: dict | None = None) -> np.ndarray:
+    """Samples of a frame -> the same."""
+    return print_of(on_film(picture, roll), roll, frame, settings)

@@ -1,0 +1,340 @@
+"""Natural beside Classic (app/rollstart.py, app/openscan.py): a strip goes from one to the other and back and nothing set in either is lost, the
+page and the export show the same, and a strip nobody has put on Natural is what it was. Local addition (Film-scanner, 2026-12-26), not upstream."""
+
+import json
+import unittest
+from unittest import mock
+
+import numpy as np
+
+import test_roll_start as bed  # it sets the path to app/
+import newscan
+import rolls
+import rollstart
+import server
+import sheets
+import strips
+from optiscan.picture import chain, chroma, colour, natural
+
+A, B, C = bed.A, bed.B, bed.C
+CLASSIC, NATURAL, OWN = rollstart.CLASSIC, rollstart.NATURAL, rollstart.OWN
+
+
+def start(key, twin=True):
+    """The start of a roll, with one for Natural measured from the same frames."""
+    out = bed.start(key)
+    if twin:
+        numbers = {"pipeline": "natural", "base": [40000.0, 20000.0, 16000.0], "line": [0.86, 0.03, 1.19, 0.0], "cast": None, "slope": 1.0}
+        out["twin"] = {"key": f"N{key}", "method": NATURAL, "version": natural.VERSION, "numbers": numbers}
+    return out
+
+
+class Files(bed.Files):
+    """Strips that are not open."""
+
+    def turn(self, name, to):
+        return rollstart.turn(self.scans, [self.scans / name], to, self.now())
+
+    def state(self, name):
+        """Per frame: its start, its filters, brightness and contrast."""
+        kept = json.loads((self.scans / name / "edit.json").read_text())["frames"]
+        s = [chain.clean(kept.get(str(n))) for n in (1, 2, 3, 4)]
+        return [(key, *(x[k] for k in ("cmy", "brightness", "contrast", "saturation"))) for key, x in zip(self.labels(name), s)]
+
+    def set(self, name, n, **values):
+        path = self.scans / name / "edit.json"
+        frames = json.loads(path.read_text())["frames"]
+        frames[str(n)] = dict(chain.clean({**frames.get(str(n), {}), **values}))
+        self.edit(name, frames)
+
+    def give(self, key, every=False, to=CLASSIC):
+        rollstart.give(self.scans, self.now(), rollstart._facing(start(key), to), every, "measure")
+
+    def test_there_and_back_with_every_filter(self):
+        self.set("a", 1, brightness=7, contrast=2.2, saturation=1.3)
+        classic = self.state("a")
+        self.assertTrue(self.turn("a", NATURAL))
+        fresh = [([0, 0, 0], 0, chain.CONTRAST)] * 4
+        self.assertEqual([(s[1], s[2], s[3]) for s in self.state("a")], fresh)
+        self.assertEqual(self.labels("a"), [OWN] * 4)
+        self.assertEqual(self.state("a")[0][4], 1.3)  # the saturation belongs to both
+        self.set("a", 1, cmy=[0, 5, 0], brightness=-4)
+        self.set("a", 4, contrast=1.4)
+        there = self.state("a")
+        self.assertFalse(self.turn("a", NATURAL))
+        for _ in range(2):
+            self.turn("a", CLASSIC)
+            self.assertEqual(self.state("a"), classic)
+            self.turn("a", NATURAL)
+            self.assertEqual(self.state("a"), there)
+
+    def test_frames_on_the_start_of_the_roll_go_to_its_twin(self):
+        self.give("K1")
+        classic = self.state("a")
+        self.assertEqual(self.labels("a"), ["", "K1", "", "K1"])
+        self.turn("a", NATURAL)
+        self.assertEqual(self.labels("a"), [OWN, "NK1", OWN, "NK1"])
+        self.turn("a", CLASSIC)
+        self.assertEqual(self.state("a"), classic)
+        self.assertEqual(self.labels("b"), ["K1"] * 4)  # the other strip is not touched
+
+    def test_a_start_from_before_there_were_two_comes_back_too(self):
+        rollstart.give(self.scans, self.now(), start("K0", twin=False), True, "measure")
+        rollstart.give(self.scans, self.now(), start("K1"), False, "measure")
+        self.set("a", 2, cmy=[0, 0, 8])
+        rollstart.use(self.scans, self.now(), "a", 2)
+        self.set("a", 2, cmy=[0, 0, 9])
+        before = self.state("a")
+        self.turn("a", NATURAL)
+        self.turn("a", CLASSIC)
+        self.assertEqual(self.state("a"), before)
+
+    def test_the_whole_roll_and_strips_that_come_later(self):
+        self.give("K1", every=True)
+        rollstart.turn(self.scans, rollstart._folders(self.scans, self.now()), NATURAL, self.now(), every=True)
+        self.assertEqual((self.labels("a"), self.labels("b")), (["NK1"] * 4, ["NK1"] * 4))
+        self.assertEqual((self.now()["start"]["key"], self.now()["start"]["twin"]["key"]), ("NK1", "K1"))
+        said = rollstart.about(self.scans, self.now())
+        self.assertEqual({s["develop"] for s in said["strips"].values()}, {NATURAL})
+        self.assertEqual([s["other"] for s in said["strips"].values()], [[], []])
+        rolls.move(self.scans, ["c"], self.roll)
+        self.assertEqual(self.labels("c"), ["NK1"] * 4)
+
+    def test_measured_and_roll_keep_the_develop(self):
+        self.give("K1", every=True)
+        self.turn("a", NATURAL)
+        self.set("a", 1, cmy=[0, 3, 0])
+        rollstart.leave(self.scans / "a")
+        self.assertEqual((self.labels("a"), self.cmy("a", 1)), ([OWN] * 4, [0, 0, 0]))
+        self.assertFalse(rollstart.leave(self.scans / "a"))
+        rollstart.use(self.scans, self.now(), "a")
+        self.assertEqual((self.labels("a"), self.cmy("a", 1)), (["NK1"] * 4, [0, 3, 0]))
+
+    def test_the_undo_of_the_roll_still_works_after_a_turn(self):
+        self.give("K1", every=True)
+        self.give("K2", every=True)
+        self.turn("a", NATURAL)
+        self.set("a", 3, brightness=5)
+        rollstart.undo(self.scans, self.now())
+        self.assertEqual(self.labels("a"), ["NK1", "NK1", "NK2", "NK1"])  # frame 3 was corrected since
+        self.assertEqual(self.labels("b"), ["K1"] * 4)
+        self.turn("a", CLASSIC)
+        self.assertEqual(self.labels("a"), ["K1", "K1", "K2", "K1"])
+
+    def test_random_turns_and_corrections_keep_each_develop_to_itself(self):
+        rng = np.random.default_rng(5)
+        self.edit("a", {})
+        self.give("K1", every=True)
+        kept, at = {CLASSIC: {}, NATURAL: {}}, CLASSIC
+        for step in range(60):
+            if rng.integers(0, 2):
+                n = int(rng.integers(1, 5))
+                kept[at][n] = ([0.0, float(rng.integers(1, 9)), 0.0], float(rng.integers(-9, 9)), 1.0 + float(rng.integers(0, 9)) / 10)
+                self.set("a", n, cmy=kept[at][n][0], brightness=kept[at][n][1], contrast=kept[at][n][2])
+            if rng.integers(0, 2):
+                at = NATURAL if at == CLASSIC else CLASSIC
+                self.turn("a", at)
+            self.assertEqual([s[1:4] for s in self.state("a")], [kept[at].get(n, ([0, 0, 0], 0, chain.CONTRAST)) for n in (1, 2, 3, 4)], step)
+
+    def test_the_frames_keep_theirs_in_another_cut(self):
+        self.set("a", 1, brightness=7)
+        self.turn("a", NATURAL)
+        doc = rollstart.renumbered(rollstart.read(self.scans / "a"), {1: 2, 2: 3, 3: 4})
+        self.assertEqual(doc["tone"][CLASSIC]["2"]["brightness"], 7)
+        self.assertEqual(doc["left"]["to"], {"roll": OWN, "stay": {}})
+
+    def test_a_stop_between_the_two_files_loses_nothing(self):
+        self.set("a", 1, brightness=7)
+        before = self.state("a")
+        with mock.patch.object(rollstart, "_set", side_effect=OSError("the power went")), self.assertRaises(OSError):
+            self.turn("a", NATURAL)
+        rollstart.mend(self.scans / "a")
+        self.assertEqual((self.labels("a"), self.state("a")[0][2]), ([OWN] * 4, 0))
+        self.turn("a", CLASSIC)
+        self.assertEqual(self.state("a"), before)
+
+    def test_filters_put_by_as_the_program_wrote_them_before(self):
+        rollstart._set(self.scans / "a", {}, {"1": [0, 5, 0]})
+        self.assertEqual(self.cmy("a", 1), [0, 5, 0])
+
+
+# the tests of the class it is made of are run in their own file
+for _name in [n for n in dir(bed.Files) if n.startswith("test_") and n not in Files.__dict__]:
+    setattr(Files, _name, None)
+
+
+class Shown(bed.Shown):
+    """Two strips open in the server."""
+
+    def turn(self, name, to, **more):
+        self.ready(name)
+        code, said = self.ask("POST", f"/api/develop?scan={name}", {"develop": to, **more})
+        self.assertEqual(code, 200, said)
+        self.ready(name)
+        return said["anew"]
+
+    def test_there_and_back_and_nothing_of_it_in_a_strip_nobody_turned(self):
+        plain = {name: self.pictures(name) for name in (A, B)}
+        self.assertFalse(self.turn(A, CLASSIC))
+        self.assertIsNone(self.kept(A, rollstart.FILE))
+        self.assertTrue(self.turn(A, NATURAL))
+        info, scan = self.ready(A), self.held(A)
+        self.assertTrue(all(set(f["natural"]) == {"shift", "slope", "cast"} for f in info["frames"]))
+        self.assertEqual(info["start"]["on"], "")  # its own: Measured
+        there = self.pictures(A)
+        self.assertTrue(all(x[0] != y[0] and x[5] != y[5] and x[6] != y[6] for x, y in zip(there, plain[A])))
+        self.assertEqual(self.pictures(B), plain[B])
+        self.assertIsNone(self.kept(B, rollstart.FILE))
+        # closed, opened again, and with nothing in the cache: the same
+        for clean in (False, True):
+            server.Handler.scan, server.Handler.desk = None, bed.desk.Desk(lambda: server.Handler.scan)
+            scan.kept.wait(20)
+            if clean:
+                bed.shutil.rmtree(self.scans / A / "app-cache")
+            self.bring(A)
+            again, was = self.pictures(A), {n: scan.level(n, 2) for n in scan.density}
+            # smaller pictures of a pass just read may be off by the last bit of a float32 (the order of the sum); everything else is the same
+            self.assertEqual([p[1:] for p in again], [p[1:] for p in there], clean)
+            for n, d in was.items():
+                np.testing.assert_allclose(self.held(A).level(n, 2), d, rtol=0, atol=5e-7)
+            scan = self.held(A)
+        self.bring(B)
+        for to in (CLASSIC, NATURAL, CLASSIC):
+            self.assertTrue(self.turn(A, to))
+            self.assertEqual(strips.picture(self.scans.resolve() / A), self.held(A).strip_path())  # what the list of the Rolls page shows
+        self.assertEqual(self.pictures(A), plain[A])
+
+    def test_the_page_gets_what_the_export_writes(self):
+        self.turn(A, NATURAL)
+        scan = self.held(A)
+        numbers, info = scan.numbers_of(1), self.ready(A)["frames"][0]
+        body, said = scan.packed(1, scan.density[1])
+        lo, hi = (float(v) for v in said["X-Span"].split(","))
+        page = lo + np.frombuffer(body, "<u2").reshape(scan.density[1].shape) / 65535 * (hi - lo) - info["natural"]["shift"]
+        np.testing.assert_allclose(page, scan.density[1], rtol=0, atol=6e-5)
+        s = chain.clean({"cmy": [0, 6, 0], "brightness": 5, "auto_neutral": 80})
+        np.testing.assert_array_equal(scan.render(1, scan.density[1], s), colour.to_srgb(natural.print_of(scan.density[1], numbers, numbers["frames"][0], s)))
+        code, pixel = self.ask("GET", f"/api/frame/1/pixel?x=10.5&y=10.5&level=0&scan={A}&settings={json.dumps({'auto_neutral': 0}).replace(' ', '').replace('{', '%7B').replace('}', '%7D').replace(chr(34), '%22')}")
+        self.assertEqual(code, 200)
+        self.assertEqual(pixel["rgb"], chain.to_bytes(scan.render(1, scan.density[1][10:11, 10:11], {"auto_neutral": 0}))[0, 0].tolist())
+
+    def test_keys_know_of_auto_neutral_with_natural_alone(self):
+        for to, same in ((CLASSIC, True), (NATURAL, False)):
+            self.turn(A, to)
+            scan = self.held(A)
+            s = scan.look(scan.settings(1))
+            key, sheet = scan.frame_key(1, s), sheets.key_of(scan, 1)
+            scan.edits["1"] = {**s, "auto_neutral": 10.0}
+            self.assertEqual((scan.frame_key(1, {**s, "auto_neutral": 10.0}) == key, sheets.key_of(scan, 1) == sheet), (same, same))
+            del scan.edits["1"]
+
+    def test_a_black_and_white_film_and_a_slide_take_neither(self):
+        plain = self.pictures(A)
+        self.turn(A, NATURAL)
+        there = self.pictures(A)
+        for film in ("bw", "positive"):
+            self.assertEqual(self.ask("POST", f"/api/film?scan={A}", {"film": film})[1]["anew"], True)
+            info = self.ready(A)
+            self.assertFalse(any("natural" in f for f in info["frames"]))
+            self.assertEqual(self.ask("POST", f"/api/develop?scan={A}", {"develop": NATURAL})[0], 400)
+            if film == "bw":
+                self.assertEqual([p[0] for p in self.pictures(A)], [p[0] for p in plain])
+            self.ask("POST", f"/api/film?scan={A}", {"film": "colour"})
+            self.assertEqual(self.pictures(A), there)
+
+    def test_a_roll_measured_for_natural_and_the_plots(self):
+        self.addCleanup(rollstart.samples.done)
+        line = self.post("/line", frames=self.frames(), method=NATURAL)
+        self.assertEqual((len(line["green"]), len(line["red"]), len(line["plain"]["blue"])), (33, 33, 33))
+        for a in line["anchors"]:
+            self.assertGreater(a["sure"], 0)
+        said = self.post(frames=self.frames(), method=NATURAL)
+        self.assertEqual((said["start"]["called"], {s["develop"] for s in said["strips"].values()}), ("Natural", {NATURAL}))
+        doc = json.loads((self.scans / "rolls" / f"{self.roll}.json").read_text())["start"]
+        self.assertEqual((doc["method"], doc["twin"]["method"]), (NATURAL, "measured"))
+        self.assertEqual(self.ready(A)["start"]["on"], doc["key"])
+        self.turn(A, CLASSIC)
+        self.assertEqual(self.ready(A)["start"]["on"], doc["twin"]["key"])
+        self.assertTrue(self.turn(A, CLASSIC, roll=True))  # the other strip
+        self.assertEqual(self.ready(B)["start"]["on"], doc["twin"]["key"])
+
+    def test_a_roll_from_before_is_measured_once_more(self):
+        with mock.patch.object(rollstart, "measure", side_effect=lambda *a, twin=False, **k: MEASURE(*a, **k)):
+            self.post(frames=self.frames())
+        self.assertNotIn("twin", json.loads((self.scans / "rolls" / f"{self.roll}.json").read_text())["start"])
+        self.turn(A, NATURAL)
+        self.assertTrue(self.ready(A)["start"]["on"])
+        self.assertIn("twin", json.loads((self.scans / "rolls" / f"{self.roll}.json").read_text())["start"])
+
+    def test_a_roll_natural_cannot_measure_still_has_its_start(self):
+        no = mock.Mock(side_effect=ValueError("no picture"))
+        with mock.patch.object(natural, "measure_roll", no), mock.patch.dict(rollstart.METHODS, {NATURAL: rollstart.METHODS[NATURAL]._replace(measure=no)}):
+            said = self.post(frames=self.frames())
+            self.assertEqual(said["start"]["called"], "Measured")
+            self.turn(A, NATURAL)
+            self.assertFalse(any("natural" in f for f in self.ready(A)["frames"]))  # not measured: it is shown as Classic
+        server.Handler.scan, server.Handler.desk = None, bed.desk.Desk(lambda: server.Handler.scan)
+        self.assertTrue(all("natural" in f for f in self.bring(A)["frames"]))  # asked again when it is opened the next time
+
+    def test_another_cut_measures_the_strip_anew(self):
+        self.turn(A, NATURAL)
+        before = self.kept(A, rollstart.FILE)["starts"][OWN]
+        windows = self.ask("GET", f"/api/cut?scan={A}")[1]["windows"]
+        self.assertEqual(self.ask("POST", f"/api/cut?scan={A}", {"windows": windows[:2]})[0], 200)
+        info = self.ready(A)
+        self.assertEqual((len(info["frames"]), all("natural" in f for f in info["frames"])), (2, True))
+        self.assertNotEqual(self.kept(A, rollstart.FILE)["starts"][OWN]["of"], before["of"])
+
+    def test_what_a_new_scan_starts_with_is_one_constant(self):
+        self.assertEqual(rollstart.NEW_DEVELOP, CLASSIC)
+        self.assertNotIn("develop", newscan.said())
+        with mock.patch.object(rollstart, "NEW_DEVELOP", NATURAL):
+            new = newscan.said()
+            self.assertEqual(new["develop"], NATURAL)
+            self.assertNotIn("develop", newscan.said(self.scans / A))  # frames added to a scan of before
+        self.make(C)
+        path = self.scans / C / "scan.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **new}))
+        info = self.bring(C)
+        self.assertTrue(all("natural" in f for f in info["frames"]))
+        self.assertEqual(newscan.said(self.scans / C)["develop"], NATURAL)
+
+
+for _name in [n for n in dir(bed.Shown) if n.startswith("test_") and n not in Shown.__dict__]:
+    setattr(Shown, _name, None)
+MEASURE = rollstart.measure
+
+
+class Plot(unittest.TestCase):
+    def test_the_frames_left_out_are_named_and_the_points_lie_on_the_line(self):
+        head = {"base": [40000.0, 20000.0, 16000.0], "line": [0.86, 0.03, 1.19, 0.0], "cast": {"red": [0.01, 0.03, 0.0], "blue": [-0.02, 0.05, 0.0], "from": 0.2, "to": 0.9}, "left_out": [1],
+                "anchors": [{"green": g, "red": 0.01 + 0.03 * g, "blue": -0.02 + 0.05 * g, "sure": 0.9} for g in (0.2, 0.5, 0.9)]}
+        said = rollstart.grey_line(head, [["a", 1], ["a", 2], ["b", 1]])
+        self.assertEqual(said["left_out"], [["a", 2]])
+        for a in said["anchors"]:
+            for name in ("red", "blue"):
+                self.assertAlmostEqual(a[name], float(np.interp(a["green"], said["green"], said[name])), delta=0.02)
+
+
+class Noise(unittest.TestCase):
+    def test_the_density_for_the_page_shows_what_the_file_has(self):
+        """As tests/test_colour_noise.py has it for Classic."""
+        from test_colour_noise import lab, words
+        rng = np.random.default_rng(4)
+        g = np.empty((180, 240, 3), np.float32)
+        g[:] = np.linspace(0.1, 1.0, 240)[None, :, None] + np.array([0.02, 0.0, -0.03])
+        g[60:120, 100:160] += np.array([0.10, -0.04, -0.06], np.float32)
+        g += rng.normal(0, 0.02, g.shape).astype(np.float32)
+        roll = {"cast": {"red": [0.01, 0.03, 0.0], "blue": [-0.02, 0.05, 0.0], "from": 0.0, "to": 1.0}}
+        far = lambda p, q: float(np.sqrt(sum(np.square(x - y) for x, y in zip(lab(p), lab(q)))).mean())  # noqa: E731
+        for frame in ({"shift": -0.5, "slope": 1.0}, {"shift": -0.5, "slope": 1.8}):
+            for s in ({}, {"contrast": 1.4, "brightness": -10, "cmy": [0, 8, 4], "auto_neutral": 0}):
+                shown = lambda v: words(colour.to_srgb(natural.print_of(v, roll, frame, s)))  # noqa: B023,E731
+                plain, page = shown(g), shown(chroma.film(g, 60, 3600, roll, frame))
+                file = chroma.smooth(plain.copy(), 60, 3600)
+                self.assertLess(far(page, file), 0.3 * far(plain, file))
+        self.assertIs(chroma.film(g, 0, 3600, roll, frame), g)
+
+
+if __name__ == "__main__":
+    unittest.main()
