@@ -8,4 +8,8 @@ SAME = {
     # stamp before is the one kept through the quicker ways of threads.by_parts, negative.binned and develop.sampled of the same day, whose
     # numbers, small pictures, crops, whole frames and JPEG, TIFF and DNG files of four strips were the same bit for bit; tests/test_parts.py
     "8cd0bac3338e": "637f10b13f01",
+    # 2026-12-26, upstream's 0.3.1 merged (develop.save_jpeg writes a file Pillow has no room for once more, threads.in_order takes fewer
+    # blocks while memory is short): 20 frames of four strips, half of them as if memory were short, and their JPEG files the same bit for
+    # bit but for the time in the colour profile
+    "1d07d11bd9cd": "637f10b13f01",
 }

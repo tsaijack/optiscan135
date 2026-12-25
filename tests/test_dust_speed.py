@@ -78,7 +78,8 @@ class Pieces(unittest.TestCase):
             film[y - 2:y + 3, x - 2:x + 3] *= 0.3
             marks.append({"kind": "dust", "r": 5, "points": [[x, y]]})
         marks.append({"kind": "scratch", "r": 3, "points": [[100, 200], [330, 230]]})  # longer than a piece is wide
-        with mock.patch.object(dust, "SIDE", 128), mock.patch.object(dust, "INNER", 16):
+        with mock.patch.object(dust, "SIDE", 128), mock.patch.object(dust, "INNER", 16), mock.patch.object(dust, "EVEN", 0), \
+                mock.patch.object(dust, "TOGETHER", 1):  # every place to the fill, in a piece of its own, as it was
             was, now, steps, said, parts = film.copy(), film.copy(), [], [], []
             mask_was = repair_as_it_was(was, marks, smooth, 7, lambda done, total: steps.append((done, total)))
             mask = dust.repair_picture(now, marks, smooth, 7, lambda done, total: said.append((done, total)),
@@ -339,8 +340,8 @@ class Page(unittest.TestCase):
         self.assertIn("frameSize = info.sizes?.[n] || null", o)
         # asked for at once, waited for last: nothing is drawn later because of it, and the marks do not wait for it
         self.assertLess(o.index("thumb.jpg?v=${key}${q}"), o.index("const full = load(API + 'frame/' + n + '.jpg?v=' + key)"))
-        self.assertLess(o.index("const full = load("), o.index("await get('marks/' + n)"))
-        self.assertLess(o.index("await get('marks/' + n)"), o.index("const img = await full; if (turn != opening) return;"))
+        self.assertLess(o.index("const full = load("), o.index("get('marks/' + n)"))
+        self.assertLess(o.index("get('marks/' + n)"), o.index("const img = await full; if (turn != opening) return;"))
         self.assertIn("picture = img; rough = null; place();", o)
         self.assertNotIn("fit()", o)  # the full picture comes into the view the quick one was looked at in
         self.assertIn("function place() { if (placed) { draw(); return; }", self.page)

@@ -2,7 +2,7 @@
 
     python3 app/server.py [<scan dir>] [--mirror] [--port 8135] [--simulate PASS_RAW]
 
-Serves 127.0.0.1 only. Scans live in scanner.SCANS (~/Documents/OptiScan, or OPTISCAN_SCANS, or --scans). Needs numpy and Pillow (the system python3 has them).
+Serves 127.0.0.1 only. Scans live in scanner.SCANS (the application: ~/OptiScan, or OPTISCAN_SCANS, or --scans). Needs numpy and Pillow (the system python3 has them).
 Serves the scan open (app/openscan.py): its frames as balanced densities for the
 WebGL page in app/static, and full-size frames written on request (POST
 /api/export; GET says how far a running one is; app/exports.py), with the dust
@@ -32,7 +32,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from optiscan import atomic, frames, models  # noqa: E402
-from optiscan.picture import chain, defects, infrared  # noqa: E402
+from optiscan.picture import chain, defects, infrared, threads  # noqa: E402
 import desk  # noqa: E402  (app/desk.py)
 import desktop  # noqa: E402  (app/desktop.py)
 import dust  # noqa: E402  (app/dust.py)
@@ -40,6 +40,7 @@ import finish  # noqa: E402  (app/finish.py)
 import framelist  # noqa: E402  (app/framelist.py)
 import handover  # noqa: E402  (app/handover.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
+import memory  # noqa: E402  (app/memory.py)
 import rollfolder  # noqa: E402  (app/rollfolder.py)
 import rolls  # noqa: E402  (app/rolls.py)
 import rollstart  # noqa: E402  (app/rollstart.py)
@@ -92,6 +93,21 @@ def qfloat(query: dict, key: str, default: float | None) -> float:
 SETTINGS_FILE: Path | None = None  # where the scans folder the person chose is kept (the Mac app sets it); None: not kept
 DEFAULT_SCANS: Path | None = None  # the scans folder when none was chosen (the Mac app's), for "Default"
 PREFS_LIMIT = 65536
+
+
+def carry_choices(old: Path, new: Path) -> list:
+    """The page's choices and the scanner's calibration copied from one scans folder to another that has none of its own.
+    Returns the names that could not be copied."""
+    missed = []
+    for name in (scanner.PREFS_FILE, scanner.CALIBRATION_FILE):
+        if (old / name).is_file() and not (new / name).exists():
+            tmp = new / (name + ".tmp")
+            try:
+                shutil.copy2(old / name, tmp)
+                tmp.replace(new / name)
+            except OSError:
+                missed.append(name)
+    return missed
 
 
 LOOKS = ("mac", "contrast")  # app/static/look.css
@@ -152,6 +168,7 @@ class Handler(BaseHTTPRequestHandler):
     scan: Scan | None = None  # the one opened last; of a handler, while it answers: the one the request is about (route)
     station: scanner.Station
     mirror = False  # the default for an opened scan that has no scan.json
+    earlier = None  # the folder of the scan open when it was chosen among those made before (Path, resolved)
     early = None    # the scan of a pass whose lines are all in, made while the holder is on its way back (lines_in)
     handed = None   # (key, Scan) opened for GET /api/scanner/negative (app/handover.py), not shown by the page
     handed_lock = threading.Lock()
@@ -279,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
     def project(self, query: dict):
         if self.scan is None:
             return self.json({"error": "No scan is open."}, 404)
-        return self.json(project_info(self.scan.dir, scanner.SCANS))
+        return self.json(project_info(self.scan.dir, scanner.SCANS, Handler.earlier == self.scan.dir))
 
     def project_deleted(self, query: dict):
         scan = self.scan
@@ -317,8 +334,11 @@ class Handler(BaseHTTPRequestHandler):
         return self.json(infrared_offer(station.snapshot().get("model") if station else None, self.scan))
 
     def where_scans(self, query: dict):
-        return self.json({"path": folder_text(scanner.SCANS), "full": str(scanner.SCANS), "reveal": True, "manager": desktop.FILE_MANAGER,
-                          "problem": scan_list(scanner.SCANS)[1],
+        before = jsonfile.read(SETTINGS_FILE).get("scans_before") if SETTINGS_FILE and DEFAULT_SCANS else None
+        moved = isinstance(before, str) and before and scanner.SCANS.resolve() == DEFAULT_SCANS.resolve()
+        return self.json({"path": folder_text(scanner.SCANS), "full": str(scanner.SCANS), "reveal": True,
+                          "before": folder_text(Path(before)) if moved else None, "manager": desktop.FILE_MANAGER,
+                          "problem": scan_list(scanner.SCANS)[1], "cloud": desktop.cloud_of(scanner.SCANS),
                           "default": folder_text(DEFAULT_SCANS) if DEFAULT_SCANS else None, "kept": SETTINGS_FILE is not None})
 
     def link(self, query: dict):
@@ -755,15 +775,7 @@ class Handler(BaseHTTPRequestHandler):
         folder = folder.resolve()
         if station is not None and not station.set_scans(folder):  # a job began while the dialog was open
             return self.json(busy, 409)
-        missed = []
-        for name in (scanner.PREFS_FILE, scanner.CALIBRATION_FILE):  # the page's choices and the calibration go along
-            if (scanner.SCANS / name).is_file() and not (folder / name).exists():
-                tmp = folder / (name + ".tmp")
-                try:
-                    shutil.copy2(scanner.SCANS / name, tmp)
-                    tmp.replace(folder / name)
-                except OSError:
-                    missed.append(name)
+        missed = carry_choices(scanner.SCANS, folder)
         scanner.SCANS = folder
         kept = False
         if SETTINGS_FILE is not None:
@@ -956,6 +968,12 @@ class Handler(BaseHTTPRequestHandler):
         else:  # the person turned the film over in the page: the scan keeps it
             if jsonfile.read(d / "scan.json").get("mirror") != bool(mirror):
                 jsonfile.change(d / "scan.json", mirror=bool(mirror))
+        beside = body.get("beside") is True
+        if not beside:
+            if body.get("earlier"):  # chosen among the scans made before; it stays one when it is only turned over
+                Handler.earlier = d.resolve()
+            elif Handler.earlier != d.resolve():
+                Handler.earlier = None
         new = Scan(d.resolve(), bool(mirror))
         with Handler.desk.lock:
             early, kept = Handler.early, Handler.desk.of(new.dir)
@@ -973,7 +991,7 @@ class Handler(BaseHTTPRequestHandler):
                 scan = new
                 threading.Thread(target=scan.load, daemon=True).start()
             Handler.desk.look()
-            if body.get("beside") is not True:
+            if not beside:
                 Handler.scan = scan
             Handler.desk.hold(scan)
         return self.json({**scan.named(), "name": d.name, "path": str(d.resolve()), "mirror": bool(mirror)})
@@ -1031,6 +1049,7 @@ PROGRAM = {
     ("GET", "prefs"): lambda h, query: h.prefs("GET"),
     ("PUT", "prefs"): lambda h, query: h.prefs("PUT"),
     ("GET", "infrared"): Handler.infrared,
+    ("GET", "memory"): lambda h, query: h.json(memory_now()),
     ("GET", "scans"): lambda h, query: h.json(scan_list(scanner.SCANS)[0]),
     ("GET", "scans", "folder"): Handler.where_scans,
     ("POST", "scans", "folder"): lambda h, query: h.scans_folder(h.body()),
@@ -1055,6 +1074,39 @@ dust.open_still = lambda folder: Handler.desk.has(folder)  # the marks of every 
 rollstart.opened, rollstart.anew = (lambda folder: Handler.desk.of(folder.resolve())), (lambda scan: Handler.recut(scan))  # a strip whose start changed; local addition
 
 
+def memory_now() -> dict:
+    """For the slider in Settings: what the program takes, in bytes, and the bounds of its limit and the usual one, in GB."""
+    least, most, usual = memory.bounds()
+    return {"used": memory.used(), "least": least, "most": most, "usual": usual}
+
+
+def let_pictures_go(short: bool) -> bool:
+    """Short of memory: the pictures kept of the strips that are open (app/desk.py), the one asked for longest ago first, those at
+    work left alone; one strip a look, so that no more goes than has to. Local addition: upstream has one scan open."""
+    if not short:
+        return False
+    with Handler.desk.lock:
+        Handler.desk.look()
+        held = [scan for scan in Handler.desk.scans.values() if not desk.busy(scan)]
+    return any(scan.let_go() for scan in held)
+
+
+def let_model_go(short: bool) -> bool:
+    """The model of the dust repair (dust.let_lama_go), but not while the scanner works: a repair begun during the pass would load it
+    again, and that keeps the thread that takes the lines waiting (docs/several-strips.md). Local addition."""
+    station = getattr(Handler, "station", None)
+    return not (station is not None and station.at_work()) and dust.let_lama_go(short)
+
+
+def look_after_memory() -> None:
+    """The memory limit of the settings held (app/memory.py): the pictures kept of the open scans go first, then the model."""
+    keeper = memory.keeper
+    keeper.chosen = lambda: jsonfile.read(scanner.SCANS / scanner.PREFS_FILE).get("memory")
+    keeper.spares = [let_pictures_go, let_model_go]
+    threads.tight = lambda: keeper.short
+    keeper.start()
+
+
 class Server(ThreadingHTTPServer):
     request_queue_size = 128  # the page asks for ~30 modules at once; with the 5 of the standard library some were refused
 
@@ -1072,6 +1124,8 @@ def editor(station, port: int = 0) -> Server:
     desktop.full_speed()  # local addition
     station.note = support.note  # every message of the station into the log file
     Handler.station = station
+    look_after_memory()
+    desktop.no_nap()
     return Server(("127.0.0.1", port), Handler)
 
 

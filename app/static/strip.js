@@ -125,7 +125,7 @@
           await window.optiscanSave?.();  // one made while the last was sent
           if (to !== last) continue;
         }
-        const r = await openIt(to.id), now = await r.json();
+        const r = await openIt(to.id, { earlier: true }), now = await r.json();  // closing the app does not ask whether to delete it
         if (to !== last) continue;  // open in the program and not shown
         if (!r.ok) return no(`Strip ${to.id}: ${now.error || "it could not be opened"}`);
         if (to.aside && mine && !scanned(mine)) write("scanner", mine);

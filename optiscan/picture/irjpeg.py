@@ -34,9 +34,18 @@ def write(laid, dpi: int, mirror: bool, rotation: int, across: int = 3600, **abo
     flat = rotation % 180 == 0  # the film runs from left to right
     note = {"program": "NordicLab OptiScan 135", "infrared": 1, "light": f"{WHITE} * (value / 255) ** 2, 1.0 is clean film",
             "along": "columns" if flat else "rows", "lines": n, "mirror": bool(mirror), "rotation": int(rotation), **about}
-    out, res = io.BytesIO(), (dpi / n, across)
-    Image.fromarray(grey).save(out, "JPEG", quality=QUALITY, optimize=True, comment=json.dumps(note).encode(), dpi=tuple(round(v) for v in (res if flat else res[::-1])))
-    return out.getvalue(), (grey.shape[1], grey.shape[0])
+    res = (dpi / n, across)
+
+    def encoded(optimize: bool) -> bytes:
+        out = io.BytesIO()
+        Image.fromarray(grey).save(out, "JPEG", quality=QUALITY, optimize=optimize, comment=json.dumps(note).encode(), dpi=tuple(round(v) for v in (res if flat else res[::-1])))
+        return out.getvalue()
+
+    try:
+        data = encoded(True)
+    except OSError:  # as in develop.save_jpeg: Pillow gives an optimized picture a fixed room, and a very grainy one needs more
+        data = encoded(False)
+    return data, (grey.shape[1], grey.shape[0])
 
 
 def read(data: bytes, size: tuple[int, int] | None = None) -> tuple[np.ndarray, dict]:

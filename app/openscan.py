@@ -23,11 +23,12 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import atomic, editor8200i, framefind, frames, meter, models  # noqa: E402
+from optiscan import atomic, editor8200i, framefind, frames, meter, models, stored  # noqa: E402
 from optiscan.picture import chain, colour, crop, defects, detail, develop, fill, negative, noise, sharpness, stripes  # noqa: E402
 from optiscan.picture.threads import by_parts  # noqa: E402
 import joins  # noqa: E402  (app/joins.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
+import memory  # noqa: E402  (app/memory.py)
 import orient  # noqa: E402  (app/orient.py)
 import rollstart  # noqa: E402  (app/rollstart.py)
 import scanner  # noqa: E402  (app/scanner.py)
@@ -227,8 +228,9 @@ OPEN_MEMORY = 2 << 30  # bytes the frames of a scan being opened may take on the
 
 def workers(each: float) -> int:
     """Threads for work that takes `each` bytes a frame while a scan is opened: 4 at most (beyond that nothing was gained,
-    and the page needs a core), fewer when the frames are large (a wide pass: a window of it is 850 MB in float)."""
-    return int(max(1, min(4, os.cpu_count() or 2, OPEN_MEMORY // max(1.0, each))))
+    and the page needs a core), fewer when the frames are large (a wide pass: a window of it is 850 MB in float) or the
+    program is near its memory limit (app/memory.py)."""
+    return int(max(1, min(4, os.cpu_count() or 2, min(OPEN_MEMORY, memory.keeper.room(OPEN_MEMORY)) // max(1.0, each))))
 
 
 def keep_file(path: Path, write) -> None:
@@ -1114,7 +1116,7 @@ class Scan(Exports):
             if src is None or not (src / "pass.raw").exists() or src.resolve() == self.dir.resolve():
                 return None
             width = frames.pass_width(src / "pass.raw")
-            with open(src / "pass.raw", "rb") as fh:
+            with open(stored.here(src / "pass.raw"), "rb") as fh:
                 mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
                 samples = frames.words(memoryview(mm), width)
                 data = np.frombuffer(samples, dtype="<u2").reshape(-1, width, 3)
@@ -1138,7 +1140,7 @@ class Scan(Exports):
 
     def with_pass(self, work):
         """work(samples, data) with pass.raw mapped; the mapping is closed after."""
-        with open(self.dir / "pass.raw", "rb") as fh:
+        with open(stored.here(self.dir / "pass.raw"), "rb") as fh:
             mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
             view = memoryview(mm)
             samples = frames.words(view, self.width)
@@ -1548,6 +1550,20 @@ class Scan(Exports):
             while len(self.crops) > 1 and sum(len(b) for b in self.crops.values()) > CROPS_KEPT:
                 del self.crops[next(iter(self.crops))]  # the oldest
         return body
+
+    def let_go(self) -> bool:
+        """What is kept only to be shown again sooner, let go; whether there was anything. Not waited for: a picture being made
+        is in use."""
+        had = bool(self.crops)
+        with self.crops_lock:
+            self.crops.clear()
+        if self.fit_cache and self.detail_lock.acquire(blocking=False):
+            try:
+                self.fit_cache.clear()
+                had = True
+            finally:
+                self.detail_lock.release()
+        return had
 
     def detail_fit(self, n: int, settings: dict, fit: int, kind: str | None = None) -> bytes:
         """JPEG of the whole frame rendered at full size with the settings (the last render is kept per

@@ -17,9 +17,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import atomic, frames, framescan, meter, models, scan, session  # noqa: E402
+from optiscan import atomic, frames, framescan, meter, models, scan, session, stored  # noqa: E402
 from optiscan.driver import develop_whole  # noqa: E402
-from optiscan.picture import drift, fill, infrared, negative  # noqa: E402
+from optiscan.picture import drift, fill, infrared, irmarks, negative  # noqa: E402
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -176,7 +176,7 @@ def own_fills(out: Path, passes: list, chosen: list, width: int, preview: bool, 
         got = []
         try:
             for i, p in mine:
-                lines = np.memmap(out / f"frame-{i}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+                lines = stored.mapped(out / f"frame-{i}.raw").reshape(-1, width, 3)
                 if p.get("reverse"):
                     lines = lines[::-1]
                 at = f["first_line"] if seen is None else preview_place(lines, seen, f, ultra)
@@ -256,7 +256,7 @@ def straight_passes(out: Path, passes: list, chosen: list, seen, but: set = froz
         def of_frame() -> np.ndarray:
             key = p["frame"], infra  # the first asks before a pass of the frame is written anew
             if key not in gains:
-                gains[key] = drift.pass_gains([np.memmap(path(m), dtype="<u2", mode="r").reshape(shape(q)) for m, q in same], dpi, infra)
+                gains[key] = drift.pass_gains([stored.mapped(path(m)).reshape(shape(q)) for m, q in same], dpi, infra)
             return gains[key]
         # in the lines of the preview: a frame's cut lies that many lines after its window there (preview_place)
         off = f["cut"][0] - f["window"][0] if f.get("cut") else 0
@@ -421,7 +421,7 @@ def infrared_parts(out: Path, passes: list, width: int) -> None:
         path = out / f"frame-{n}.raw"
         if not p.get("infrared") or not path.exists() or path.stat().st_size != p["lines"] * width * 6:
             continue
-        lines = np.memmap(path, dtype="<u2", mode="r").reshape(p["lines"], width, 3)
+        lines = stored.mapped(path).reshape(p["lines"], width, 3)
         one = infrared.of_pass(lines, frames.shift(p["dpi"]), frames.DPI // p["dpi"], bool(p.get("reverse")))
         one.tofile(out / (INFRARED_PART % p["frame"]))
 
@@ -439,7 +439,7 @@ def infrared_by_dust(out: Path, count: int, width: int, dpi: int = frames.DPI, n
             continue
         try:
             one = np.fromfile(out / (INFRARED_PART % n), dtype="<u2").reshape(-1, width)
-            part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+            part = stored.mapped(out / f"part-{n}.raw").reshape(-1, width, 3)
         except (OSError, ValueError):
             continue
         if near is None:
@@ -450,15 +450,29 @@ def infrared_by_dust(out: Path, count: int, width: int, dpi: int = frames.DPI, n
                 place["late"] = (place["late"][0] + near, place["late"][1])
         if place is None or place["sure"] > TOO_SURE:
             continue
-        laid = infrared.moved_across(infrared.moved_along(one, place["late"]), place["shifts"])
+        path = place.get("path") if followed(place.get("path"), dpi, width) else None
+        laid = infrared.moved_across(infrared.moved_along(one, place["late"], path), place["shifts"])
         if place["sure"] < DOUBTFUL and any(abs(d) > BARS_OFF for _, d, _ in _bars_say(laid, part, n, width, dpi, chosen, seen)):
             continue
         anew(out / (INFRARED_PART % n), laid)
         middle = round(place["late"][0] + place["late"][1] * len(one) / 2)
-        found[n] = {"shifts": place["shifts"], "late": middle, "drift": place["late"][1], "by": "dust", "sure": place["sure"]}
+        found[n] = {"shifts": place["shifts"], "late": middle, "drift": place["late"][1], "by": "dust", "sure": place["sure"],
+                    **({"wander": round(max(float(np.abs(v).max()) for v in path["late"]), 1), "aside": round(float(np.abs(path["aside"]).max()), 1)} if path else {})}
     return found
 
 
+def followed(path: dict | None, dpi: int, width: int) -> bool:
+    """Whether the infrared is laid along `path` (infrared.dust_place), which takes whole lines, or by its straight place alone. Local
+    addition: what a frame wanders by itself (0.9 to 7.6 lines on 35 frames of our 135i) is found finer when the infrared is read
+    (irmarks.look): 90 % of the dust within 1.7 lines so, within 2.8 after both. Where the holder has swung (35 to 40 lines and
+    47 pixels aside, the frame after it turned round) that finds too little: 64 % of the dust within 3 lines, 99 % after both
+    (2026-12-26). Where irmarks cannot read the scan, always along the path."""
+    if path is None or not irmarks.usable(dpi, width):
+        return path is not None
+    return max(float(np.abs(v).max()) for v in path["late"]) >= SWUNG or bool(np.any(path["aside"]))
+
+
+SWUNG = 12.0  # lines
 NEIGHBOUR = 40  # lines: how far the bars may put a frame from where the dust put the other frames of the run
 # Local addition: "sure" of infrared.dust_place was 13 and more on 50 frames of our 135i, and 3.9 to 5.6 on five of a film with some
 # 20 specks a frame, whose drift along the frame it told 15 lines wrong; the edges of the bars lay within 7.4 lines of the sure ones
@@ -468,11 +482,25 @@ DOUBTFUL, BARS_OFF = 8.0, 10.0
 TOO_SURE = 1000.0
 
 
-def infrared_place(out: Path, count: int, width: int, dpi: int = frames.DPI, chosen: list | None = None, seen=None) -> dict:
+def infrared_ways(passes: list) -> dict:
+    """{frame: whether its infrared pass ran the way of its first colour pass}, on which hangs how late the infrared lies: a
+    pass the other way lies about a hundred lines off (framescan.ahead_of). Frames of one run differ in it when they were scanned with
+    other numbers of exposures: the infrared pass goes the way the next exposure would have gone."""
+    first, light = {}, {}
+    for p in passes:
+        if p.get("infrared"):
+            light[p["frame"]] = bool(p.get("reverse"))
+        elif not p.get("crossing") and p.get("pass_of_frame", 0) == 0:
+            first.setdefault(p["frame"], bool(p.get("reverse")))
+    return {n: way == first[n] for n, way in light.items() if n in first}
+
+
+def infrared_place(out: Path, count: int, width: int, dpi: int = frames.DPI, ways: dict | None = None, chosen: list | None = None, seen=None) -> dict:
     """Every infrared part of `out` laid on its colour part: by the dust where it is sure (or sure near
     the place of the other frames of the run), else by the holder's bars
     (infrared_along, infrared_across). A holder without bars gives those nothing or something wrong: next to frames laid
-    by their dust such a frame is laid as the middle one of them. Returns {frame: lines it still lies late by}, and keeps
+    by their dust such a frame is laid as the middle one of them, of those that were scanned the same way (`ways`, infrared_ways;
+    all, when not said). Returns {frame: lines it still lies late by}, and keeps
     what was done in infrared.json of `out`.
 
     Local addition (Film-scanner): the edges of the bars, where they are seen (infrared_along), are believed whatever the
@@ -480,13 +508,14 @@ def infrared_place(out: Path, count: int, width: int, dpi: int = frames.DPI, cho
     bars once more made it worse (2026-12-24). What is left there is found speck by speck when the infrared is read
     (irmarks.look). `chosen` with `seen`: infrared_along."""
     dust = infrared_by_dust(out, count, width, dpi, chosen=chosen, seen=seen)
-    if dust:
-        usual = round(float(np.median([d["late"] for d in dust.values()])))
-        dust.update(infrared_by_dust(out, count, width, dpi, near=usual, skip=set(dust), chosen=chosen, seen=seen))
+    way = lambda n: (ways or {}).get(n)  # noqa: E731
+    usual = {w: round(float(np.median([d["late"] for n, d in dust.items() if way(n) == w]))) for w in {way(n) for n in dust}}
+    for w, lines in usual.items():
+        others = {n for n in range(1, count + 1) if way(n) != w}
+        dust.update(infrared_by_dust(out, count, width, dpi, near=lines, skip=set(dust) | others, chosen=chosen, seen=seen))
     edges = set()
     late = infrared_along(out, count, width, dpi, chosen, seen, skip=dust, edges=edges)
-    if dust:
-        late = {n: d if n in edges or abs(d - usual) <= NEIGHBOUR else usual for n, d in late.items()}
+    late = {n: d if n in edges or abs(d - usual.get(way(n), d)) <= NEIGHBOUR else usual[way(n)] for n, d in late.items()}
     laid = {**infrared_across(out, count, width, late), **dust}
     if laid:
         atomic.write(out / "infrared.json", json.dumps({"frames": {n: laid[n] for n in sorted(laid)}}, indent=1))
@@ -517,8 +546,8 @@ def infrared_along(out: Path, count: int, width: int, dpi: int = frames.DPI, cho
         if n in skip:
             continue
         try:
-            one = np.memmap(out / (INFRARED_PART % n), dtype="<u2", mode="r").reshape(-1, width)
-            part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+            one = stored.mapped(out / (INFRARED_PART % n)).reshape(-1, width)
+            part = stored.mapped(out / f"part-{n}.raw").reshape(-1, width, 3)
         except (OSError, ValueError):
             continue
         nodes = _bars_say(one, part, n, width, dpi, chosen, seen)
@@ -543,7 +572,7 @@ def infrared_across(out: Path, count: int, width: int, late: dict) -> dict:
     for n in range(1, count + 1):
         try:
             one = np.fromfile(out / (INFRARED_PART % n), dtype="<u2").reshape(-1, width)
-            part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+            part = stored.mapped(out / f"part-{n}.raw").reshape(-1, width, 3)
         except (OSError, ValueError):
             continue
         if n not in late:
@@ -809,6 +838,15 @@ def cut_windows(base: Path, before: dict) -> dict:
         return {}
 
 
+def without(window: list, other) -> list:
+    """What is left of a window (first line, line after, first pixel, pixel after) beside another: up to four windows."""
+    lo, hi, left, right = max(window[0], other[0]), min(window[1], other[1]), max(window[2], other[2]), min(window[3], other[3])
+    if lo >= hi or left >= right:
+        return [window]
+    out = [[window[0], lo, *window[2:]], [hi, window[1], *window[2:]], [lo, hi, window[2], left], [lo, hi, right, window[3]]]
+    return [w for w in out if w[0] < w[1] and w[2] < w[3]]
+
+
 def carry_settings(base: Path, out: Path, was: list, now: list, again=()) -> None:
     """edit.json and turns.json of the scan in `base` into `out`: the settings are kept by the place of a frame in the
     scan, which moves when a frame is added, so each goes to where its frame (film number) lies now. The frame
@@ -816,24 +854,46 @@ def carry_settings(base: Path, out: Path, was: list, now: list, again=()) -> Non
 
     The dust marked in the Dust tab (dust-marks/marks.json, app/dust.py) follows the same way, of the frames that
     stay only: a frame scanned again (`again`, film numbers) has other pixels and starts without marks, and the
-    records put aside of an earlier cut stay behind (all of them are still in `base`). A repair that was made goes
+    records put aside of an earlier cut stay behind (all of them are still in `base`), but not the marks that wait for a
+    frame to reach them again ("left", dust.Marks.follow), and those of a frame of the Cut table that has no number in the
+    scan wait too. The records say which windows were scanned again ("rescanned", dust.Marks.settle): nothing of the old pass
+    is to come into those, whatever frame it was marked in, and no infrared was looked through there. A repair that was made goes
     along as carried-* files (carry_repair): the Dust page takes it for the frame of the new scan when that frame is
     developed to the very same picture (dust.Marks.adopt), else Repair makes it again from the marks."""
     place = {n: i for i, n in enumerate(now, 1)}
     try:  # where the frames scanned again lie now: a record of such a window is theirs whatever its number says
         cut = json.loads((out / CUT_FILE).read_text())["windows"]  # (the numbers of marks.json are those of the Cut table)
-        anew = {tuple(int(v) for v in cut[place[n] - 1]) for n in again if n in place}
+        anew, told = {tuple(int(v) for v in cut[place[n] - 1]) for n in again if n in place}, True
     except (OSError, ValueError, KeyError, TypeError, IndexError):
-        anew = set()
+        anew, told = set(), False
     try:
         doc = json.loads((base / "dust-marks" / "marks.json").read_text())
         moved = {int(i): place[was[int(i) - 1]] for i, e in doc["frames"].items()
                  if 0 < int(i) <= len(was) and was[int(i) - 1] in place and was[int(i) - 1] not in again and isinstance(e, dict)
                  and not (isinstance(e.get("window"), list) and tuple(e["window"]) in anew)}
-        marks = {str(m): doc["frames"][str(i)] for i, m in moved.items()}
-        if marks:
+
+        def since(e):
+            w, said = e.get("window"), e.get("rescanned", [])
+            new = [list(a) for a in sorted(anew) if isinstance(w, list) and list(a) not in said
+                   and min(a[1], w[1]) > max(a[0], w[0]) and min(a[3], w[3]) > max(a[2], w[2])]
+            e = {**e, "rescanned": said + new} if new else dict(e)
+            found = e.get("infrared")  # the search may have been of a larger cut than the record is
+            full = found.get("window", w) if isinstance(found, dict) else None
+            if full and any(without(full, a) != [full] for a in anew):
+                del e["infrared"]
+                e["searched"] = [*e.get("searched", []), full]
+            if e.get("searched"):
+                for a in anew:
+                    e["searched"] = [p for s in e["searched"] for p in without(s, a)]
+            return e
+
+        marks = {str(m): since(doc["frames"][str(i)]) for i, m in moved.items()}
+        others = [{"frame": int(i), **e, "left": True} for i, e in doc["frames"].items() if told and int(i) not in moved and isinstance(e, dict)]
+        waiting = [since(e) for e in others + (doc.get("aside") or []) if isinstance(e, dict) and e.get("left")
+                   and isinstance(e.get("window"), list) and tuple(e["window"]) not in anew]
+        if marks or waiting:
             (out / "dust-marks").mkdir(exist_ok=True)
-            atomic.write(out / "dust-marks" / "marks.json", json.dumps({"frames": marks}))
+            atomic.write(out / "dust-marks" / "marks.json", json.dumps({"frames": marks, **({"aside": waiting} if waiting else {})}))
             for i, m in moved.items():
                 if marks[str(m)].get("repaired"):
                     carry_repair(base / "dust-marks", out / "dust-marks", i, m)
@@ -864,7 +924,8 @@ def carry_repair(src: Path, dst: Path, i: int, m: int) -> None:
     one disk (a developed frame is about 100 MB), copies otherwise. Only when the frame, its key and the patch are
     all there; dust.Marks.adopt decides whether they are still true and removes them."""
     names = {f"frame-{i}.npy": f"carried-{m}.npy", f"frame-{i}.json": f"carried-{m}.json", f"patch-{i}.npz": f"carried-patch-{m}.npz",
-             f"repaired-{i}.jpg": f"carried-repaired-{m}.jpg", f"repaired-{i}.tif": f"carried-repaired-{m}.tif"}
+             f"repaired-{i}.jpg": f"carried-repaired-{m}.jpg", f"repaired-{i}.tif": f"carried-repaired-{m}.tif",
+             f"fills-{i}.npz": f"fills-{m}.npz"}  # what the model gave, by the piece: of use when the marks are others by then
     if not all((src / name).exists() for name in list(names)[:3]):
         return
     for name, to in names.items():
@@ -886,7 +947,7 @@ def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = 
     their "first_line": `base` may hold a frame laid off its picture, and a match against it would move the new one
     off too. `windows` (of every frame of the holder) go to cut.json. Returns the lines each frame came late by."""
     size, whole = width * 6, session.pass_lines(dpi)
-    before = np.memmap(base / "pass.raw", dtype="<u2", mode="r").reshape(whole, width, 3)
+    before = stored.mapped(base / "pass.raw").reshape(whole, width, 3)
     late = []
     with atomic.changing(base / "pass.raw", out / "pass.raw", copy) as dst:
         for n, f in enumerate(chosen, 1):

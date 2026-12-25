@@ -395,6 +395,18 @@ class Warm(unittest.TestCase):
             with mock.patch("sys.stderr"):
                 dust.warm()
 
+    def test_the_model_does_not_go_while_the_scanner_works_however_short_memory_is(self):
+        station = scanner.Station(lambda report: None, Path("."))
+        with mock.patch.object(server.Handler, "station", station, create=True), mock.patch.object(dust, "_lama", object()), \
+                mock.patch.object(dust, "_lama_used", dust.time.monotonic() - dust.LAMA_RESTS - 1), mock.patch.object(dust, "_lama_stays", False):
+            for job in ("load", "scan"):
+                station._busy = job
+                self.assertEqual((server.let_model_go(True), server.let_model_go(False)), (False, False), job)
+                self.assertIsNotNone(dust._lama)
+            station._busy = None
+            self.assertTrue(server.let_model_go(True))
+            self.assertIsNone(dust._lama)
+
 
 PAGE = """
 const store = new Map(JSON.parse(process.argv[2])), calls = [], reloads = [];
