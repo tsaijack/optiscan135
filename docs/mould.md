@@ -58,5 +58,5 @@ whole repair, from nothing, takes about as long or less (seconds; one run each):
 | a group of six, the same | 50 | 25 |
 | the same frame, 4 cores and no graphics chip | 844 | 461 |
 
-Nearly half of the search in the densest frame is the bend of the infrared, which its reading found too but does not hand on: `irmarks.look` could
-return it, at the next change of `optiscan/picture` that develops the frames again anyway. `mould-N.npz` is a few MB, the patch of such a frame some 30 MB.
+The bend of the infrared, which was nearly half of the search in the densest frame, is taken from its reading (`bent` in `infrared-N.npz`); a frame
+read before that was kept has it looked for again. `mould-N.npz` is a few MB, the patch of such a frame some 30 MB.

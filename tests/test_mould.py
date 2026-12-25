@@ -81,6 +81,15 @@ class Lifting(unittest.TestCase):
     def test_laid_again_the_infrared_is_what_it_was_when_it_was_read(self):
         np.testing.assert_allclose(self.even, self.look["picture"], atol=1e-4)
 
+    def test_the_bend_is_taken_over_or_looked_for_and_both_are_the_same(self):
+        self.assertIsNotNone(self.look["bent"])
+        data, ir, _, _ = film()
+        with mock.patch.object(irmarks, "specks", side_effect=AssertionError("looked for again")):
+            got = mould.seen(data, ir, made.WINDOW, 3600, made.SHIFT, self.look["place"], self.look["bent"])
+            mould.seen(data, ir, made.WINDOW, 3600, made.SHIFT, self.look["place"], np.zeros((0, 4), np.float32))  # there is none
+        for a, b in zip(got, (self.look["sharp"], self.even)):
+            np.testing.assert_array_equal(a, b)
+
     def test_the_strength_is_measured(self):
         self.assertAlmostEqual(self.k, POWER, delta=0.2)
 
@@ -351,6 +360,22 @@ class InTheRepair(unittest.TestCase):
             with mock.patch.object(type(self.scan), name, True):
                 self.assertFalse(ask("GET", "marks", "1")[1]["mould_can"])
                 self.assertEqual(ask("GET", "mould", "1")[0], 404)
+
+    def test_an_infrared_read_before_its_bend_was_kept_still_counts(self):
+        path = self.m.out / "infrared-1.npz"
+        was = path.read_bytes()
+        self.addCleanup(path.write_bytes, was)
+        with np.load(path) as kept:
+            self.assertEqual(kept["bent"].shape[1], 4)
+            depth = kept["depth"]
+        np.savez_compressed(path, depth=depth)
+        self.m.shared.pop("mould", None)
+        (self.m.out / "mould-1.npz").unlink()
+        with mock.patch.object(irmarks, "look", side_effect=AssertionError("read again")):
+            self.assertIsNone(self.m.infrared_bent(1))
+            got = mouldwork.look(self.m, 1)
+        np.testing.assert_array_equal(got["lift"], self.found["lift"])
+        np.testing.assert_array_equal(got["paint"], self.found["paint"])
 
     def test_what_was_found_is_kept_for_its_pass_and_its_cut(self):
         self.m.shared.pop("mould", None)

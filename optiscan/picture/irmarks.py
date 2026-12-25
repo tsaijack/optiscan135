@@ -412,11 +412,49 @@ def _around(cv2, ir, top: int, bottom: int, left: int, right: int) -> np.ndarray
     return cv2.copyMakeBorder(np.asarray(ir[a:b, c:d], np.float32), a - top, bottom - b, c - left, right - d, cv2.BORDER_REPLICATE)
 
 
+def _levelled(cv2, ir, top: int, bottom: int, left: int, right: int, keep: bool = False) -> tuple:
+    """(the light the infrared lets through in `_around`, 1.0 clean film and what is no film; where film is; with `keep` the same with the
+    bars of the holder as dark as they are). The level of every pixel of the sensor goes out before the picture is moved: it belongs to
+    the pixel, not to the film."""
+    raw = _around(cv2, ir, top, bottom, left, right)
+    area = _film_area(cv2, raw)
+    level = np.maximum(_clear_level(raw, area), np.float32(1e-6))
+    whole = np.empty_like(raw) if keep else None
+
+    def evened(r):
+        raw[r] /= level
+        if keep:
+            whole[r] = raw[r]
+        raw[r][~area[r]] = 1.0
+    _by_rows(evened, len(raw))
+    return raw, area, whole
+
+
+def bent_of(cv2, raw, dark, where: dict | None, size) -> tuple:
+    """(the infrared `raw`, with REACH around it, laid on the colour picture, of which `dark` is `_darker`; how it is bent there, see `bend`,
+    or None). `where`: its `place`."""
+    t = _laid(cv2, raw, where, size, REACH)
+    bent = bend(specks(t, dark), size) if where else None
+    if bent is None:
+        return t, None
+    t = _laid(cv2, raw, where, size, REACH, bent=bent)
+    for _ in range(AGAIN):
+        if np.abs(bent).max() < NEAR / 2:
+            break
+        # specks near the end of NEAR were not seen, and those beside them pulled the line their way: once more from where they lie now
+        more = bend(specks(t, dark), size)
+        if more is None or np.abs(more).max() < 0.5:
+            break
+        bent = bent + more
+        t = _laid(cv2, raw, where, size, REACH, bent=bent)
+    return t, bent
+
+
 def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False) -> dict:
     """The infrared of one frame window of a scan (`data`: the pass, `ir`: infrared.raw, both as window_mask takes them):
     {"picture": the light let through, 1.0 clean film (lines x pixels of the window), "places": infrared.shapes with "d",
     "depth": per pixel ten times the "d" of the place it belongs to, 0 outside, "noise", "level", "least": percent,
-    "place": see `place`}. `keep`: with "laid" too, the infrared of the window as it lies on the colour picture, one line for
+    "place": see `place`, "bent": see `bent_of`}. `keep`: with "laid" too, the infrared of the window as it lies on the colour picture, one line for
     every 1/1800 inch, before it is evened out and before the light of the dyes is taken off: 1.0 is clean film (irjpeg.py keeps it)."""
     cv2 = _cv2()
     l0, l1, p0, p1 = (int(v) for v in window)
@@ -426,34 +464,11 @@ def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False) -> 
         raise ValueError("the frame lies outside the pass")
     colours = [np.asarray(data[la + s:lb + s, pa:pb, c]) for c, s in enumerate(shift)]
     ry, rx = REACH
-    raw = _around(cv2, ir, la - ry, lb + ry, pa - rx, pb + rx)
-    # the level of every pixel of the sensor goes out before the picture is moved: it belongs to the pixel, not to the film
-    area = _film_area(cv2, raw)
-    level = np.maximum(_clear_level(raw, area), np.float32(1e-6))
-    whole = np.empty_like(raw) if keep else None  # with the bars of the holder as dark as they are
-
-    def evened(r):
-        raw[r] /= level
-        if keep:
-            whole[r] = raw[r]
-        raw[r][~area[r]] = 1.0
-    _by_rows(evened, len(raw))
+    raw, area, whole = _levelled(cv2, ir, la - ry, lb + ry, pa - rx, pb + rx, keep)
     dark = _darker(cv2, _grey(colours))
-    where = place(raw, dark)
-    size = (lb - la, pb - pa)
-    t = _laid(cv2, raw, where, size, REACH)
-    bent = bend(specks(t, dark), size) if where else None
+    where, size = place(raw, dark), (lb - la, pb - pa)
+    t, bent = bent_of(cv2, raw, dark, where, size)
     if bent is not None:
-        t = _laid(cv2, raw, where, size, REACH, bent=bent)
-        for _ in range(AGAIN):
-            if np.abs(bent).max() < NEAR / 2:
-                break
-            # specks near the end of NEAR were not seen, and those beside them pulled the line their way: once more from where they lie now
-            more = bend(specks(t, dark), size)
-            if more is None or np.abs(more).max() < 0.5:
-                break
-            bent = bent + more
-            t = _laid(cv2, raw, where, size, REACH, bent=bent)
         where["bend"] = round(float(np.abs(bent[:, :2]).max()), 1)
     del dark
     area = _laid(cv2, area.astype(np.uint8), where, size, REACH, nearest=True, bent=bent).astype(bool)
@@ -472,7 +487,7 @@ def look(data, ir, window, dpi: int, shift, least=LEVEL, keep: bool = False) -> 
     clean = t[::3, ::3][area[::3, ::3]]
     noise = 148.26 * float(np.median(np.abs(clean - np.median(clean)))) if len(clean) else 0.0
     level, low, rest = max(least, NOISES * noise), max(min(LEAST, least), LEAST_NOISES * noise), max(REST, REST_NOISES * noise)
-    out = {"noise": round(noise, 2), "level": round(level, 1), "least": round(low, 1), "place": where}
+    out = {"noise": round(noise, 2), "level": round(level, 1), "least": round(low, 1), "place": where, "bent": bent}
     cut = slice(l0 - la, l0 - la + max(0, l1 - l0)), slice(p0 - pa, p0 - pa + max(0, p1 - p0))
     if keep:
         out["laid"] = _kept(cv2, whole, where, size, REACH, bent, cut, max(1, dpi // 1800))

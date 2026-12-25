@@ -122,10 +122,10 @@ def look(m, n: int, s: dict | None = None, halt=None) -> dict:
         ir = m.infrared_map()
         if ir is None:
             raise ValueError("this scan has no infrared picture")
-        key, where = _key(m, n, s), m.infrared_look(n, s)["place"]  # where the infrared lies was found when it was read
+        key, where, bent = _key(m, n, s), m.infrared_look(n, s)["place"], m.infrared_bent(n)  # how the infrared lies was found when it was read
 
         def work(_, data):
-            sharp, even = mould.seen(data, ir, m.scan.windows[n - 1], m.scan.dpi, frames.shift(m.scan.dpi), where)
+            sharp, even = mould.seen(data, ir, m.scan.windows[n - 1], m.scan.dpi, frames.shift(m.scan.dpi), where, bent)
             halt and halt()
             colour = _colours(m, n, data)
             k = mould.strength(colour, sharp)
