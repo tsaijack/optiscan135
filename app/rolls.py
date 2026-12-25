@@ -32,7 +32,6 @@ from openscan import Scan, film_numbers  # noqa: E402  (app/openscan.py)
 
 FOLDER, VERSION, NAME_LIMIT, NOTES_LIMIT = "rolls", 1, 80, 4000
 ID = re.compile(r"[A-Za-z0-9-]{1,40}")
-SHEET = 640  # pixels across of a picture of the contact sheet
 _changing = threading.RLock()  # the page and the station change rolls
 
 
@@ -296,7 +295,7 @@ def frame_picture(handler, folder: Path, n: int, size: int) -> bytes | None:
     if scan is not None and scan.ready:
         return scan.thumb(n, size) if n in scan.density else None
     at = pictured(folder)["at"]
-    if size == SHEET:
+    if size == sheets.SIZE:
         if _light.get(folder, (None,))[0] != at:
             _light[folder] = (at, _unloaded(folder))
         data = _light[folder][1] and sheets.kept(_light[folder][1], n)
@@ -305,7 +304,7 @@ def frame_picture(handler, folder: Path, n: int, size: int) -> bytes | None:
     scan = quiet(folder, at)
     if scan is None or n not in scan.density:
         return None
-    if size == SHEET:
+    if size == sheets.SIZE:
         _keep(scan, n)
     return scan.thumb(n, size)
 
@@ -367,7 +366,7 @@ def route(handler, method: str, parts: list, query: dict, scans: Path, entries) 
             return handler.json(_changed(scans, parts[0], handler.body()))
         if method == "GET" and parts == ["frame.jpg"]:
             folder = clearing.folder_of(scans, query.get("name"))
-            n, size = query.get("n", ""), query.get("size", str(SHEET))
+            n, size = query.get("n", ""), query.get("size", str(sheets.SIZE))
             body = frame_picture(handler, folder, int(n), min(4096, max(60, int(size)))) if n.isdecimal() and size.isdecimal() else None
             if body is None:
                 return handler.json({"error": "no picture"}, 404)
