@@ -97,14 +97,15 @@ def _lie(cv2, raw, grey, where, size) -> tuple:
     def laid(bent=None):
         return irmarks._laid(cv2, raw, where, size, irmarks.REACH, bent=bent)
     t = laid()
-    bent = irmarks.bend(irmarks.specks(t, grey), size) if where else None
+    dark = irmarks._darker(cv2, grey) if where else None
+    bent = irmarks.bend(irmarks.specks(t, dark), size) if where else None
     if bent is None:
         return t, None
     t = laid(bent)
     for _ in range(irmarks.AGAIN):
         if np.abs(bent).max() < irmarks.NEAR / 2:
             break
-        more = irmarks.bend(irmarks.specks(t, grey), size)
+        more = irmarks.bend(irmarks.specks(t, dark), size)
         if more is None or np.abs(more).max() < 0.5:
             break
         bent = bent + more
