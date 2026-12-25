@@ -487,8 +487,8 @@ body > #busy::before { content: ""; display: inline-block; width: 8px; height: 8
 #compass.tone { filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, .8)); }
 #compass path.cross { fill: none; stroke: rgba(0, 0, 0, .55); stroke-width: 1; opacity: 1; }
 #compass .end path { stroke-width: 1.5; opacity: 1; }
-#compass .end path:not(.rays) { stroke: none; }
-#compass .end path.rays { stroke: #fff; }
+#compass .end path.half, #compass .end path.moon { stroke: none; }
+#compass .end path.rays, #compass .end path.sign { stroke: #fff; stroke-linecap: round; }
 #cell-tags { transition: opacity .12s; }
 #cell-tags.away { opacity: 0; transition: none; }
 #cell-tags.off, #compass.off { display: none; }

@@ -50,24 +50,35 @@ def _smoothstep(v: np.ndarray, ends: tuple) -> np.ndarray:
     return t * t * (3.0 - 2.0 * t)
 
 
+def _blur(v: np.ndarray, sigma: float) -> np.ndarray:
+    """detail.gaussian without its reduced copy above sigma 6 (7200 dpi with the slider over 72): the grid of that copy starts at the
+    corner of what it is given, so that a block would not come out as the same place of the whole picture does."""
+    return detail._small(detail._small(np.asarray(v, dtype=np.float32), sigma, 1), sigma, 0)
+
+
+def _slope(v: np.ndarray, axis: int) -> np.ndarray | float:
+    """The square of the slope along an axis; none along one of a single pixel."""
+    return np.square(np.gradient(v, axis=axis)) if v.shape[axis] > 1 else 0.0
+
+
 def _share(a: np.ndarray, b: np.ndarray, low_a: np.ndarray, low_b: np.ndarray, r: float) -> np.ndarray:
     """k of every pixel."""
     slope = np.zeros(a.shape, np.float32)
     for v in (low_a, low_b):
-        slope += np.square(np.gradient(v, axis=0)) + np.square(np.gradient(v, axis=1))
-    out = np.square(detail.gaussian(a, r / 2) - low_a) + np.square(detail.gaussian(b, r / 2) - low_b)
+        slope += _slope(v, 0) + _slope(v, 1)
+    out = np.square(_blur(a, r / 2) - low_a) + np.square(_blur(b, r / 2) - low_b)
     k = np.maximum(_smoothstep(r * np.sqrt(slope), SLOPE), _smoothstep(np.sqrt(out), STANDS))
-    return detail.gaussian(k, r / 2)  # the whole of a small thing, not only where it stands out most
+    return _blur(k, r / 2)  # the whole of a small thing, not only where it stands out most
 
 
 def _smoothed(a: np.ndarray, b: np.ndarray, r: float, planes=None) -> tuple:
     """a*, b* -> the two smoothed; `planes`: these two are smoothed with the shares found in a* and b*, in their place."""
-    low = [detail.gaussian(v, r) for v in (a, b)]
+    low = [_blur(v, r) for v in (a, b)]
     k = _share(a, b, *low, r)
     if planes is None:
         planes = a, b
     else:
-        low = [detail.gaussian(v, r) for v in planes]
+        low = [_blur(v, r) for v in planes]
     return tuple(lo + k * (v - lo) for v, lo in zip(planes, low))
 
 
