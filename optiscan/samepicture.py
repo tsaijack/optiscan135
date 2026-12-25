@@ -12,4 +12,8 @@ SAME = {
     # blocks while memory is short): 20 frames of four strips, half of them as if memory were short, and their JPEG files the same bit for
     # bit but for the time in the colour profile
     "1d07d11bd9cd": "637f10b13f01",
+    # 2026-12-26, the setting "colour_noise" in chain.py: nothing that develops reads it (chroma.py works on the finished frame, after
+    # develop). The numbers, small pictures, densities, crops and whole frames of 9 frames of three strips (as saved; one of each strip also
+    # corrected, with the detail controls, as a slide and as black and white) the same bit for bit
+    "146665edc6dd": "637f10b13f01",
 }
