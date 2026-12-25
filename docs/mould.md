@@ -1,8 +1,8 @@
 # Mould threads: lifted instead of painted over
 
 Local addition of this fork (2026-12-25), not upstream. Code: `optiscan/mould.py` (what is found in a frame),
-`app/mouldwork.py` (the record, the repair, the requests), `app/static/mould.js` (the page). Not in `optiscan/picture`: that folder is part of the
-key developed frames are kept under, and a frame repaired before stays "Repaired" as long as its switch is off. Hooks in `app/dust.py`, `app/static/dust.html`,
+`app/mouldwork.py` (the record, the repair, the requests), `app/static/mould.js` (the page). Not in `optiscan/picture`: the files
+there that develop a frame are part of the key it is kept under, and a frame repaired before stays "Repaired" as long as its switch is off. Hooks in `app/dust.py`, `app/static/dust.html`,
 `rollfolder.key`, `clearing.py`.
 
 ## Why
@@ -48,9 +48,9 @@ From 125 % of the measured strength dark threads begin to show; at 150 % they ar
 - Offered for colour negatives at 3600 dpi with infrared only. 1800 dpi, slides and black and white film were not tried.
 
 ## Time and room
-The threads are found once for a frame, when the switch is moved or at its Repair: 7 to 10 s, 23 s where the web is densest. After that a preview of
+The threads are found once for a frame, when the switch is moved or at its Repair: 3 to 6 s, 7 s where the web is densest (half of what it was at first). After that a preview of
 the part in the window takes half a second, and only the pixels that get light back are developed again (1 to 2 s). The model has less to paint, so a
-whole repair, from nothing, takes about as long or less (seconds; one run each):
+whole repair, from nothing, takes about as long or less (seconds; one run each, with the slower search of the first version):
 
 | | ordinary | lifted |
 |---|---|---|
@@ -58,5 +58,5 @@ whole repair, from nothing, takes about as long or less (seconds; one run each):
 | a group of six, the same | 50 | 25 |
 | the same frame, 4 cores and no graphics chip | 844 | 461 |
 
-Nearly half of the search in the densest frame is the bend of the infrared, which its reading found too but does not hand on: `irmarks.look` could
-return it, at the next change of `optiscan/picture` that develops the frames again anyway. `mould-N.npz` is a few MB, the patch of such a frame some 30 MB.
+The bend of the infrared, which was nearly half of the search in the densest frame, is taken from its reading (`bent` in `infrared-N.npz`); a frame
+read before that was kept has it looked for again. `mould-N.npz` is a few MB, the patch of such a frame some 30 MB.
