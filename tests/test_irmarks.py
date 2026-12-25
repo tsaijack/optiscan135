@@ -141,7 +141,7 @@ class InTheRecord(unittest.TestCase):
             m.data["frames"]["1"].update({"infrared_version": irmarks.VERSION - 1, "repaired": {"frame": "x"}})
             self.assertNotIn("infrared", read(m))  # but not under a repair: the page says to press Redo
             self.assertTrue(read(m)["infrared_old"])
-            m.put(1, {"marks": got["marks"], "anew": True})
+            m.put(1, {"marks": got["marks"], "redone": True})
             self.assertFalse(read(m)["infrared_old"])
 
     def test_the_picture_and_the_marks_lie_as_the_frame_does(self):

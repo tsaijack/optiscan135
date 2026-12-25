@@ -57,18 +57,18 @@ class Where(unittest.TestCase):
 
     def test_the_graphics_only_with_the_lean_model_and_the_right_runtime(self):
         o, made = self.runtime()
-        dust.session_of(o)
+        dust.session_of(o, dust.model_file())
         self.lean()
-        dust.session_of(o)
-        dust.session_of(self.runtime(dml=False)[0])
+        dust.session_of(o, dust.model_file())
+        dust.session_of(self.runtime(dml=False)[0], dust.model_file())
         with mock.patch.dict(os.environ, {"OPTISCAN_REPAIR": "cpu"}):
-            dust.session_of(o)
+            dust.session_of(o, dust.model_file())
         self.assertEqual(made, [("lama_fp32.onnx", "CPUExecutionProvider"), ("lama_lean.onnx", "DmlExecutionProvider"), ("lama_lean.onnx", "CPUExecutionProvider")])
 
     def test_graphics_that_do_not_start_leave_it_to_the_processor(self):
         self.lean()
         o, made = self.runtime(start="DmlExecutionProvider")
-        self.assertEqual(dust.session_of(o).get_providers(), ["CPUExecutionProvider"])
+        self.assertEqual(dust.session_of(o, dust.model_file()).get_providers(), ["CPUExecutionProvider"])
 
     def test_graphics_that_give_up_on_the_way_are_left_for_good(self):
         self.lean()

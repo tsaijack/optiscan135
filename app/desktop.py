@@ -143,6 +143,65 @@ def full_speed() -> bool:
         return False
 
 
+_activity = None  # held for as long as the program runs
+
+
+def no_nap() -> None:
+    """Asks macOS not to slow the program down while its window is hidden (App Nap): work goes on there, and a repair took
+    26 s and more where it takes 9 (2026-12-25). When nothing is being done this costs nothing. The computer may still
+    go to sleep; Awake sees to that while the scanner works. Nothing on other systems."""
+    global _activity
+    if not MAC or _activity is not None:
+        return
+    try:
+        from Foundation import NSProcessInfo
+    except ImportError:  # run from a checkout without pyobjc: a plain process is not put to nap
+        return
+    allowing_sleep = 0x00FFFFFF & ~(1 << 20)  # NSActivityUserInitiatedAllowingIdleSystemSleep
+    _activity = NSProcessInfo.processInfo().beginActivityWithOptions_reason_(allowing_sleep, "Scans are read and worked on in the background")
+
+
+def _attribute(path: Path, name: str) -> bytes | None:
+    """The extended attribute `name` of `path` on a Mac (Python has no call for it there), None without one."""
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.getxattr.restype = ctypes.c_ssize_t
+    libc.getxattr.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int]
+    value = ctypes.create_string_buffer(1024)
+    size = libc.getxattr(os.fsencode(path), name.encode(), value, len(value), 0, 0)
+    return value.raw[:size] if size >= 0 else None
+
+
+def cloud_of(folder: Path) -> str:
+    """The service that keeps `folder` on a Mac and may take the contents of its files off the disk to make room, "" when
+    none does: iCloud Drive with "Optimise Mac Storage" on, or another one's folder. Told by where the folder lies, and by
+    the mark macOS puts on a folder it keeps (Documents and Desktop in iCloud; the mark is as sipkewoudstra read it on
+    macOS 14, issue 31, not seen on another Mac)."""
+    if not MAC:
+        return ""
+    folder, library = Path(folder).resolve(), Path.home().resolve() / "Library"
+    found = ""
+    if folder.is_relative_to(library / "Mobile Documents"):
+        found = "iCloud Drive"
+    elif folder.is_relative_to(library / "CloudStorage"):
+        found = "a cloud service"
+    else:
+        for place in (folder, *folder.parents):
+            mark = _attribute(place, "com.apple.file-provider-domain-id")
+            if mark:
+                found = "iCloud Drive" if b"CloudDocs" in mark else "a cloud service"
+                break
+    if found == "iCloud Drive":
+        try:
+            said = subprocess.run(["/usr/bin/defaults", "read", "com.apple.bird", "optimize-storage"], capture_output=True, text=True, timeout=5)
+            if said.returncode == 0 and said.stdout.strip() == "0":
+                return ""  # everything stays on this disk
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return found
+
+
 def on_sleep(call) -> object | None:
     """call() before this Mac goes to sleep (the lid closed, Sleep chosen); the system waits for it, half a minute at the
     most. Called in the main thread of the application, whose window brings AppKit with it. Returns what is to be kept

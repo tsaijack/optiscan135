@@ -388,6 +388,13 @@ class Station(LivePicture):
             if self._raw is not None and Path(self._raw.get("out") or Path(self._raw["path"]).parent) == folder:
                 self._raw = None
 
+    def works_with(self, name: str) -> bool:
+        """Whether the scan folder `name` belongs to the strip under way: its preview, or a scan made of it."""
+        with self._lock:
+            known = {self._plan[1].get("name") if self._plan else None, self._strip_root,
+                     *(Path(p).name for p in (self._last_scan, self._folder) if p)}
+        return name in known or self._strip_of(name) in known - {None}
+
     def set_scans(self, folder: Path) -> bool:
         """Another scans folder for the jobs to come. False while a job runs: a job reads the folder as it goes."""
         with self._lock:
@@ -425,6 +432,8 @@ class Station(LivePicture):
         if raw.exists() and loaded_at and raw.stat().st_mtime < loaded_at:  # made before the holder now inside was loaded (or taken out)
             if holder_out:
                 return {"error": "Frames are measured on a preview: press Preview first."}
+            # upstream (0.3.0) gives the frames of the strip in the scanner here; with several strips open every strip answers for its own
+            # film, so that none is scanned in the name of another (tests/test_several_strips.py). Local addition
             return {"error": "The holder was loaded after this preview: press Preview to find the frames of the film inside."}
         if not raw.exists() or about.get("dpi", meter.PRESCAN_DPI) != meter.PRESCAN_DPI or raw.stat().st_size != preview_bytes or "frames" in about:
             # A whole scan is open: the frames of the last preview still stand while that film is in the holder. The
@@ -612,8 +621,10 @@ class Station(LivePicture):
         with self._lock:
             if self._busy not in STOPPABLE:
                 return
+            stopping = self._stopping  # by Stop or Eject already: an Eject keeps its way out
         self._logged("The computer goes to sleep: the scan is stopped")
-        self.cancel()
+        if not stopping:
+            self.cancel()
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             with self._lock:  # what the program does with the files afterwards goes on when the computer is awake again
@@ -1945,7 +1956,8 @@ class Station(LivePicture):
         if without:
             job.notes.append(without)
         try:
-            job.plan(position, infra, getattr(self._driver, "strip_passes", []))
+            job.plan(position, infra, getattr(self._driver, "strip_passes", []),
+                     forward=jsonfile.read(self.scans / PREFS_FILE).get("passorder") == "forward")
         except ValueError as e:  # nothing sent: a holder waiting stays waiting, and goes home in time
             self._fail("refused", f"Frames not scanned: {e}.")
             return

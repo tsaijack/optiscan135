@@ -20,12 +20,27 @@ preview's calibration: a quick pass at 300 dpi crosses what is not scanned, then
 without a scan bring it home first. See "Every scan from where the holder stands" in `docs/protocol.md`. Tried in
 the simulation only.
 
+## Scan: the scans made before
+
+The side tab Scans (put away 2026-12-11, back 2026-12-24 at the author's word) lists the scans folder, newest first; Folder… opens
+one from anywhere. Tried in the simulation only.
+
+- The corrections of the scan on screen are saved before another is opened (`openOnServer` in `scanner.js`). One that cannot be
+  opened is said under the list, and the scan on screen stays.
+- Such a scan is one of "before" (`Handler.earlier`) until the page opens another by itself: closing the app does not offer to
+  delete it, and Delete project… in Export does not forget the strip in the scanner unless it was a scan of it
+  (`Station.works_with`).
+- The Frames table stays that of the strip in the scanner (`Station.plan`), so the next frames are scanned as if nothing else were
+  open. A scan that ends is opened in the place of the one on screen, whose corrections are saved.
+
 ## Scan: when something fails, and when the app is closed
 
 Written 2026-12-22, tried on the model of the scanner and in the simulation only.
 
 - The computer does not go to sleep by itself while a job of the scanner runs or while the holder waits in the strip
-  (`desktop.Awake`; the display may go dark, and closing the lid still sends a laptop to sleep).
+  (`desktop.Awake`; the display may go dark, and closing the lid still sends a laptop to sleep). A Mac that is sent to sleep
+  stops the scan first, as Stop does (`desktop.on_sleep`, `Station.falls_asleep`); an Eject pressed before keeps its way
+  out, and a pass of a 135i goes on.
 - A failure is told as what it is (`scanner.fault`): the USB, the disk, the memory or the program itself. When it came
   in the middle of a pass the motor has stopped with the holder inside: the message says the way out, and after the
   next Connect only Eject is offered (`Station._broken`).
@@ -33,9 +48,35 @@ Written 2026-12-22, tried on the model of the scanner and in the simulation only
   more, the holder keeps its known place, and `passes.json` names the passes read whole until every one is joined.
 - A fault in the live picture stays there (`Station._live`): the pass goes on, the log of the Scan panel says it once.
 - A disk that fills up ends the pass as Stop does, also when it is found full only at the flush or the close of a file.
+- A scans folder kept by iCloud Drive (Documents is, on many Macs) may lose the contents of its files while a scan runs. A
+  mapped file then ends Python with a bus error (issue 31, 2026-12-24), so nothing is mapped while the scanner works
+  (`optiscan/stored.py`): the scan the frames are laid over gives its rows before the first pass (`FramesJob.lay_over`), the
+  crops of the live picture read what they show (`stored.Lines`). The joins after the passes still map their files
+  (`stored.mapped`), each brought back to the disk first: a file taken away during a join could still end the program, with
+  the passes on the disk or in iCloud. `desktop.cloud_of` tells such a folder; the note under Scans folder in Settings and
+  the one in the top bar (until it is clicked) say so. Tried with files
+  cut short under the program, not in iCloud.
+- The default scans folder is `~/OptiScan`, in the home folder itself, which neither iCloud Drive nor OneDrive keeps (since
+  2026-12-24; before `~/Documents/OptiScan`). At its first start with the new default the application takes the page's choices
+  and the calibration along, leaves the scans where they are and says where that is, in Settings and once in the top bar
+  (`leave_documents`, `scans_before` of `settings.json`). A folder the person chose stays.
 - Closing the window while the scanner works asks first: Stop and close, or Keep open. The window then stays until the
   scanner is at rest: the pass is stopped, the frames read whole are put together (for as long as it takes), the holder
-  comes out (`Station.release`).
+  comes out (`Station.release`). With nothing at work but a holder inside the window stays too, until the holder is out.
+
+## Scan: the frames there and back, or forward only
+
+Written 2026-12-25, tried on the models of the scanners only. "Passes of the frames" (Settings, General, "Being tried";
+`passorder` in editor.json, "both" or "forward", read before every scan) says how a strip is scanned at 3600 and 1800 dpi:
+
+- **There and back** (as ever): the frames on the way back from the far end, further exposures and the infrared to and fro.
+- **Forward only**: the holder goes back empty at 300 dpi and every pass of every frame runs forward, the infrared too. For a
+  scanner whose first frame after the turn comes out aside and turned (one owner's 135i, issue 26: 48 pixels and half a
+  degree). The editor moves a colour pass along the film only, so it cannot put such a frame right.
+- By the reckoning it takes 15 to 41 s more for six frames: 378 s for 363 at one exposure, 1421 for 1385 at three with infrared.
+- When it does not fit from where the holder stands (`framescan.forward_fits`; many scans of one strip without a new
+  Preview), the scan runs there and back and says so. 7200 is always forward; a preview and an 8200i are not touched.
+- How the passes are laid: `docs/protocol.md`, "Where the pictures of a strip lie".
 
 ## Scan: a frame joined while the next one is scanned (off)
 
@@ -260,9 +301,39 @@ and their mean probability is at least `SURE`.
   strips of a roll too, and the view stays (`sessionStorage`, `optiscan-dust-look`); a frame that is not repaired says so there. A
   brush goes back to Whole at the same place. "Repair this frame" ends in it, or in Check when it was pressed in Mark or Check.
   The repaired frame is shown without waiting for the one before the repair to be developed.
+- The model of the repair is `lama_lean.onnx`, made from `lama_fp32.onnx` by `tools/lean_lama.py` (needs `onnx`; without the file
+  the original is taken, on the processor). On a Mac with an Apple chip it runs on the graphics chip (`session_of` in
+  `app/dust.py`), small places sixteen in one picture (`together`). Measured 2026-12-25 on an M3 only: 0.56 to 0.8 s a piece, 2.8 s
+  on the processor, 4 s the original; the values the same within 0.002 of 255. On Windows `session_of`
+  takes DirectML where the graphics chip has it (local addition).
+  The model works ahead on a thread of its own (`in_turn`, `AHEAD` pieces) while the even places are filled and the grain of the
+  pieces before is made; the grain is drawn in the same order, so the picture is the same.
 - The marks go with the film when a frame is cut anew, also into two frames or one (`Marks.follow` in `app/dust.py`). Those
   outside every frame wait in marks.json and come back when a frame reaches them; the infrared picture is looked through only
-  where it was not before.
+  where it was not before. Frames added to the scan take them along, and nothing of the old pass comes into a frame scanned again
+  (`joins.carry_settings`).
+- What is replaced under a mark (`dust.defects`): for a mark made by hand, whatever differs most from the film around, lighter
+  or darker, and the whole brush where nothing stands out. For a mark from the infrared picture (`"ir"`), only the side dust
+  lies on (lighter in the picture of a negative, darker in a slide), and nothing where nothing stands out there. Measured
+  2026-12-24 on a 3600 dpi frame (754 marks: 145,013 -> 136,154 pixels replaced, no speck left beside a repainted bar) and on an
+  owner's 1800 dpi frame (1259 marks: 359,558 -> 217,106, pieces for the model 85 -> 69).
+- A place on even film is filled without the model (`dust.fill_even`, since 2026-12-24). Every connected place of what is
+  to be replaced is judged by a ring around it (`on_even_film`): the level there, smoothed over 5 pixels, uneven by at most
+  `EVEN` = 2 times the fine grain, and the place no wider than `WIDE` = 32 pixels. Such a place gets a membrane, the smoothest
+  surface through the film at its rim (`membrane`), and grain made up as the film's is: its clumps of 3 to 7 and 7 to 15 pixels
+  and the way its colours go together are measured once a frame on its evenest patches (`film_grain`, `film_noise`). The rest
+  goes to the model as before, which is still shown the film as it was: all that is marked in a piece is hidden from it.
+  Measured on 1519 places hidden on clean film of two real frames (error against the truth, 5x5 mean, of 255): 3600 dpi 5.10
+  against 5.62 with the model everywhere, 1800 dpi 6.22 against 6.28; at `EVEN` 3 single places lose up to 15. Pieces for the
+  model on the 3600 dpi frame 117 -> 59; on an owner's 1800 dpi frame 69 -> 63 (its places on picture are spread over the
+  frame). `EVEN = 0` sends every place to the model.
+- The record of a repair names its marks (`repaired.of`, the key of the patch), and the page is told whether they are the marks
+  of now (`current`); it keeps the very marks a repair was made of, not their count. The page sends one saving at a time, of a
+  frame only its last change, and Repair waits for it.
+- What the model gave is remembered by what the model sees (`Marks.remembered`: the hidden pixels are no part of the key, the
+  model gives the same answer whatever lies there), and written every `KEEP_EVERY` pieces. A kept patch is given without
+  waiting for the repair of another frame (`Marks.patch`).
+- Keys go by the letter where the layout has Latin letters and by the place of the key otherwise (`keyOf` in `dust.html`).
 - `infrared.raw` of a scan stays when frames are added to it without infrared. The lines of those frames are 65535, clear
   film: no marks come from them.
 
@@ -293,6 +364,25 @@ from; with it the server lets the browser keep them for an hour (`server.kept`),
 `python app/server.py --simulate <pass.raw>` plays a stored pass of a 135. `--simulate-model 135i`, `8200i` or `8300i` plays it as
 that model (`app/simulated.py`): with its stages and resolutions, a frame at a time where the holder is pushed by hand, and
 the infrared light.
+
+## The memory
+
+`app/memory.py`, 2026-12-25. Looked for leaks first: of a 7200 dpi scan opened, exported and closed again 20 MB stay alive in
+Python and numpy (tracemalloc), the same after the second time, so nothing leaks. What grew was the footprint, 2 to 7 GB: macOS's
+allocator keeps large freed blocks for the next asking. `malloc_zone_pressure_relief` gives nothing back, and `MallocLargeCache=0`
+in the environment does, but every step then takes the memory anew (a frame's export 2.5 s instead of 1.7 s). 256 small blocks taken
+and freed push the large ones out of the allocator's queue (5.1 GB to 18 MB in 0.1 s): `hand_back`.
+
+- `Keeper.look`, once a second: hands back when the program has rested for three looks, or at once when it is over the
+  limit; then lets go what can be made again (the crops kept of the open scan, then the model of the dust repair).
+- The model (1 GB, 2.5 s to load) stays between repairs. It goes after 10 minutes without one, or after 20 s when the
+  program is over its limit (`dust.let_lama_go`).
+- `openscan.workers` and `threads.in_order` do less side by side when there is little room. The result is the same.
+- The limit is `memory` in editor.json, in GB: 2 to the computer's memory, half of it when nothing is chosen. `/api/memory` says what
+  the program takes now. It is an aim: with 3 GB the scans at 3600 dpi stayed under it (peak 3.0), one frame of 7200 dpi
+  took 5 GB for a moment and the strip of six opened in 31 s instead of 19 to 27. The window's page is another process and not counted.
+- App Nap: macOS runs a program whose window is covered at the lowest priority; a repair took 26 s instead of 9 there.
+  `desktop.no_nap` asks it not to: 9 to 14 s in the built app, covered or not.
 
 ## The look and the settings
 
