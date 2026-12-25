@@ -1091,11 +1091,18 @@ def let_pictures_go(short: bool) -> bool:
     return any(scan.let_go() for scan in held)
 
 
+def let_model_go(short: bool) -> bool:
+    """The model of the dust repair (dust.let_lama_go), but not while the scanner works: a repair begun during the pass would load it
+    again, and that keeps the thread that takes the lines waiting (docs/several-strips.md). Local addition."""
+    station = getattr(Handler, "station", None)
+    return not (station is not None and station.at_work()) and dust.let_lama_go(short)
+
+
 def look_after_memory() -> None:
     """The memory limit of the settings held (app/memory.py): the pictures kept of the open scans go first, then the model."""
     keeper = memory.keeper
     keeper.chosen = lambda: jsonfile.read(scanner.SCANS / scanner.PREFS_FILE).get("memory")
-    keeper.spares = [let_pictures_go, dust.let_lama_go]
+    keeper.spares = [let_pictures_go, let_model_go]
     threads.tight = lambda: keeper.short
     keeper.start()
 

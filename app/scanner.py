@@ -388,6 +388,11 @@ class Station(LivePicture):
             if self._raw is not None and Path(self._raw.get("out") or Path(self._raw["path"]).parent) == folder:
                 self._raw = None
 
+    def at_work(self) -> bool:
+        """Whether the scanner moves film or gives lines now (local addition)."""
+        with self._lock:
+            return self._busy in STOPPABLE
+
     def works_with(self, name: str) -> bool:
         """Whether the scan folder `name` belongs to the strip under way: its preview, or a scan made of it."""
         with self._lock:

@@ -195,7 +195,7 @@ function drawCloud() {
   line.textContent = f.cloud ? `This folder is kept by ${f.cloud}, which may take scans off this disk to make room, also during a scan. Better choose a folder it does not keep. The scans made so far stay where they are.` : "";
   // the default folder was Documents/OptiScan up to 0.2.1: said the same way to whoever has scans there
   $("set-folder-before").hidden = !f.before;
-  $("set-folder-before").textContent = f.before ? `New scans are kept here, out of the reach of iCloud Drive and OneDrive. The scans made before are still in ${f.before}: open them with Folder… in Scan › Scans.` : "";
+  $("set-folder-before").textContent = f.before ? `New scans are kept here, out of the reach of iCloud Drive and OneDrive. The scans made before, and their rolls, are still in ${f.before}: press Choose… and take that folder to go on with them.` : "";
   bar.hidden = !(f.cloud || f.before) || pref("cloudseen", "") === f.full;
   bar.title = f.cloud ? "The scans folder is kept by a cloud service, which may take scans off this disk: open the settings" : `New scans go to ${f.path}, the earlier ones are still in ${f.before}: open the settings`;
   bar.textContent = f.cloud ? `Scans folder is in ${f.cloud}` : f.before ? `Scans folder is now ${f.path}` : "";
