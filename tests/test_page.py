@@ -179,11 +179,11 @@ class ScannerPanelTests(unittest.TestCase):
         self.scanner = need(self, "scanner")
 
     def test_panel_is_an_aside_with_side_tabs(self):
-        """Scanner and Calibration are the side tabs of the left panel, in this order (Scans is put away since 2026-12-11)."""
+        """Scanner, Scans and Calibration are the side tabs of the left panel, in this order (Scans is back since 2026-12-24)."""
         self.assertEqual(self.panel.tag, "aside")
         tabs = under(need(self, "side-tabs"), "button")
-        self.assertEqual([b.attrs.get("data-v") for b in tabs], ["scanner", "calibration"])
-        self.assertEqual([b.text for b in tabs], ["Scanner", "Calibration"])
+        self.assertEqual([b.attrs.get("data-v") for b in tabs], ["scanner", "scans", "calibration"])
+        self.assertEqual([b.text for b in tabs], ["Scanner", "Scans", "Calibration"])
         self.assertTrue(need(self, "side-tabs").inside(self.panel))
 
     def test_step_headings_in_order(self):
@@ -212,6 +212,24 @@ class ScannerPanelTests(unittest.TestCase):
         self.assertNotIn("sc-width", HTML)
         self.assertIsNone(by_id("sc-exposure"))
         self.assertIsNotNone(by_id("set-exposure"))
+
+    def test_the_order_of_the_passes_is_a_setting(self):
+        """General: the passes of the frames there and back (as ever) or forward only; app/scanner.py reads "passorder"."""
+        select = need(self, "set-passorder")
+        self.assertTrue(select.inside(need(self, "set-general")))
+        self.assertEqual([o.attrs.get("value") for o in under(select, "option")], ["both", "forward"])
+        settings = (ROOT / "app/static/settings.js").read_text()
+        self.assertIn('setPref("passorder", $("set-passorder").value)', settings)
+        self.assertIn('pref("passorder", "both") === "forward"', settings)
+
+    def test_the_memory_limit_is_a_slider(self):
+        """General: the limit in GB, read by the server as "memory", its bounds and what is taken now from /api/memory."""
+        slider = need(self, "set-memory")
+        self.assertEqual((slider.attrs.get("type"), slider.attrs.get("step")), ("range", "1"))
+        self.assertTrue(slider.inside(need(self, "set-general")))
+        settings = SCRIPTS["settings.js"]
+        self.assertIn('fetch("/api/memory")', settings)
+        self.assertIn('setPref("memory", Number($("set-memory").value))', settings)
 
     def test_resolution_is_one_choice(self):
         """One Resolution select: Ultra 7200 (both rows kept), 3600 (both rows averaged), 1800 (and the lines averaged)."""
@@ -281,9 +299,11 @@ class WordsTests(unittest.TestCase):
                 self.assertNotIn("data-icon", n.attrs, f"#{panel}: {n.attrs.get('id') or n.text}")
                 self.assertTrue(n.text, f"#{panel}: a button without words: {n.attrs.get('id')}")
 
-    def test_opening_scans_is_put_away(self):
-        """The Scans side tab is gone and its section stays in the DOM, hidden, for scanner.js, which binds its controls."""
-        self.assertTrue(need(self, "scans").attrs.get("hidden") is not None or "hidden" in need(self, "scans").attrs)
+    def test_scans_made_before_can_be_opened(self):
+        """The Scans side tab has the list of scans; the corrections of the scan on screen are kept before another is opened."""
+        self.assertNotIn("hidden", need(self, "scans").attrs)
+        js = (STATIC / "scanner.js").read_text()
+        self.assertIn("openOnServer({ name: v, earlier: true })", js)
         for i in ("scan-list", "open-scan", "open-folder"):
             self.assertTrue(need(self, i).inside(need(self, "scans")))
 
@@ -313,7 +333,7 @@ class WordsTests(unittest.TestCase):
 
     def test_settings_general_has_the_scans_folder(self):
         """General shows the scans folder with Choose, Default and Show, as the Mac app's menu item did before it was removed."""
-        for i in ("set-folder", "set-folder-choose", "set-folder-default", "set-folder-show"):
+        for i in ("set-folder", "set-folder-before", "set-folder-choose", "set-folder-default", "set-folder-show"):
             self.assertTrue(need(self, i).inside(need(self, "set-general")), i)
         js = (STATIC / "settings.js").read_text()
         self.assertIn("chooseScans({})", js)
@@ -516,7 +536,9 @@ class EditAndExportControlsTests(unittest.TestCase):
         stops = re.findall(r"await [^;]+;\s*(if \(turn != opening\) return;)?", body)
         self.assertEqual(len(stops), 2)
         self.assertTrue(all(stops), body)
-        self.assertLess(body.index("if (turn != opening) return;\n  take(kept);"), body.index("picture = img"))
+        self.assertLess(body.index("if (turn != opening) return;  // after what is on its way"), body.index("  if (kept.error)"))
+        self.assertLess(body.index("  if (kept.error)"), body.index("  take(kept);"))
+        self.assertLess(body.index("  take(kept);"), body.index("picture = img"))
         self.assertIn(".then(i => { if (turn == opening)", body)
         self.assertIn("if (irRead) openInfrared(n, turn);", body)  # the infrared is read when the person asks for it (local addition)
         self.assertNotIn("API + 'read", body)
@@ -529,9 +551,12 @@ class EditAndExportControlsTests(unittest.TestCase):
         waits = re.findall(r"await [^;]+;\s*(if \(turn != opening\) return false;)?", shown)
         self.assertTrue(waits and all(waits), shown)
         self.assertIn("await told();\n  if (frame != n) return;", page)  # and it is only asked for the frame that is open
-        save = re.search(r"async function save\(\) \{(.*?)\}\n", page, re.S).group(1)
-        self.assertIn("m = marks.length, k = checked.length", save.split("await")[0])
-        self.assertIn("info.marked[n] = m; info.checked[n] = k", save.split("await")[1])
+        # a saving counts the marks of the frame it was made in, at that moment; the answer may come when another is open
+        save = re.search(r"function save\(more\) \{(.*?)\}\n", page, re.S).group(1)
+        self.assertIn("waiting.set(frame, {", save)
+        self.assertIn("m: marks.length, k: checked.length", save)
+        send = re.search(r"async function send\(\) \{(.*?)\n  sending = null;", page, re.S).group(1)
+        self.assertIn("info.marked[n] = w.m; info.checked[n] = w.k", send.split("await")[1])
         self.assertIn("kept.infrared_bw", page)
 
     def test_the_cut_panel_says_what_is_there_and_what_the_mouse_does(self):

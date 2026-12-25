@@ -3,20 +3,43 @@
 What changed for the people who use the program. The newest version is at the top; the version of a copy is in
 Settings › General › About and in `optiscan --version`.
 
-## Not released yet
+## 0.3.1 (2026-12-25)
 
-From what owners of an OpticFilm 8200i and a 135i sent. Nothing of this has run on a scanner yet.
+This version has not run on a scanner yet, like 0.3.0.
+
+- **Memory: a slider in Settings › General** says how much memory the program aims to stay under, from 2 GB to all the
+  computer has; half of it unless you choose. Below the slider stands what the program takes now. With less it does fewer things side
+  by side and is slower. One very large frame may take it over the limit for a moment: a 7200 dpi frame needs about 5 GB.
+- **The program gives memory back when it rests.** It let go of a scan before too, but macOS kept 2 to 6 GB of it in the
+  program's name. A 3600 dpi scan that is open and not worked on takes about 0.25 GB now, and 1.3 GB when dust was
+  repaired in the last ten minutes, because the model stays ready for the next repair.
+- **On a Mac a repair or an export goes on at nearly full speed when the window is covered by another one.** macOS slowed the
+  program down there, a repair to a third of its speed and less.
+- **Dust repair is ten to twenty times quicker on Macs with an Apple chip**: a frame with 754 marks at 3600 dpi took about 15 seconds
+  instead of about four and a half minutes on an M3, one with 1259 marks at 1800 dpi 37 seconds instead of nearly six
+  minutes. The model runs on the graphics chip there, and small specks go to it sixteen at a time. On other computers it still
+  runs on the processor, in less time than before too. Both ideas, the rewritten model and the specks put together, are
+  tsaijack's.
+
+## 0.3.0 (2026-12-25)
+
+From what owners of an OpticFilm 8200i and a 135i sent. This version itself has not run on a scanner yet.
 
 - **OpticFilm 135i: the infrared lay beside the picture on dense frames**, so the marks fell beside the dust. Found by
   sipkewoudstra, with the repair.
 - **OpticFilm 135i: the infrared lay about a millimetre beside the picture in a panorama holder**, which has no bars to
   place it by, and nearly every mark missed its dust. It is placed by the dust itself now, in every holder. Reported by
   alfonscarpio. A scan already made keeps its old infrared: scan the frames again.
+- **OpticFilm 135i: the infrared follows the dust along the frame**, because the holder does not move quite evenly, and also where
+  the first frame after a turn swings aside, as tsaijack measured on theirs. Only the infrared: the picture of such a frame is not
+  straightened.
 - **A long scratch along the film was marked and repaired in pieces only.** It is marked along its whole length now, and
   repaired where it is faint too, also when marked by hand.
 - **An export never writes over an earlier one**: a file that is there stays, the new one is called `frame-1-v2`, `-v3` and so on.
 - **Dust marks stay when a frame is cut anew**, also when two frames are made one or one is made two. What lies outside the
   new frame comes back when the frame reaches it again.
+- **Scans made before can be opened again**: Scan › Scans lists what is in the scans folder, with every scan's corrections as they
+  were left, so film can be scanned now and edited another day. Closing the app does not ask whether to delete such a scan.
 - **A dust repair can be stopped**; the next Repair goes on from the pieces already made. All three asked for by alfonscarpio.
 - Edit: hold `\` to see the frame without its corrections, or press the picture in the plain look (Space). By sipkewoudstra.
 - **Dark parts of a negative came out plain black** in frames the program makes darker (much sky over a dark street).
@@ -27,10 +50,39 @@ From what owners of an OpticFilm 8200i and a 135i sent. Nothing of this has run 
 - A picture too large for a TIFF (4 GB) is refused in words.
 - **A Mac that goes to sleep during a scan** (the lid closed, Sleep chosen) stops the scan first, as Stop does. A pass of
   a 135i cannot be ended where it is and goes on.
+- **A scans folder in iCloud Drive could end the program in the middle of a scan**, with the holder inside: macOS took a file off
+  the disk that the program was reading. While the scanner works such files are read in another way now, and one that is gone
+  costs a piece of the live picture and not the scan. Settings › General and the top bar say when the scans folder is kept by
+  iCloud Drive or another cloud service. Reported by sipkewoudstra.
+- **New scans are kept in `OptiScan` in your home folder**, no longer in `Documents/OptiScan`: iCloud Drive and OneDrive may
+  keep Documents. The scans made so far stay where they are; open them with Folder… in Scan › Scans, or choose the former
+  folder again in Settings › General. Your settings and the calibration go along. A folder you chose yourself stays.
 - Frames added to a scan or a preview: a full disk or a crash in the middle left a scan that looked whole and was not.
 - A program killed in a run of frames leaves beside the passes already read what they are developed with. The app does
   not put them together by itself yet.
 - JPEG files name their resolution, the scanner and this program.
+- The Instagram export of a very grainy frame failed, and the rest of the export with it.
+- **Passes of the frames: There and back, or Forward only** (Settings › General, Being tried). Forward only scans every frame
+  in one direction and takes 15 to 40 seconds more a strip. It is for a scanner whose first frame after the turn comes out
+  aside or turned, as one owner's 135i does (issue 26, by tsaijack). Not tried on a scanner yet; There and back stays the default.
+- **Dust: an infrared mark beside a dark part of the picture repainted that part and left the speck.** A mark from the
+  infrared picture now takes only what is lighter than the film around it (darker on a slide), and where nothing stands
+  out under it the picture stays as it is: before, the whole brush was replaced. In an owner's 1800 dpi frame 40 % fewer
+  pixels are replaced. Marks made by hand are repaired as before. Every kept repair is made again once.
+- **Dust: a speck on even film is filled without the model**: a smooth surface through the film around it, with grain made
+  up as this film's. Only the places with picture under them go to the model. A 3600 dpi test frame with 754 marks is
+  repaired in 4.5 minutes where it took 8.5; an owner's 1800 dpi frame gains less (63 pieces for the model in place of 85),
+  its dust lies on picture more often. On 1519 test places with the truth known such a fill lay as near to the truth as the
+  model's, or nearer.
+- **Dust: a second Repair after a few marks were changed asks the model only for the pieces around them**, not for most
+  of the frame again, and what the model gave is kept every ten pieces, so a repair cut short goes on from there.
+- **Dust: the page knows which marks a repair was made of.** It counted them, so a mark rubbed out and another made
+  were taken for repaired. Changes are saved one after another, and Repair waits for the last one.
+- **Dust: the keys work with any keyboard layout** (with a Russian one none of the letters did), Cmd+Z takes a change back
+  and Shift+Z brings it again, one drag of Erase is one step of Undo, and a running repair says about how long it still takes.
+- **Dust: marks from Redo from infrared that were rubbed out no longer come back** when Infrared capture is switched on later.
+- Dust: the dust of a frame is found in its infrared picture about twice as quickly (the same marks), and an export of
+  repaired frames no longer waits while another frame is repaired.
 
 ## 0.2.1 (2026-12-23)
 

@@ -22,7 +22,8 @@ cuts the same piece of film out of both files, and nothing in the colour path ch
 and colour lines in turn); `stored` opens infrared.raw; `window_mask` and `shapes` are what the
 editor's Dust window asks for a frame (app/dust.py). `window_mask` works the frame in bands of
 lines from the mapped files (`mask_in_bands`): the same mask as film_area, transmission and
-dust_mask give for the whole picture at once, in a few hundred megabytes whatever the frame.
+dust_mask give for the whole picture at once, in under a gigabyte (about 800 MB for a frame at 3600 on four
+threads).
 """
 
 from __future__ import annotations
@@ -31,6 +32,9 @@ import json
 from pathlib import Path
 
 import numpy as np
+
+from ..stored import here
+from . import threads
 
 FILE = "infrared.raw"
 SHIFT = (24, 12, 0)  # frames.SHIFT (not imported: this module needs numpy only; tests/test_infrared.py holds them equal)
@@ -137,17 +141,38 @@ def _clear_columns(sample, inside, q, columns):
                                for a in range(0, width, columns)]).astype(np.float32)
     if not inside.any():
         return np.full(width, np.float32(np.percentile(sample.astype(np.float32), q)))
-    # the level of the film as a whole, for the columns without film: the percentile of the film pixels, taken in
-    # pieces so that no second copy of the sample is made (boolean indexing keeps the order of the whole)
-    film = np.concatenate([sample[a:a + 256][inside[a:a + 256]].astype(np.float32) for a in range(0, len(sample), 256)])
-    level = np.full(width, np.float32(np.percentile(film, q)))
-    del film
-    for a in range(0, width, columns):
+
+    def whole_film():
+        """The level of the film as a whole, for the columns without film: the percentile of the film pixels, taken in
+        pieces so that no second copy of the sample is made (boolean indexing keeps the order of the whole)."""
+        film = np.concatenate([sample[a:a + 256][inside[a:a + 256]].astype(np.float32) for a in range(0, len(sample), 256)])
+        return np.float32(np.percentile(film, q))
+
+    def piece(a):
+        """(the levels of the columns from `a` on, which of them have no film). np.percentile takes many columns at once
+        only when all have as many values (np.nanpercentile calls Python for every column), so the columns are taken
+        in groups of one count of film pixels."""
         part, on = sample[:, a:a + columns].astype(np.float32), inside[:, a:a + columns]
-        cols = on.any(axis=0)
-        if cols.any():
-            level[a:a + columns][cols] = np.nanpercentile(np.where(on, part, np.nan)[:, cols], q, axis=0)
-    return level
+        count = on.sum(axis=0)
+        level = np.empty(len(count), np.float32)
+        whole = count == len(sample)
+        if whole.any():  # every line of the column is film: nothing to leave out
+            level[whole] = np.percentile(part[:, whole], q, axis=0)
+        some = (count > 0) & ~whole
+        if some.any():
+            part = np.where(on[:, some], part[:, some], np.float32(np.nan))
+            part.sort(axis=0)  # the film pixels of every column first (nan sorts last)
+            counts, mine = count[some], np.empty(int(some.sum()), np.float32)
+            for n in np.unique(counts):
+                same = counts == n
+                mine[same] = np.percentile(part[:n, same], q, axis=0)
+            level[some] = mine
+        return level, count == 0
+
+    film_level, *pieces = _on_threads(lambda a: whole_film() if a is None else piece(a), [None, *range(0, width, columns)])
+    for level, none in pieces:
+        level[none] = film_level
+    return np.concatenate([level for level, _ in pieces])
 
 
 def transmission(ir, rgb=None, clear=None, iterations=5, sigmas=3.0, area=None, local=31, wide=127):
@@ -288,7 +313,9 @@ def mask_in_bands(ir, channels=None, sure=0.93, maybe=0.97, grow=1, local=31, wi
     picture, found first from a few lines (the film's level, the clear level of each column, the fit of the
     colours), or reaches a known number of lines (AREA_REACH, LEVEL_REACH), which are read with the band. The
     defects, and the holes of the film area, are joined across the bands: they are worked as runs of the whole picture. The mask
-    is that of the whole picture worked at once, to the last bit of a mean (tests/test_infrared.py)."""
+    is that of the whole picture worked at once, to the last bit of a mean (tests/test_infrared.py). The bands are
+    worked on the shared threads (threads.py): each writes only its own lines, and as many are in memory at a time as
+    there are threads."""
     h, w = ir.shape
     if band is None:
         band = 6_000_000 // max(w, 1) - 2 * LEVEL_REACH
@@ -297,14 +324,20 @@ def mask_in_bands(ir, channels=None, sure=0.93, maybe=0.97, grow=1, local=31, wi
     cut, edge = _film_cut(ir), 15
     film = np.zeros((h, w), bool)
     lines = band + 2 * (LEVEL_REACH - AREA_REACH)  # as many lines read at a time as for the transmission
-    for a in range(0, h, lines):
+
+    def area_of(a):
         r0, r1 = max(0, a - AREA_REACH), min(h, a + lines + AREA_REACH)
         film[a:a + lines] = _film(np.asarray(ir[r0:r1], np.float32) > cut)[a - r0:a - r0 + lines]
+
+    _on_threads(area_of, range(0, h, lines))
     _fill_holes(film)
     area = np.zeros((h, (w + 7) // 8), np.uint8)
-    for a in range(0, h, lines):
+
+    def edge_of(a):
         r0, r1 = max(0, a - edge), min(h, a + lines + edge)
         area[a:a + lines] = np.packbits(_film_edge(film[r0:r1], edge)[a - r0:a - r0 + lines], axis=1)
+
+    _on_threads(edge_of, range(0, h, lines))
     del film
 
     def inside(rows):
@@ -322,11 +355,14 @@ def mask_in_bands(ir, channels=None, sure=0.93, maybe=0.97, grow=1, local=31, wi
         del rgb, on
     # the transmission, band by band, kept only as 0 clean, 1 maybe, 2 sure
     level = np.zeros((h, w), np.uint8)
-    for a in range(0, h, band):
+
+    def level_of(a):
         r0, r1 = max(0, a - LEVEL_REACH), min(h, a + band + LEVEL_REACH)
         t = _transmission(ir[r0:r1], clear, inside(slice(r0, r1)),
                           None if channels is None else [c[r0:r1] for c in channels], coef, local, wide)[a - r0:a - r0 + band]
         level[a:a + band] = (t < maybe).view(np.uint8) + (t < sure).view(np.uint8)
+
+    _on_threads(level_of, range(0, h, band))
     del area
     return _dilate_rows(_hysteresis(level), grow)
 
@@ -401,9 +437,10 @@ def _hysteresis(level, block=256):
         return level
     width = level.shape[1] + 1
     good = np.zeros(lab.max() + 1, bool)
+    key = ys * width + x0
     for a in range(0, level.shape[0], block):
-        sy, sx = np.nonzero(level[a:a + block] == 2)
-        run = np.searchsorted(ys * width + x0, (sy + a) * width + sx, side="right") - 1
+        sy, sx = np.divmod(np.flatnonzero(level[a:a + block] == 2), level.shape[1])  # a flat search: np.nonzero of two dimensions is several times slower
+        run = np.searchsorted(key, (sy + a) * width + sx, side="right") - 1
         good[lab[run]] = True
     use = good[lab]
     first = np.searchsorted(ys, np.arange(0, level.shape[0] + block, block))
@@ -472,8 +509,8 @@ def lay_across(folder, width: int, block: int = 1024):
     in infrared.json of the folder too, or None with the file left as it is: no edges found."""
     folder = Path(folder)
     try:
-        infra = np.memmap(folder / FILE, dtype="<u2", mode="r+").reshape(-1, width)
-        colour = np.memmap(folder / "pass.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+        infra = np.memmap(here(folder / FILE), dtype="<u2", mode="r+").reshape(-1, width)
+        colour = np.memmap(here(folder / "pass.raw"), dtype="<u2", mode="r").reshape(-1, width, 3)
     except (OSError, ValueError):
         return None
     shifts = across_shifts(infra, colour) if len(infra) == len(colour) else None
@@ -531,9 +568,18 @@ def along_shift(infra, colour, reach: int = 400, least: float = 0.5, green: int 
 
 
 DUST_BOX = 6       # dust_place: half the box of film a speck is held against, in pairs of lines and pixels
-DUST_SURE = 2.5    # ... how many times the best match must exceed the best one elsewhere to be believed (3.7 to 60 on
-                   # eight frames of two scanners; 2.1 at most where the infrared was another frame's)
+DUST_SURE = 2.5    # ... how many times the best match must exceed the best one elsewhere to be believed (2.8 to 60 on
+                   # eight frames of two scanners), and
+DUST_SEVERAL = 5   # ... how many places of the film must bear it out, as many as there were of equal weight (_borne). On the same
+                   # frames 28 and more; with the infrared of another frame, or a few specks put anywhere, 3.8 at the most where the
+                   # match looked sure (but for one of 208, of 6.4): one speck beside one dark spot of the picture is a match without a rival
 DUST_BLOCKS = 3    # ... pieces along and across the frame its drift is measured in
+PIECE_SEVERAL = 4  # ... and the places that must bear out a piece of the frame
+DRIFT_LINES = 20   # ... the most the film was seen to drift within a frame is 17 lines: a steeper line is a piece gone wrong
+FOLLOW = (100, 200)    # _followed: every so many pairs of lines the place is measured anew, on so many
+FOLLOW_REACH = (20, 30)  # ... as far as this from the straight line, in pairs of lines and of pixels
+SWING = 4          # ... pairs of pixels: from here on the picture has swung aside, less is the noise of the measure
+BORNE_CELL = 24    # _borne: pairs (called CELL upstream, which made the cells of _local_level 24 pixels too; local change)
 
 
 def _pairs(a):
@@ -581,24 +627,48 @@ def _match(a, b, along: int, across: int):
         bend = lo - 2 * top + hi
         return 0.5 * (lo - hi) / bend if bend < 0 else 0.0
 
-    return y - along + finer(c[y - 1, x], c[y + 1, x]), x - across + finer(c[y, x - 1], c[y, x + 1]), top / max(float(other.max()), 1e-9)
+    dy, dx = y - along + finer(c[y - 1, x], c[y + 1, x]), x - across + finer(c[y, x - 1], c[y, x + 1])
+    return float(dy), float(dx), top / max(float(other.max()), 1e-9)  # (they go into infrared.json)
+
+
+def _borne(a, b, dy: int, dx: int) -> float:
+    """How many places of the film bear out that a[y + dy, x + dx] is the place of b[y, x]: the match counted in cells of
+    BORNE_CELL x BORNE_CELL, as so many cells of equal weight (the square of the sum over the sum of the squares)."""
+    h, w = b.shape
+    y0, y1, x0, x1 = max(0, -dy), min(h, a.shape[0] - dy), max(0, -dx), min(w, a.shape[1] - dx)
+    h, w = (y1 - y0) // BORNE_CELL, (x1 - x0) // BORNE_CELL
+    if h < 1 or w < 1:
+        return 0.0
+    y1, x1 = y0 + h * BORNE_CELL, x0 + w * BORNE_CELL
+    near = _box(_box(np.maximum(a, 0), 5, 0), 3, 1)  # the film drifts by a few lines under one match
+    cells = (near[y0 + dy:y1 + dy, x0 + dx:x1 + dx] * np.maximum(b[y0:y1, x0:x1], 0)).reshape(h, BORNE_CELL, w, BORNE_CELL).sum((1, 3), dtype=np.float64)
+    square = float((cells * cells).sum())
+    return float(cells.sum()) ** 2 / square if square > 0 else 0.0
+
+
+def _believed(a, b, along: int, across: int, several: float):
+    """`_match`, or None where it is not sure or too few places of the film bear it out."""
+    dy, dx, sure = _match(a, b, along, across)
+    return (dy, dx, sure) if sure >= DUST_SURE and _borne(a, b, round(dy), round(dx)) >= several else None
 
 
 def dust_place(infra, colour, red: int = 0, reach: int = 400):
     """How the infrared picture `infra` (lines x width) lies on the colour one `colour` (lines x width x 3, its red stored
     `red` lines later) by the dust both show, or None when too little of it agrees: {"late": (at line 0, more per line),
-    "shifts": as across_shifts gives them, "sure"}. infra[y + late(y)] is the place of the picture's line y.
+    "path": how it leaves that line (_followed) or None, "shifts": as across_shifts gives them, "sure"}. infra[y + late(y)] is
+    the place of the picture's line y.
     Needs no bar of the holder in sight: a panorama holder has none between its frames, and there along_shift left the
     infrared 104 to 140 lines off (issue 5, 2026-12-23). The film drifts too, by ten lines within a frame, so the place is
-    measured once for the frame and then in DUST_BLOCKS pieces each way, a straight line through what they say."""
+    measured once for the frame and then in DUST_BLOCKS pieces each way, a straight line through what they say; from there it
+    is followed along the frame."""
     n = min(len(infra), len(colour) - red)
     if n < 4 * reach:
         return None
     a, b = _specks(_pairs(infra[:n]), 5), _specks(_pairs(colour[red:red + n, :, 0]), 3)  # the picture hides more in the colour
-    far = reach // 2
-    dy, _, sure = _match(a, b, far, 6)
-    if sure < DUST_SURE:
+    whole = _believed(a, b, reach // 2, 6, DUST_SEVERAL)
+    if whole is None:
         return None
+    dy, dx, sure = whole
     k = round(dy)
     lo, hi = max(0, -k), min(len(b), len(a) - k)  # the lines of the picture the infrared has too
     a, b = a[lo + k:hi + k], b[lo:hi]
@@ -608,30 +678,91 @@ def dust_place(infra, colour, red: int = 0, reach: int = 400):
     left, right, rows, cols = int(on[0]), int(on[-1]) + 1, [], []
     for i in range(DUST_BLOCKS):
         y0, y1 = len(b) * i // DUST_BLOCKS, len(b) * (i + 1) // DUST_BLOCKS
-        d, _, good = _match(a[y0:y1], b[y0:y1], 12, 6)
-        if good >= DUST_SURE:
-            rows.append((lo + (y0 + y1) / 2, k + d))
+        if one := _believed(a[y0:y1], b[y0:y1], 12, 6, PIECE_SEVERAL):
+            rows.append((lo + (y0 + y1) / 2, k + one[0]))
         x0, x1 = left + (right - left) * i // DUST_BLOCKS, left + (right - left) * (i + 1) // DUST_BLOCKS
-        _, d, good = _match(a[:, x0:x1], b[:, x0:x1], 12, 6)
-        if good >= DUST_SURE:
-            cols.append(((x0 + x1) / 2, d))
+        if one := _believed(a[:, x0:x1], b[:, x0:x1], 12, 6, PIECE_SEVERAL):
+            cols.append(((x0 + x1) / 2, one[1]))
 
-    def line(points, plain):  # (value at 0, more per unit); two pieces next to each other say too little of a slope
-        if len(points) < DUST_BLOCKS:
-            return (float(np.mean([p[1] for p in points])) if points else plain), 0.0
-        more, at = np.polyfit([p[0] for p in points], [p[1] for p in points], 1)
-        return float(at), float(more)
+    def line(points, plain, most):  # (value at 0, more per unit); two pieces next to each other say too little of a slope
+        if len(points) == DUST_BLOCKS:
+            at, value = np.array(points).T
+            more, zero = np.polyfit(at, value, 1)
+            if abs(more) * (at[-1] - at[0]) <= most and np.abs(zero + more * at - value).max() <= most / 4:
+                return float(zero), float(more)
+        return plain, 0.0  # pieces that do not lie on a line: what the whole frame said
 
-    (y_at, y_more), (x_at, x_more) = line(rows, dy), line(cols, 0.0)
+    (y_at, y_more), (x_at, x_more) = line(rows, dy, DRIFT_LINES / 2), line(cols, dx, ACROSS_REACH)
+    path = _followed(a, b, left, right, lo, k, lambda y: y_at + y_more * y, lambda x: x_at + x_more * x)
     ends = [(2.0 * x, -2 * (x_at + x_more * x)) for x in (left, right)]  # pixels the colour lies after the infrared
-    return {"late": (2 * y_at, y_more), "shifts": tuple(ends), "sure": round(sure, 2)}
+    return {"late": (2 * y_at, y_more), "path": path, "shifts": tuple(ends), "sure": round(sure, 2)}
 
 
-def moved_along(infra, late):
-    """`infra` with its lines on those of the picture: `late` as dust_place gives it. The nearest line is taken; past
-    the ends the last one there is."""
-    y = np.arange(len(infra))
-    return np.asarray(infra)[np.clip(np.rint(y + late[0] + late[1] * y).astype(np.int64), 0, len(infra) - 1)]
+def _followed(a, b, left: int, right: int, lo: int, k: int, late, aside):
+    """How the picture leaves the straight line `late(y)` (pairs of lines) along the frame, by the same dust in pieces of FOLLOW:
+    {"lines", "late": (left, right), "aside", "at": (x left, x right)}, at every line of "lines" the lines the infrared lies late
+    by beyond the straight one, at the pixels "at", and the pixels it lies aside; or None. `a` and `b`: the specks of the infrared
+    from line lo + k on and of the picture from `lo`; `aside(x)`: the pairs of pixels they lie apart already.
+    The holder does not move quite evenly: 4 to 7 lines to and fro within a frame of a 135i. And the first frame after the holder
+    turned round has swung on one owner's: 42 to 50 pixels aside and half a degree round over its first 2000 lines, back
+    within 600 (issues 26 and 28, 2026-12-24). So the two halves of the frame are measured each for itself, and where they
+    say no such thing the frame's whole width once, along the film only."""
+    step, size = FOLLOW
+
+    def measured(x0, x1):
+        found = []
+        for y in range(0, len(b) - size + 1, step):
+            d = round(late(lo + y + size / 2)) - k  # the straight line's place, so far is it from there on
+            if y + d < 0 or y + d + size > len(a):
+                continue
+            if one := _believed(a[y + d:y + d + size, x0:x1], b[y:y + size, x0:x1], *FOLLOW_REACH, PIECE_SEVERAL):
+                at = lo + y + size / 2
+                found.append((at, k + d + one[0] - late(at), one[1] - aside((x0 + x1) / 2), one[2]))
+        near = lambda p, q: abs(p[1] - q[1]) <= 2.5 and abs(p[2] - q[2]) <= 6  # noqa: E731
+        return [p for i, p in enumerate(found) if p[3] >= 2 * DUST_SURE or any(near(p, q) for q in found[max(0, i - 1):i] + found[i + 1:i + 2])]
+
+    middle = (left + right) // 2
+    one, other = ({p[0]: p for p in measured(*half)} for half in ((left, middle), (middle, right)))
+    both = sorted(one.keys() & other.keys())
+    if both and sum(abs(p[2]) >= SWING for p in one.values()) + sum(abs(p[2]) >= SWING for p in other.values()) >= 4:
+        lines = np.array(sorted(one.keys() | other.keys()))
+        known = {y: other[y][1] - one[y][1] for y in both}  # where one half says nothing: as at the nearest lines
+        known.update({y: 0.0 for y in one.keys() ^ other.keys() if abs((one.get(y) or other[y])[2]) < SWING})  # but not swung: not turned
+        turned = np.interp(lines, sorted(known), [known[y] for y in sorted(known)])
+        l = np.array([one[y][1] if y in one else other[y][1] - t for y, t in zip(lines, turned)])
+        sideways = np.array([np.mean([h[y][2] for h in (one, other) if y in h]) for y in lines])  # the film is stiff: the same for both
+        if abs(sideways[-1]) >= SWING and lo + len(b) - lines[-1] >= 2 * size:  # little dust after it: the swing is not to last for ever
+            lines = np.append(lines, lines[-1] + 1.5 * size)
+            l, turned, sideways = (np.append(v, 0.0) for v in (l, turned, sideways))
+        return {"lines": 2 * lines, "late": (2 * l, 2 * (l + turned)), "aside": 2 * sideways, "at": (1.5 * left + 0.5 * right, 0.5 * left + 1.5 * right)}
+    whole = np.array(measured(left, right))
+    if len(whole) < 3:
+        return None
+    light = np.minimum(whole[:, 3], 10)  # each with its neighbours, the surer the more
+    pad = lambda v: np.pad(v, 1)  # noqa: E731
+    near = lambda v: pad(v)[:-2] + 2 * v + pad(v)[2:]  # noqa: E731
+    along = 2 * near(whole[:, 1] * light) / near(light)
+    return {"lines": 2 * whole[:, 0], "late": (along, along), "aside": np.zeros(len(whole)), "at": (2.0 * left, 2.0 * right)}
+
+
+def moved_along(infra, late, path=None):
+    """`infra` with its lines on those of the picture: `late` and `path` as dust_place gives them. The nearest line is taken
+    (and the nearest pixel, where the picture swung aside); past the ends the last one there is."""
+    infra = np.asarray(infra)
+    y, last = np.arange(len(infra)), len(infra) - 1
+    source = y + late[0] + late[1] * y
+    if path is None:
+        return infra[np.clip(np.rint(source).astype(np.int64), 0, last)]
+    l, r = (np.interp(y, path["lines"], v) for v in path["late"])
+    if not np.any(path["aside"]):
+        return infra[np.clip(np.rint(source + l).astype(np.int64), 0, last)]
+    x, (x0, x1) = np.arange(infra.shape[1]), path["at"]
+    share, sideways = (x - x0) / (x1 - x0), np.rint(np.interp(y, path["lines"], path["aside"])).astype(np.int64)
+    out = np.empty_like(infra)
+    for i in range(len(infra)):
+        lines = np.rint(source[i] + l[i] + (r[i] - l[i]) * share).astype(np.int64)
+        out[i] = infra[np.clip(lines, 0, last), np.clip(x + sideways[i], 0, len(x) - 1)]
+    return out
 
 
 ACROSS_REACH = 5.0  # pixels: an edge found farther than this from itself in the other picture is not believed
@@ -704,7 +835,7 @@ def stored(folder, width: int, lines: int):
     try:
         if lines <= 0 or path.stat().st_size != lines * width * 2:
             return None
-        return np.memmap(path, "<u2", "r").reshape(lines, width)
+        return np.memmap(here(path), "<u2", "r").reshape(lines, width)
     except (OSError, ValueError):
         return None
 
@@ -807,7 +938,11 @@ def _box(a, n, axis):
     cs[at(1, 1 + n // 2)] = a[at(0, 1)]
     cs[at(1 + n // 2, 1 + n // 2 + size)] = a
     cs[at(1 + n // 2 + size, None)] = a[at(size - 1, None)]
-    np.cumsum(cs, axis=axis, out=cs)
+    if axis == 0 and a.ndim > 1:  # the same sums, added a line at a time over contiguous memory; np.cumsum walks every column
+        for y in range(1, size + n):
+            np.add(cs[y - 1], cs[y], out=cs[y])
+    else:
+        np.cumsum(cs, axis=axis, out=cs)
     out = np.empty(a.shape, np.float32)
     upper, lower = cs[at(n, None)], cs[at(None, -n)]
     for y in range(0, a.shape[0], 64):  # in pieces: no second picture in float64
@@ -847,34 +982,48 @@ def _dilate_rows(a, n, block=512):
 def _runs(m, block=256):
     """Horizontal runs of True (or of anything but 0) in `m` with component numbers (8 neighbours): rows, first x,
     x after the last, label. Runs are listed row by row, so there are few of them for a sparse mask. The picture
-    is read `block` lines at a time."""
+    is read `block` lines at a time. A component's number is the rank of its last run among the last runs of all."""
+    h, w = m.shape
+    wide = w + 2  # a clean pixel at either end of every line, so that no run goes over into the next
     ys, x0, x1 = [], [], []
-    for a in range(0, m.shape[0], block):
-        d = np.diff(np.pad(np.asarray(m[a:a + block]) != 0, ((0, 0), (1, 1))).view(np.int8), axis=1)
-        y, x = np.nonzero(d == 1)
-        ys.append(y + a)
-        x0.append(x)
-        x1.append(np.nonzero(d == -1)[1])
+    for a in range(0, h, block):
+        part = np.asarray(m[a:a + block]) != 0
+        flat = np.zeros((len(part), wide), bool)
+        flat[:, 1:-1] = part
+        flat = flat.ravel()  # searched as one line: np.nonzero of two dimensions is several times slower
+        first = np.flatnonzero(flat[1:] & ~flat[:-1])  # the clean pixel before a run: in the padded line, the run's column
+        last = np.flatnonzero(flat[:-1] & ~flat[1:])   # the last pixel of a run: in the padded line, the column after it
+        ys.append(first // wide + a)
+        x0.append(first % wide)
+        x1.append(last % wide)
     ys, x0, x1 = (np.concatenate(v) if v else np.zeros(0, np.intp) for v in (ys, x0, x1))
-    parent = np.arange(len(ys))
+    count = len(ys)
+    # The runs of the line above that touch run i: from the first that ends at or after x0[i] up to the last that
+    # starts at or before x1[i]. With the line in the key, one search does it for all the runs at once.
+    lo = np.searchsorted(ys * wide + x1, (ys - 1) * wide + x0, side="left")
+    hi = np.searchsorted(ys * wide + x0, (ys - 1) * wide + x1, side="right")
+    touching = np.maximum(hi - lo, 0)
+    u = np.repeat(np.arange(count), touching)  # every pair of runs that touch: u below, v above
+    v = np.arange(len(u)) - np.repeat(np.cumsum(touching) - touching, touching) + np.repeat(lo, touching)
+    parent = np.arange(count)
+    while len(u):  # every tree hangs itself on the largest root it touches, then all point at their roots
+        pu, pv = parent[u], parent[v]
+        apart = pu != pv
+        if not apart.any():
+            break
+        u, v, pu, pv = u[apart], v[apart], pu[apart], pv[apart]
+        np.maximum.at(parent, np.minimum(pu, pv), np.maximum(pu, pv))
+        while True:
+            up = parent[parent]
+            if np.array_equal(up, parent):
+                break
+            parent = up
+    return ys, x0, x1, np.unique(parent, return_inverse=True)[1].ravel()
 
-    def find(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
 
-    first = np.searchsorted(ys, np.arange(m.shape[0] + 1))
-    for i in range(len(ys)):
-        a, b = first[ys[i] - 1] if ys[i] else 0, first[ys[i]]
-        if not ys[i]:
-            continue
-        j = a + int(np.searchsorted(x1[a:b], x0[i], side="left"))  # first run above ending at or after x0
-        while j < b and x0[j] <= x1[i]:
-            parent[find(j)] = find(i)
-            j += 1
-    roots = np.array([find(i) for i in range(len(ys))], int)
-    return ys, x0, x1, np.unique(roots, return_inverse=True)[1].ravel()
+def _on_threads(work, items):
+    """[work(item) for item in items], made on the shared threads (threads.in_order)."""
+    return list(threads.in_order(work, items))
 
 
 def _paint(shape, ys, x0, x1, use):

@@ -2,6 +2,7 @@
 their frame, the cache key, and a scan outside the scans folder served, edited and exported where it is."""
 
 import json
+import shutil
 import sys
 import tempfile
 import threading
@@ -458,6 +459,9 @@ class Served(unittest.TestCase):
         self.j("/api/scans/folder", {"path": str(self.scans)})  # back: its own choices stay as they were
         self.assertEqual(json.loads((self.scans / scanner.PREFS_FILE).read_text()), {"step": 5})
         self.assertEqual(self.j("/api/scans/folder", {"default": True})[1]["full"], str(default.resolve()))
+        self.assertIsNone(self.j("/api/scans/folder")[1]["before"])
+        settings.write_text(json.dumps({"scans_before": str(self.scans)}))  # moved by the application out of the former default
+        self.assertEqual(self.j("/api/scans/folder")[1]["before"], str(self.scans))
         self.assertEqual(self.j("/api/scans/folder", {"path": "relative"})[0], 400)
         with mock.patch.object(server.desktop, "choose_folder", return_value=None):
             self.assertEqual(self.j("/api/scans/folder", {}), (200, {"cancelled": True}))
@@ -480,6 +484,38 @@ class Served(unittest.TestCase):
         code, d = self.j("/api/project/delete", {"confirm": "keep"})
         self.assertEqual(code, 400, d)
         self.assertEqual((keep / "note.txt").read_text(), "KEEP")
+
+    def test_a_scan_opened_from_the_list_is_kept_when_the_app_closes(self):
+        mine, made = self.scans / "20261201-100000", self.scans / "20261202-100000"
+        for folder in (mine, made):
+            shutil.copytree(self.folder, folder)
+        self.addCleanup(setattr, server.Handler, "earlier", None)
+        self.assertEqual([s["name"] for s in self.j("/api/scans")[1]], [made.name, mine.name])
+        self.j("/api/open", {"name": mine.name, "earlier": True})
+        self.ready()
+        self.assertTrue(self.j("/api/project")[1]["earlier"])
+        self.j("/api/open", {"name": mine.name, "mirror": True})  # turned over: still the one of before
+        self.ready()
+        self.assertTrue(self.j("/api/project")[1]["earlier"])
+        self.assertEqual(self.j("/api/open", {"name": "20261203-100000", "earlier": True})[0], 404)  # gone: the one open stays
+        self.assertEqual(self.j("/api/project")[1]["name"], mine.name)
+        self.assertTrue(self.j("/api/project")[1]["earlier"])
+        self.j("/api/open", {"name": made.name})  # the scan just made, opened by the page itself
+        self.ready()
+        self.assertFalse(self.j("/api/project")[1]["earlier"])
+
+    def test_deleting_an_earlier_scan_forgets_no_strip(self):
+        mine, strip = self.scans / "20261201-100000", self.scans / "20261202-100000"
+        for folder in (mine, strip):
+            shutil.copytree(self.folder, folder)
+        self.addCleanup(setattr, server.Handler, "earlier", None)
+        station = server.Handler.station
+        station._strip_root = strip.name
+        for folder, root in ((mine, strip.name), (strip, None)):
+            self.j("/api/open", {"name": folder.name, "earlier": True})
+            self.ready()
+            self.assertEqual(self.j("/api/project/delete", {"confirm": folder.name})[0], 200)
+            self.assertEqual(station._strip_root, root)
 
     def test_cut_through_the_api_and_back(self):
         self.j("/api/open", {"path": str(self.folder)})

@@ -17,17 +17,19 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import frames, framescan, meter, models, session  # noqa: E402
+from optiscan import frames, framescan, meter, models, session, stored  # noqa: E402
 from optiscan.picture import fill, wide  # noqa: E402
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 from joins import (INFRARED_PART, across_window, anew, cut_windows, forward_preview, frames_text, infrared_parts, infrared_place,  # noqa: E402
-                   join_frames, join_infrared, join_passes, join_preview, made_at, model_of, own_fills, preview_place,
+                   infrared_ways, join_frames, join_infrared, join_passes, join_preview, made_at, model_of, own_fills, preview_place,
                    scale_for, station_model, straight_passes, table_level, told)
 from livepicture import (ALIGN_REACH, ALIGN_ROWS, FINE, FINE_PIXELS, FINE_WIDTH, STRIP_PIXELS, STRIP_WIDTH, film_columns,  # noqa: E402
                          fine_step, shown_until, strip_step, thin)
 
 FORWARD_VARIABLE = "OPTISCAN_FORWARD"  # set to 0: the last frame of a strip is scanned as every other (FramesJob.last_forward)
 PLAN_SCALE = frames.DPI // meter.PRESCAN_DPI  # lines of a whole pass at 3600 per line of the preview
+NOT_FORWARD = ("The frames are scanned there and back this time: passes forward only do not fit from where the holder stands. "
+               "They do again after a new Preview.")
 
 
 @dataclass
@@ -45,7 +47,8 @@ class FramesJob:
     name: str = ""   # the preview the scans of this film go back to
     passes: list = field(default_factory=list)
     base: Path | None = None  # the scan the frames are laid over: the frames left out stay as they are there
-    kept: np.ndarray | None = None  # its lines
+    kept: stored.Lines | None = None  # its lines
+    kept_rows: dict = field(default_factory=dict)  # its rows for the live picture, {lines between rows: [rows]}
     ahead: object = None  # app/ahead.py: makes the frames while the next ones are scanned
     notes: list = field(default_factory=list)  # what the person should know of this scan, a sentence each
     swings: bool = False  # a 135i: its holder swings where it turns round (optiscan/picture/drift.py)
@@ -62,6 +65,14 @@ class FramesJob:
         self.out_whole = session.pass_lines(self.out_dpi)
         self.k, self.kf = strip_step(self.dpi), fine_step(self.dpi)  # lines between rows of the live picture, coarse and fine
         self.opens = not self.strip and not self.preview and not self.ultra  # a run from the home sensor left open where it stops
+
+    def _forward(self, start, infrared, before: list) -> list:
+        """The passes with every pass of a frame forward, or [] when they do not fit from where the holder stands."""
+        try:
+            plan = framescan.from_where(self.chosen, start, stay=True, infrared=infrared, before=before, forward=True)
+        except ValueError:
+            return []
+        return plan if start is None or framescan.forward_fits(plan, self.chosen, before) else []
 
     def along(self, window: list) -> list:
         """A window [line0, line1, pixel0, pixel1] of the plan's lines (3600 dpi) in the lines of the pass made here."""
@@ -81,7 +92,7 @@ class FramesJob:
             return False
         return len(self.chosen[-1]["sweep"]) == 1 or models.step_allowed(models.OF135I, "forward")
 
-    def plan(self, position, infrared, before: list) -> None:
+    def plan(self, position, infrared, before: list, forward: bool = False) -> None:
         """The passes, and where each frame lies in the scan's own lines. `position`: where the holder of an open strip
         stands; `before`: the passes made in it so far; `infrared`: the lines per inch of an infrared pass of its own.
         ValueError when the frames cannot be scanned from there.
@@ -90,7 +101,10 @@ class FramesJob:
         not coming home in between, from the home sensor or from where it waits (framescan.from_where); a backward
         pass is made at 3600 only. At 7200 every pass forward, the holder back by a crossing at 300 dpi; the pixels in
         lines of 10368 (framescan.ultra_weave). A preview: the exposures of the frames back and forth at 300 dpi, no
-        way home in between (framescan.preview_weave)."""
+        way home in between (framescan.preview_weave).
+
+        `forward`: the person chose "Forward only" (Settings, General): at 3600 and 1800 every pass of a frame forward.
+        Where such a plan does not fit (framescan.forward_fits), there and back as ever, and the person is told."""
         start = position if self.strip else None
         if self.preview:
             self.passes = framescan.preview_weave(self.chosen, start, stay=self.strip)
@@ -98,8 +112,12 @@ class FramesJob:
             self.passes = framescan.ultra_weave([{**f, **({"pixels": [2 * v for v in f["pixels"]]} if "pixels" in f else {})} for f in self.chosen],
                                                 start, stay=self.strip)
         else:
-            self.passes = framescan.from_where(self.chosen, start, stay=True, infrared=infrared, before=before if self.strip else [],
-                                               forward_last=self.last_forward())
+            before = before if self.strip else []
+            self.passes = self._forward(start, infrared, before) if forward else []
+            if not self.passes:
+                self.passes = framescan.from_where(self.chosen, start, stay=True, infrared=infrared, before=before, forward_last=self.last_forward())
+                if forward:
+                    self.notes.append(NOT_FORWARD)
         # "frame": from 1 among the chosen; "at_line": the first line of the pass in a whole pass at `dpi`
         first = {p["frame"]: p for p in self.passes if p["pass_of_frame"] == 0}
         if self.preview:  # where each frame lies in the scan's own lines
@@ -113,28 +131,31 @@ class FramesJob:
 
     def lay_over(self, base: Path | None) -> None:
         """The frames scanned now are laid over the pass of `base`, where it has one of this size."""
-        self.base = self.kept = None
+        self.base, self.kept, self.kept_rows = None, None, {}
         if base is None:
             return
         try:
             if (base / "pass.raw").stat().st_size == self.out_whole * self.width * 6:
-                self.kept = np.memmap(base / "pass.raw", dtype="<u2", mode="r").reshape(self.out_whole, self.width, 3)
-                self.base = base
+                kept = stored.Lines(base / "pass.raw", self.width)
+                # read now, before the scanner moves: while a pass comes nothing waits for this file (`between`)
+                # the rows count lines of the pass made here; the scan before is in its own (half resolution: 1800 dpi)
+                self.kept_rows = {step: [thin(kept[at * self.out_whole // self.whole], pixels) for at in range(0, self.whole, step)]
+                                  for step, pixels in ((self.k, STRIP_PIXELS), (self.kf, FINE_PIXELS))}
+                self.base, self.kept = base, kept
         except OSError:
             pass
 
-    def between(self, rows: list, upto: int, step: int, pixels: int, width: int) -> list:
+    def between(self, rows: list, upto: int, step: int, width: int) -> list:
         """The rows of the strip from the end of `rows` up to row `upto`: of the pass before, else empty."""
         if self.kept is None:
             return list(np.zeros((max(0, upto - len(rows)), width, 3), dtype="<u2"))
-        # the rows count lines of the pass made here; the scan before is in its own (half resolution: 1800 dpi)
-        return [thin(self.kept[i * step * self.out_whole // self.whole], pixels) for i in range(len(rows), min(upto, -(-self.whole // step)))]
+        return self.kept_rows[step][len(rows) : upto]
 
     def fill_up(self, rows: list, fine: list, line: int | None = None) -> None:
         """The live picture's coarse and fine rows filled up to `line` of the pass (its end when not said)."""
         line = self.whole if line is None else line
-        rows.extend(self.between(rows, -(-line // self.k), self.k, STRIP_PIXELS, STRIP_WIDTH))
-        fine.extend(self.between(fine, -(-line // self.kf), self.kf, FINE_PIXELS, FINE_WIDTH))
+        rows.extend(self.between(rows, -(-line // self.k), self.k, STRIP_WIDTH))
+        fine.extend(self.between(fine, -(-line // self.kf), self.kf, FINE_WIDTH))
 
 
 class FramesView:
@@ -317,7 +338,7 @@ def preview_lines(scans: Path, name: str):
     """The lines of preview `name`, to place the frames by; None when there is none to go by: the frames then stay where
     the arithmetic puts them."""
     try:
-        return np.memmap(scans / name / "pass.raw", dtype="<u2", mode="r").reshape(session.pass_lines(framescan.PREVIEW_DPI), frames.WIDTH, 3)
+        return np.fromfile(scans / name / "pass.raw", dtype="<u2").reshape(session.pass_lines(framescan.PREVIEW_DPI), frames.WIDTH, 3)
     except (OSError, ValueError):
         return None
 
@@ -370,7 +391,7 @@ def put_together(job: FramesJob, scans: Path) -> dict:
         try:
             at = []
             for n, f in enumerate(chosen, 1):
-                part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+                part = stored.mapped(out / f"part-{n}.raw").reshape(-1, width, 3)
                 # in the lines of the frame's cut, which is its window here
                 # (a frame at the far end may reach past the last line of the pass: join_frames leaves those lines out;
                 # held back to fit, its picture lay 126 lines off its window, the author's scan of 2026-12-13)
@@ -379,7 +400,7 @@ def put_together(job: FramesJob, scans: Path) -> dict:
             chosen, placed = [{**f, "first_line": a} for f, a in zip(chosen, at)], True
         except (OSError, ValueError):
             part = None  # let go: it is rewritten or removed below. The frames stay where the arithmetic puts them
-    infrared_late = infrared_place(out, len(chosen), width, job.dpi, chosen, straight if placed else None)
+    infrared_late = infrared_place(out, len(chosen), width, job.dpi, infrared_ways(job.passes), chosen, straight if placed else None)
     if job.half:  # each frame at 1800 dpi: its pairs of lines averaged, its place and window in those lines
         for n in range(1, len(chosen) + 1):
             wide.halve(out / f"part-{n}.raw", width)

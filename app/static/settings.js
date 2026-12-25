@@ -185,7 +185,28 @@ function drawFolder() {
   $("set-folder-default").disabled = !f.default || f.path === f.default;
   $("set-folder-default").title = !f.default ? "This program has no folder of its own to go back to" : f.path === f.default ? `The scans are kept in the default folder, ${f.default}` : `Go back to the folder the program starts with, ${f.default}`;
   $("set-folder-show").hidden = !f.reveal;
+  drawCloud();
 }
+// A scans folder in iCloud Drive (desktop.py cloud_of): macOS may take files of a scan off the disk while it runs, and a
+// scan then waits for them or loses them. Said under the folder, and in the top bar until it is clicked once for this folder.
+function drawCloud() {
+  const f = folderInfo, line = $("set-folder-cloud"), bar = $("cloud-note");
+  line.hidden = !f.cloud;
+  line.textContent = f.cloud ? `This folder is kept by ${f.cloud}, which may take scans off this disk to make room, also during a scan. Better choose a folder it does not keep. The scans made so far stay where they are.` : "";
+  // the default folder was Documents/OptiScan up to 0.2.1: said the same way to whoever has scans there
+  $("set-folder-before").hidden = !f.before;
+  $("set-folder-before").textContent = f.before ? `New scans are kept here, out of the reach of iCloud Drive and OneDrive. The scans made before are still in ${f.before}: open them with Folder… in Scan › Scans.` : "";
+  bar.hidden = !(f.cloud || f.before) || pref("cloudseen", "") === f.full;
+  bar.title = f.cloud ? "The scans folder is kept by a cloud service, which may take scans off this disk: open the settings" : `New scans go to ${f.path}, the earlier ones are still in ${f.before}: open the settings`;
+  bar.textContent = f.cloud ? `Scans folder is in ${f.cloud}` : f.before ? `Scans folder is now ${f.path}` : "";
+}
+$("cloud-note").onclick = (e) => {
+  e.preventDefault();
+  setPref("cloudseen", folderInfo.full);
+  if (!dialog.open) openSettings();
+  showPage("general");
+  $("set-folder").scrollIntoView();
+};
 async function loadFolder() {
   try { folderInfo = await fetch("/api/scans/folder").then((r) => r.json()); } catch { return; }
   drawFolder();
@@ -193,6 +214,7 @@ async function loadFolder() {
 $("set-folder-choose").onclick = () => chooseScans({});
 $("set-folder-default").onclick = () => chooseScans({ default: true });
 $("set-folder-show").onclick = () => fetch("/api/reveal", { method: "POST", body: "{}" });
+loadFolder();  // at the start: whether a cloud service keeps the folder
 window.addEventListener("resize", () => { if (dialog.open) drawFolder(); });
 
 // About: the version, the look for a newer one on GitHub (app/support.py; at start unless switched off, and by the
@@ -264,8 +286,10 @@ export function openSettings() {
   $("set-autoturn").checked = pref("autoturn", true) !== false;
   $("set-grain").checked = pref("grain", false) === true;
   $("set-joinahead").checked = pref("joinahead", false) === true;
+  $("set-passorder").value = pref("passorder", "both") === "forward" ? "forward" : "both";
   $("set-updates").checked = pref("updates", true) !== false;
   drawInfrared();
+  drawMemory();
   if (update) drawUpdate(); else $("set-version").textContent = "";
   $("set-reset").textContent = "Reset all settings";
   dialog.showModal();
@@ -312,6 +336,27 @@ window.addEventListener("optiscan:snapshot", (e) => {
 });
 window.addEventListener("optiscan:opened", drawInfrared);
 drawInfrared();
+// Memory (General): the limit the program aims for, in GB ("memory", read by app/server.py once a second), and what it takes
+// now, told anew while the window is open. Nothing kept: the usual limit, half of the computer's memory.
+let memoryTimer = 0;
+async function drawMemory() {
+  clearTimeout(memoryTimer);
+  let now = null;
+  try { const r = await fetch("/api/memory"); if (r.ok) now = await r.json(); } catch (e) { /* no answer: the row is not shown */ }
+  $("set-memory-row").hidden = $("set-memory-now").hidden = !now;
+  if (!now) return;
+  const slider = $("set-memory");
+  if (document.activeElement !== slider || !slider.max) {
+    slider.min = now.least; slider.max = now.most;
+    slider.value = pref("memory", now.usual);
+  }
+  showMemory();
+  $("set-memory-now").textContent = now.used ? `The program takes ${(now.used / 2 ** 30).toFixed(1)} GB now, of ${now.most} GB in this computer.` : "";
+  if (dialog.open) memoryTimer = setTimeout(drawMemory, 2000);
+}
+const showMemory = () => { $("set-memory-value").textContent = `${$("set-memory").value} GB`; };
+$("set-memory").oninput = showMemory;
+$("set-memory").onchange = () => setPref("memory", Number($("set-memory").value));
 $("set-infrared-mode").onchange = () => { setPref("infrared_mode", $("set-infrared-mode").value); showInfrared(); };
 $("set-infrared-dpi").onchange = () => setPref("infrared_dpi", Number($("set-infrared-dpi").value));
 $("set-close").onclick = () => dialog.close();
@@ -335,6 +380,7 @@ function applyTrials() {
 }
 applyTrials();
 $("set-grain").onchange = () => { setPref("grain", $("set-grain").checked); applyTrials(); };
+$("set-passorder").onchange = () => setPref("passorder", $("set-passorder").value);  // read by app/scanner.py before a scan
 $("set-joinahead").onchange = () => setPref("joinahead", $("set-joinahead").checked);  // read by app/scanner.py before a scan
 // Two clicks: the first only asks.
 $("set-reset").onclick = async () => {

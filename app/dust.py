@@ -30,9 +30,10 @@ frame over and the old record goes to "aside" whole. A record whose window carri
 was taken out or put in on the Cut table) follows its window (`Marks.rehome`).
 
 Repair needs onnxruntime and the LaMa model (Apache 2.0) at
-local/models/lama_fp32.onnx, from huggingface.co/Carve/LaMa-ONNX. Under a
+local/models/lama_fp32.onnx, from huggingface.co/Carve/LaMa-ONNX, or the same model rewritten to run quicker,
+lama_lean.onnx (tools/lean_lama.py), which is taken when it is there. Under a
 mark only what stands out from the film around it is replaced; the model
-fills it from a piece of 512 pixels around, and grain as strong as next to it
+fills it from a piece of 512 pixels around, small places sixteen at a time (`together`), and grain as strong as next to it
 is put on top (`repair_picture`). What it replaced is kept as a patch,
 patch-N.npz: the rows, the columns and the 16-bit sRGB values of the replaced
 pixels, under a key of the frame, the marks and REPAIR. The page's Repair and
@@ -78,7 +79,7 @@ The page asks for one frame at a time and gives up the one before: the frame ask
 gets 409); one that has begun is finished and kept, in its own place, beside the develop of the frame wanted now.
 
 The repair of the page says how far it is piece by piece (`job`: "step", "pieces", "of", "boxes"; GET piece/N.K.png
-is what piece K put into the frame, 8 bit, for the page to show until the whole repair is there). What the model
+is what lies in box K of the frame, 8 bit, for the page to show until the whole repair is there). What the model
 gave for a piece is kept in fills-N.npz under a hash of the piece and of what was hidden in it (`remembered`):
 the model gives the same for the same piece, so a repair after one more mark asks the model for the pieces that
 changed and takes the others from there, value for value.
@@ -91,21 +92,27 @@ GET outline/N.G.json is where the repair of frame N replaced something, as lines
 first where that was never done ("read" of its batch says where), and what is repaired as it is marked now passed over (`repair_all`). `job` then
 has "batch" (BATCH) beside what it says of the frame it is at. "Stop" (POST stop; local addition) ends the repair of
 the page, of one frame or of all: the job asks at every step and after every run of the model (`halt`), and nothing of
-the frame it was at is kept, so that frame is as it was before. A frame whose patch is already there when Stop is
+the frame it was at is kept but what the model gave (fills-N.npz, for the next Repair), so that frame is as it was before. A frame whose patch is already there when Stop is
 pressed is finished: only its files are still written. A repair of the export is never stopped by it.
 """
 
 from __future__ import annotations
 
+import collections
 import contextlib
+import functools
 import hashlib
 import io
 import json
 import os
+import platform
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -122,16 +129,24 @@ KINDS = {"dust": 255, "scratch": 128}
 # "models" (sys._MEIPASS: the application's own files).
 MODELS = Path(getattr(sys, "_MEIPASS", "")) / "models" if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent / "local" / "models"
 MODEL = MODELS / "lama_fp32.onnx"
+LEAN = "lama_lean.onnx"  # beside MODEL: the same model made by tools/lean_lama.py, taken in its place when it is there
 SIDE = 512        # the piece the model sees
 INNER = 64        # a place this near the side of a piece waits for a piece of its own
 STANDS_OUT = 0.04  # of the scale: the least a pixel under a mark differs from the film around to be replaced
 LONG = 32         # pixels: a mark longer than twice this is judged piece by piece, against what stands out this near
 FAINT = 0.01      # ... and there down to this, where the film is even enough for a scratch so faint to be seen
 SHARE = 0.3       # ... and of the most any pixel under that mark differs
-REPAIR = 1        # the version of the repair: another number, and the kept patches are made again
+REPAIR = 3        # the version of the repair: another number, and the kept patches are made again
 GEOMETRY = ("size", "mirror", "rotation", "window")  # of a frame, in its record: what the places of its marks hang on
 DEVELOPING = 2    # frames developed at a time: the one wanted now beside one that was begun for a frame left since
-FILLS = 1         # the version of fills-N.npz
+FILLS = 2         # the version of fills-N.npz
+OWN_REPAIR = 1    # the version of the repair by mend.py and mouldwork.py, as REPAIR is of repair_picture (local addition)
+EVEN = 2.0        # a place lies on even film while the level in a ring around it is uneven by at most this many times the grain; 0: every place goes to the model
+WIDE = 32         # pixels: a place wider than this goes to the model whatever lies around it (nothing wider was measured)
+DENSE = 2500      # pixels of a place up to which its membrane is solved outright
+AHEAD = 8         # pieces the model is given before they are needed, while the grain of those before is made
+TOGETHER = 4      # small places are given to the model this many a side in one picture, each with its own film around it; 1: never
+KEEP_EVERY = 10   # pieces the model filled between two writings of fills-N.npz while a repair runs (a writing takes about 10 ms)
 
 
 class NotRepaired(Exception):
@@ -165,6 +180,248 @@ def soft(a: np.ndarray) -> np.ndarray:
     return np.stack([blur(a[..., c], 1) for c in range(a.shape[2])], -1)
 
 
+def soft3(a: np.ndarray, k: int) -> np.ndarray:
+    """blur() of every channel of a picture (H, W, C) at once: the same sums in the same order for each."""
+    n = 2 * k + 1
+    c = np.cumsum(np.cumsum(np.pad(a, ((k + 1, k), (k + 1, k), (0, 0)), mode="edge"), 0, dtype=np.float64), 1)
+    out = c[n:, n:] - c[:-n, n:]
+    out -= c[n:, :-n]
+    out += c[:-n, :-n]
+    out /= n * n
+    return out.astype(np.float32)
+
+
+def count(m: np.ndarray, k: int) -> np.ndarray:
+    """How many of the (2k+1)^2 pixels around each are set in the mask `m`, the sides repeated as blur() repeats them:
+    whole numbers, so count > 0 is grow(m, k) and count / (2k+1)^2 is blur(m, k), without the sums in float64."""
+    n = 2 * k + 1
+    c = np.cumsum(np.pad(m, ((k + 1, k), (k + 1, k)), mode="edge").astype(np.int32), 0)
+    c = np.cumsum(c[n:] - c[:-n], 1)
+    return c[:, n:] - c[:, :-n]
+
+
+def missing_grain(tile: np.ndarray, got: np.ndarray, hidden: np.ndarray, now: np.ndarray) -> np.ndarray:
+    """How strong the grain is that a fill still lacks, for every pixel and channel: the fine grain (a pixel less the
+    mean of its 3x3) of the film next to the marked places, less that of what the fill gave (`got`, where `now`)."""
+    ring = (count(hidden, 10) > 0) & ~(count(hidden, 2) > 0)
+    area = (2 * 12 + 1) ** 2
+    share = np.maximum((count(ring, 12) / area).astype(np.float32), 1e-3)
+    filled = np.maximum((count(now, 12) / area).astype(np.float32), 1e-3)
+    fine, gave = tile - soft3(tile, 1), got - soft3(got, 1)
+    want = soft3(np.where(ring[..., None], fine ** 2, 0), 12) / share[..., None]
+    have = soft3(np.where(now[..., None], gave ** 2, 0), 12) / filled[..., None]
+    return np.sqrt(np.maximum(want - have, 0))
+
+
+def grained(tile: np.ndarray, got: np.ndarray, hidden: np.ndarray, now: np.ndarray, noise: np.ndarray) -> np.ndarray:
+    """A piece with what the fill gave (`got`) where `now`, and grain on it as uneven as the film next to the place,
+    less what the fill gave already. `hidden`: all that is marked in the piece; `noise`: normal, changed in place."""
+    noise -= soft3(noise, 1)
+    noise /= noise.std()
+    return np.where(now[..., None], got + noise * missing_grain(tile, got, hidden, now), tile)
+
+
+# ---- places on even film: filled without the model ----
+# Measured 2026-12-24 on 1519 places hidden on clean film of two real frames, the truth known: where the film around a place
+# is even, the smoothest surface through its rim (a membrane) lies as near to the truth as what the model gives, or nearer,
+# at every width up to 31 pixels and along strokes; the model wins only where there is picture under the place. What lies
+# under a place is told by a ring around it (rank correlation 0.96). So only the places on picture go to the model: about half
+# of the pieces of a 3600 dpi frame, and a piece of the model takes seconds.
+def places(mask: np.ndarray) -> list:
+    """The connected places of `mask` (8 neighbours), each as (lines, pixels) of its pixels."""
+    ys, x0, x1, lab = infrared._runs(mask)
+    if not len(ys):
+        return []
+    n = x1 - x0
+    run = np.repeat(np.arange(len(ys)), n)
+    px = np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n) + x0[run]
+    py, pl = ys[run], lab[run]
+    order = np.argsort(pl, kind="stable")
+    px, py = px[order], py[order]
+    ends = np.cumsum(np.bincount(pl))
+    return [(py[a:b], px[a:b]) for a, b in zip(np.concatenate([[0], ends[:-1]]), ends) if b > a]
+
+
+def boxed(shape: tuple, ys: np.ndarray, xs: np.ndarray, pad: int) -> tuple:
+    """The box of a place with `pad` pixels around it, inside a picture of `shape`: (y0, y1, x0, x1), and the place in it."""
+    y0, y1 = max(0, int(ys.min()) - pad), min(shape[0], int(ys.max()) + pad + 1)
+    x0, x1 = max(0, int(xs.min()) - pad), min(shape[1], int(xs.max()) + pad + 1)
+    m = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+    m[ys - y0, xs - x0] = True
+    return (y0, y1, x0, x1), m
+
+
+def on_even_film(picture: np.ndarray, mask: np.ndarray, ys: np.ndarray, xs: np.ndarray) -> bool:
+    """Whether a place of `mask` lies on even film: the level around it, smoothed over 5 pixels, is uneven by no more
+    than EVEN times the fine grain there. False for a place wider than WIDE and for one with too little film around."""
+    (y0, y1, x0, x1), m = boxed(mask.shape, ys, xs, 12)
+    if (count(m, WIDE // 2) == (WIDE + 1) ** 2).any():
+        return False
+    tile, hid = picture[y0:y1, x0:x1], mask[y0:y1, x0:x1]
+    free = ~(count(hid, 2) > 0)
+    ring, around = (count(m, 6) > 0) & free, (count(m, 8) > 0) & free
+    if ring.sum() < 8:
+        return False
+    clear = (~hid).astype(np.float32)
+    smooth = blur(tile.mean(axis=2) * clear, 2) / np.maximum(blur(clear, 2), 1e-6)
+    fine = tile - soft3(tile, 1)
+    return float(smooth[ring].std()) <= EVEN * max(float(np.sqrt((fine[around] ** 2).mean())), 1e-6)
+
+
+def membrane(tile: np.ndarray, m: np.ndarray) -> np.ndarray | None:
+    """The smoothest surface over the pixels `m` of a box, through the film next to them as it is (their 4 neighbours):
+    the values of tile[m], or None when no film touches the place. Up to DENSE pixels the equations are solved outright,
+    a larger place by conjugate gradients."""
+    h, w = m.shape
+    ys, xs = np.nonzero(m)
+    n = len(ys)
+    steps = ((0, 1), (0, -1), (1, 0), (-1, 0))
+    if n <= DENSE:
+        number = -np.ones((h, w), dtype=np.int64)
+        number[ys, xs] = np.arange(n)
+        a, b, each, touched = np.zeros((n, n)), np.zeros((n, tile.shape[2])), np.arange(n), False
+        for dy, dx in steps:
+            yy, xx = ys + dy, xs + dx
+            ok = (yy >= 0) & (yy < h) & (xx >= 0) & (xx < w)  # a neighbour outside the frame does not count
+            j = np.where(ok, number[np.clip(yy, 0, h - 1), np.clip(xx, 0, w - 1)], -1)
+            inside, film = ok & (j >= 0), ok & (j < 0)
+            a[each, each] += ok
+            a[each[inside], j[inside]] = -1
+            np.add.at(b, each[film], tile[yy[film], xx[film]])
+            touched = touched or bool(film.any())
+        return np.linalg.solve(a, b).astype(np.float32) if touched else None
+
+    def moved(v, dy, dx):
+        out = np.zeros_like(v)
+        out[max(-dy, 0):h + min(-dy, 0), max(-dx, 0):w + min(-dx, 0)] = v[max(dy, 0):h + min(dy, 0), max(dx, 0):w + min(dx, 0)]
+        return out
+
+    inside = m.astype(np.float64)[..., None]
+    film = np.where(m[..., None], 0, tile).astype(np.float64)
+    near = sum(moved(np.ones((h, w, 1)), dy, dx) for dy, dx in steps)
+    b = sum(moved(film, dy, dx) for dy, dx in steps) * inside
+    if not (sum(moved(1 - inside, dy, dx) for dy, dx in steps) * inside).any():
+        return None
+    times = lambda u: (near * u - sum(moved(u, dy, dx) for dy, dx in steps)) * inside  # noqa: E731
+    u = np.zeros_like(b)
+    r = b.copy()
+    d, rr, least = r.copy(), float((r * r).sum()), 1e-10 * max(float((b * b).sum()), 1e-30)
+    for _ in range(4000):
+        ad = times(d)
+        step = rr / max(float((d * ad).sum()), 1e-30)
+        u += step * d
+        r -= step * ad
+        was, rr = rr, float((r * r).sum())
+        if rr < least:
+            break
+        d = r + (rr / was) * d
+    return u[m].astype(np.float32)
+
+
+def layers(a: np.ndarray) -> list:
+    """A picture in three layers of its grain: the pixels against their 3x3, clumps of 3 to 7 pixels, of 7 to 15."""
+    one, three, seven = soft3(a, 1), soft3(a, 3), soft3(a, 7)
+    return [a - one, one - three, three - seven]
+
+
+def film_grain(picture: np.ndarray, mask: np.ndarray, side: int = 64, share: float = 0.05):
+    """How the grain of this film is made up, measured on the evenest patches of the frame that hold nothing marked: how
+    strong its clumps of 3 to 7 and of 7 to 15 pixels are against the pixel grain, and how the three colours go together in
+    the fine layer and in the clumps. As what film_noise() takes; None for a frame with too few even patches."""
+    h, w = picture.shape[:2]
+    level = picture.mean(axis=2)
+    small = level[:h // 4 * 4, :w // 4 * 4].reshape(h // 4, 4, w // 4, 4).mean(axis=(1, 3))  # the level without its grain
+    found = []
+    for y in range(16, h - side - 16, side):
+        for x in range(16, w - side - 16, side):
+            if mask[y - 4:y + side + 4, x - 4:x + side + 4].any():
+                continue
+            patch = picture[y:y + side, x:x + side]
+            if patch.min() < 0.03 or patch.max() > 0.97:
+                continue
+            found.append((float(small[y // 4:(y + side) // 4, x // 4:(x + side) // 4].std()), y, x))
+    if len(found) < 12:
+        return None
+    found = sorted(found)[:max(12, int(len(found) * share))]
+    power, fine, clumps = np.zeros(3), np.zeros((3, 3)), np.zeros((3, 3))
+    for _, y, x in found:
+        a, b, c = (v[16:-16, 16:-16] for v in layers(picture[y - 16:y + side + 16, x - 16:x + side + 16]))
+        power += [(a ** 2).mean(), (b ** 2).mean(), ((c - c.mean(axis=(0, 1))) ** 2).mean()]
+        fine += np.corrcoef(a.reshape(-1, 3).T)
+        clumps += np.corrcoef(b.reshape(-1, 3).T)
+    if not power[0] > 0 or not np.isfinite(fine).all() or not np.isfinite(clumps).all():
+        return None
+
+    def root(c):  # a factor of the colours' correlation, also of one that is all ones (black and white film)
+        values, vectors = np.linalg.eigh(c / len(found))
+        return (vectors * np.sqrt(np.clip(values, 0, None))).astype(np.float32)
+
+    roots = [root(fine), root(clumps), root(clumps)]
+    # how much of each layer to draw: found once on a large field, so that every place gets the same mixture
+    rng = np.random.default_rng(0)
+    parts = [layers(rng.normal(size=(256, 256, 3)).astype(np.float32) @ roots[j].T)[j] for j in range(3)]
+    scale = [float(v.std()) for v in parts]
+    if min(scale) <= 0:
+        return None
+    parts = [v / k for v, k in zip(parts, scale)]
+    held = np.array([[float((layers(parts[j])[i] ** 2).mean()) for j in range(3)] for i in range(3)])  # layer i of part j
+    try:
+        much = np.sqrt(np.clip(np.linalg.solve(held, np.array([1.0, power[1] / power[0], power[2] / power[0]])), 0, None))
+    except np.linalg.LinAlgError:
+        return None
+    mixed = sum(k * v for k, v in zip(much, parts))
+    unit = np.sqrt((layers(mixed)[0] ** 2).mean(axis=(0, 1)))  # the fine layer of the mixture is 1 in every colour
+    if not np.isfinite(unit).all() or unit.min() <= 0:
+        return None
+    return roots, [float(k / j) for k, j in zip(much, scale)], unit.astype(np.float32)
+
+
+def film_noise(shape: tuple, rng, grain) -> np.ndarray:
+    """Noise for a box of `shape` (h, w) made up as the film's grain is (film_grain), its fine layer of strength 1 in every
+    colour; without a measure of the film (None): white noise less its 3x3 mean, as on what the model fills."""
+    edge = 8  # the layers are means over up to 15 pixels: drawn wider and cut, the sides of the box are as the middle
+    if grain is None:
+        noise = rng.normal(size=(shape[0] + 2 * edge, shape[1] + 2 * edge, 3)).astype(np.float32)
+        noise -= soft3(noise, 1)
+        return (noise / noise.std())[edge:-edge, edge:-edge]
+    roots, much, unit = grain
+    noise = sum(k * layers(rng.normal(size=(shape[0] + 2 * edge, shape[1] + 2 * edge, 3)).astype(np.float32) @ roots[j].T)[j]
+                for j, k in enumerate(much))
+    return (noise / unit)[edge:-edge, edge:-edge]
+
+
+def fill_even(picture: np.ndarray, mask: np.ndarray, seed: int = 0) -> tuple:
+    """The places of `mask` that lie on even film: a membrane through the film at the rim of each, and on it grain made up
+    as this film's is, as strong as next to the place. Returns the mask of the places left for the model, which is known
+    soon, and what fills the even ones in place, which takes most of the time and may run while the model works; None when
+    there are none. Every place is judged and filled from the film as it was, and its grain is drawn from its own place:
+    the order does not matter, and a place comes out the same whatever else is marked in the frame."""
+    rest, even = mask.copy(), []
+    for ys, xs in places(mask):
+        if not on_even_film(picture, mask, ys, xs):
+            continue
+        (y0, y1, x0, x1), m = boxed(mask.shape, ys, xs, 24)
+        values = membrane(picture[y0:y1, x0:x1], m)
+        if values is not None:
+            even.append((ys, xs, (y0, y1, x0, x1), m, values))
+            rest[ys, xs] = False
+    if not even:
+        return mask, None
+
+    def finish() -> None:
+        grain, filled = film_grain(picture, mask), []
+        for ys, xs, (y0, y1, x0, x1), m, values in even:
+            tile = picture[y0:y1, x0:x1]
+            got = tile.copy()
+            got[m] = values
+            noise = film_noise(m.shape, np.random.default_rng([seed, int(ys.min()), int(xs.min()), len(ys)]), grain)
+            filled.append((ys, xs, (got + noise * missing_grain(tile, got, mask[y0:y1, x0:x1], m))[m]))
+        for ys, xs, values in filled:  # written when all are made: none saw the fill of another
+            picture[ys, xs] = values
+
+    return rest, finish
+
+
 def brushed(m: dict, x0: int, y0: int, w: int, h: int) -> np.ndarray:
     """The pixels under one mark, in a window of the frame."""
     picture = Image.new("L", (w, h), 0)
@@ -177,8 +434,13 @@ def brushed(m: dict, x0: int, y0: int, w: int, h: int) -> np.ndarray:
     return np.asarray(picture) > 0
 
 
-def defects(picture: np.ndarray, marks: list) -> np.ndarray:
-    """What to replace: under each mark, the pixels that stand out from the film next to the mark."""
+def defects(picture: np.ndarray, marks: list, positive: bool = False) -> np.ndarray:
+    """What to replace: under each mark, the pixels that stand out from the film next to the mark.
+    A mark made by hand: lighter or darker, whichever differs most there, and the whole brush when nothing stands out
+    (a person pointed at the place). A mark from the infrared picture ("ir"): only on the side dust lies on, lighter in
+    the picture of a negative and darker in a slide (`positive`), because what the infrared saw holds light back; a
+    dark bar of the picture under the same brush is not taken for it. Where nothing stands out on that side the
+    infrared saw something the picture does not show, and the picture stays as it is."""
     h, w = picture.shape[:2]
     mask = np.zeros((h, w), dtype=bool)
     for m in marks:
@@ -197,17 +459,20 @@ def defects(picture: np.ndarray, marks: list) -> np.ndarray:
         around = np.where(weight > 0.05, blur(level * clear, 10) / np.maximum(weight, 1e-6), np.median(level[clear > 0]) if clear.any() else np.median(level))
         off = level - around
         inside = off[brush]
-        if -inside.min() > inside.max():  # darker than the film around: turn it over
+        if positive if m.get("ir") else -inside.min() > inside.max():  # darker than the film around: turn it over
             off, inside = -off, -inside
         least = max(STANDS_OUT, SHARE * float(inside.max()))
         if max(max(xs) - min(xs), max(ys) - min(ys)) > 2 * LONG:
             # a scratch is strong over one part of the picture and faint over another: one threshold for all of it left the
             # faint parts standing (issue 5, 2026-12-23: a quarter to a third of a scratch along the film was replaced)
             strongest = infrared._dilate(np.where(brush, off, 0).astype(np.float32), LONG)
-            grain = np.sqrt(blur(off * off * clear, 10) / np.maximum(weight, 1e-6))
+            # (no clear film near the middle of a wide brush: the sums of blur leave a hair less than nothing there)
+            grain = np.sqrt(np.maximum(blur(off * off * clear, 10), 0) / np.maximum(weight, 1e-6))
             least = np.maximum(np.clip(3 * grain, FAINT, STANDS_OUT), SHARE * strongest)
         core = brush & (off > least)
         if not core.any():
+            if m.get("ir"):
+                continue
             core = brush
         mask[y0:y1, x0:x1] |= grow(core, 2) & grow(brush, 2)
     return mask
@@ -215,31 +480,50 @@ def defects(picture: np.ndarray, marks: list) -> np.ndarray:
 
 # ---- the repair: one for the Dust page and for the export ----
 _lama = None  # the session of the model, one for the process
+_lama_used = 0.0  # when it was last asked (time.monotonic)
+LAMA_RESTS = 600  # seconds without a repair after which the model is let go: it takes 1 GB, and 2.5 s to load again
+LAMA_WAITS = 20   # ... when memory is short
+_lama_stays = False  # the model was loaded at the start (warm): it is let go only when memory is short. Local addition
 _lama_lock = threading.Lock()
 _run_lock = threading.Lock()  # one run of the model at a time: the graphics takes no two, and two folders may be repaired at once
 
 
 def model_file() -> Path:
-    """The model of the repair: the lean one where tools/lean_lama.py has made it (the same numbers), else MODEL. Local addition."""
-    lean = MODEL.with_name("lama_lean.onnx")
+    """The model the repair takes: the rewritten one where it is there (the same values within 0.002 of 255), else MODEL."""
+    lean = MODEL.with_name(LEAN)
     return lean if lean.exists() else MODEL
 
 
-def session_of(onnxruntime):
-    """The model on the graphics chip where onnxruntime can (onnxruntime-directml, the lean model; the faster chip of two), else on
-    the processor. OPTISCAN_REPAIR=cpu keeps it off the graphics. Local addition."""
+def session_of(onnxruntime, path: Path):
+    """The model on the graphics chip of a Mac with an Apple chip, else, and when that cannot be had, on the processor.
+    Only the rewritten model: of the original CoreML takes a part only and gives other values. Measured on an M3,
+    2026-12-25: 0.56 s a piece on the graphics chip, 2.8 s on the processor, 4 s the original.
+    Local addition: on the graphics chip of a Windows computer too, where onnxruntime can (onnxruntime-directml; the faster chip of two).
+    OPTISCAN_REPAIR=cpu keeps it off the graphics."""
     offered = getattr(onnxruntime, "get_available_providers", list)()  # a runtime that cannot say has the processor
-    if ("DmlExecutionProvider" in offered and model_file().name != MODEL.name
-            and os.environ.get("OPTISCAN_REPAIR") != "cpu"):
+    if path.name == LEAN and "DmlExecutionProvider" in offered and os.environ.get("OPTISCAN_REPAIR") != "cpu":
         options = onnxruntime.SessionOptions()
         options.enable_mem_pattern = False  # DirectML asks for both
         options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
         try:
-            return onnxruntime.InferenceSession(str(model_file()), options, providers=[
+            return onnxruntime.InferenceSession(str(path), options, providers=[
                 ("DmlExecutionProvider", {"performance_preference": "high_performance"}), "CPUExecutionProvider"])
         except Exception:
             pass
-    return onnxruntime.InferenceSession(str(model_file()), providers=["CPUExecutionProvider"])
+    if path.name == LEAN and sys.platform == "darwin" and platform.machine() == "arm64" \
+            and "CoreMLExecutionProvider" in offered:
+        try:
+            return onnxruntime.InferenceSession(str(path), providers=[
+                ("CoreMLExecutionProvider", {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "RequireStaticInputShapes": "1"}),
+                "CPUExecutionProvider"])
+        except Exception:
+            pass
+        finally:
+            # onnxruntime writes 380 MB for CoreML into the folder for temporary files and removes it with the session, which
+            # the application never lets go (it ends by os._exit). Once loaded, or refused, nothing reads it again.
+            for left in Path(tempfile.gettempdir()).glob(f"onnxruntime-*-{os.getpid()}-*"):
+                shutil.rmtree(left, ignore_errors=True)
+    return onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
 
 
 def on_the_processor():
@@ -253,25 +537,29 @@ def on_the_processor():
 
 
 def lama():
-    """The LaMa model as a fill: (piece, hidden) -> the piece filled, 0..1. The model is loaded at the first call,
-    once for the process. NotRepaired when the model or onnxruntime is not there."""
-    global _lama
+    """The LaMa model as a fill: (piece, hidden) -> the piece filled, 0..1. The model is loaded at the first call and
+    stays for the next repairs (let_lama_go). NotRepaired when the model or onnxruntime is not there."""
+    global _lama, _lama_used
     with _lama_lock:
         if _lama is None:
-            if not model_file().exists():
+            path = model_file()
+            if not path.exists():
                 raise NotRepaired(f"no model at {MODEL} (lama_fp32.onnx of huggingface.co/Carve/LaMa-ONNX)")
             try:
                 import onnxruntime
             except ImportError:
                 raise NotRepaired("onnxruntime is not installed") from None
             try:
-                _lama = session_of(onnxruntime)
+                _lama = session_of(onnxruntime, path)
             except Exception as e:
-                raise NotRepaired(f"the model at {MODEL} cannot be loaded: {e}") from None
+                raise NotRepaired(f"the model at {path} cannot be loaded: {e}") from None
         session = _lama
+        _lama_used = time.monotonic()
 
     def fill(tile: np.ndarray, hidden: np.ndarray) -> np.ndarray:
+        global _lama_used
         nonlocal session
+        _lama_used = time.monotonic()
         asked = {"image": tile.transpose(2, 0, 1)[None], "mask": hidden[None, None].astype(np.float32)}
         try:
             with _run_lock:
@@ -295,8 +583,10 @@ def warm() -> None:
     neither (it keeps the memory of the model free until the first repair). Local addition."""
     if os.environ.get("OPTISCAN_WARM") == "0" or not model_file().exists():
         return
+    global _lama_stays
     try:
         lama()(np.zeros((SIDE, SIDE, 3), np.float32), np.ones((SIDE, SIDE), bool))
+        _lama_stays = True
     except Exception as e:  # Repair says it when it is pressed
         print(f"The repair model is not ready: {e}", file=sys.stderr)
 
@@ -308,12 +598,12 @@ def pieces(mask: np.ndarray):
     side, room = SIDE, INNER
     h, w = mask.shape
     left = mask.copy()
-    while True:
-        rows = np.flatnonzero(left.any(axis=1))
-        if not len(rows):
-            break
-        y = int(rows[0])
-        x = int(np.flatnonzero(left[y])[0])
+    rows = left.any(axis=1)  # the lines that still hold something: only those of the piece just done are looked at again
+    count = int(np.count_nonzero(left))
+    y = 0
+    while count:
+        y += int(np.argmax(rows[y:]))  # nothing is left above the line found last
+        x = int(np.argmax(left[y]))
         y0, x0 = min(max(y - 96, 0), max(h - side, 0)), min(max(x - side // 2, 0), max(w - side, 0))
         here = (slice(y0, y0 + side), slice(x0, x0 + side))
         inner = np.zeros((side, side), dtype=bool)  # room around what is filled, except at the side of the frame
@@ -321,48 +611,154 @@ def pieces(mask: np.ndarray):
         now = left[here] & inner
         now[y - y0, x - x0] = True  # so that every piece gets something done
         left[here] &= ~now
-        yield y0, x0, now, int(left.sum())
+        rows[y0:y0 + side] = left[y0:y0 + side].any(axis=1)
+        count -= int(np.count_nonzero(now))
+        yield y0, x0, now, count
 
 
-def repair_picture(picture: np.ndarray, marks: list, fill, seed: int = 0, progress=None, piece=None) -> np.ndarray:
+def let_lama_go(short: bool = False) -> bool:
+    """The model taken out of memory when no repair has asked it for LAMA_RESTS seconds, or LAMA_WAITS while memory is `short`;
+    whether it was. The next repair loads it again. Local addition: one that was loaded at the start (`warm`) does not go for having
+    rested: loading it again could fall into a pass of the scanner, which is what `warm` is there to avoid."""
+    global _lama
+    with _lama_lock:
+        if _lama is None or (_lama_stays and not short) or time.monotonic() - _lama_used < (LAMA_WAITS if short else LAMA_RESTS):
+            return False
+        _lama = None
+        return True
+
+
+def together(mask: np.ndarray) -> tuple[list, np.ndarray]:
+    """The small places of `mask` in lots of up to TOGETHER x TOGETHER, each lot for one picture of the model, and the mask of
+    what is left for pieces(). No lots where the pieces alone are as few: places that lie close together share a piece anyway.
+    tsaijack's idea (issue 32). Measured 2026-12-25 on 388 places on picture detail, the truth known: as near to it as
+    a piece for each (7.1 against 7.3 of 255 at 1800 dpi, 6.8 against 7.0 at 3600)."""
+    lot = TOGETHER ** 2
+    most = SIDE // TOGETHER // 3  # so that there is film as wide as the place on every side of it
+    small = [(ys, xs) for ys, xs in places(mask) if max(np.ptp(ys), np.ptp(xs)) < most] if TOGETHER > 1 else []
+    rest = mask.copy()
+    for ys, xs in small:
+        rest[ys, xs] = False
+    lots = [small[k:k + lot] for k in range(0, len(small), lot)]
+    number = lambda m: sum(1 for _ in pieces(m))  # noqa: E731
+    return (lots, rest) if lots and len(lots) + number(rest) < number(mask) else ([], mask)
+
+
+def side_by_side(picture: np.ndarray, mask: np.ndarray, lot: list) -> tuple:
+    """The places of one lot of together(), each in a square of film around it, the squares side by side in one picture for
+    the model: the picture, what is hidden in it, and for each square where it lies in the frame and where in the picture.
+    A lot that is not full is laid out again and again until the picture is."""
+    c = SIDE // TOGETHER
+    sheet, hidden = np.zeros((SIDE, SIDE, 3), dtype=np.float32), np.zeros((SIDE, SIDE), dtype=bool)
+    squares = []
+    for q in range(TOGETHER ** 2):
+        ys, xs = lot[q % len(lot)]
+        y0 = min(max((int(ys.min()) + int(ys.max())) // 2 - c // 2, 0), picture.shape[0] - c)
+        x0 = min(max((int(xs.min()) + int(xs.max())) // 2 - c // 2, 0), picture.shape[1] - c)
+        here = (slice(y0, y0 + c), slice(x0, x0 + c))
+        there = (slice(q // TOGETHER * c, (q // TOGETHER + 1) * c), slice(q % TOGETHER * c, (q % TOGETHER + 1) * c))
+        sheet[there], hidden[there] = picture[here], mask[here]
+        squares.append((here, there))
+    return sheet, hidden, squares
+
+
+def in_turn(fill, jobs, ahead: int):
+    """(job, what the fill gave) for each of `jobs`, in their order. A job begins with the piece and what is hidden in it, or
+    None and None when there is nothing to ask. With `ahead` the fill works on a thread of its own and is given up to so
+    many jobs more than the one handed out; without, a piece is read from the frame only when all before it are done.
+    To be closed: what was not begun is then dropped, and what was is waited for."""
+    if not ahead:
+        for job in jobs:
+            yield job, None if job[0] is None else fill(job[0], job[1])
+        return
+    queue = collections.deque()
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            jobs = iter(jobs)
+            while True:
+                while len(queue) <= ahead and (job := next(jobs, None)) is not None:
+                    queue.append((job, None if job[0] is None else pool.submit(fill, job[0].copy(), job[1])))
+                if not queue:
+                    return
+                job, got = queue.popleft()
+                yield job, None if got is None else got.result()
+        finally:
+            for _, got in queue:
+                if got is not None:
+                    got.cancel()
+
+
+def repair_picture(picture: np.ndarray, marks: list, fill, seed: int = 0, progress=None, piece=None, positive: bool = False, ahead: int = 0) -> np.ndarray:
     """Replaces in place, in a float32 sRGB picture 0..1 (H, W, 3), what stands out under the marks; returns the
-    mask of what was replaced. `fill(piece, hidden)` gives a piece of SIDE pixels a side with its hidden pixels
-    filled (`lama()`, or a stand-in); grain as uneven as the film next to the place is put on top, drawn from `seed`.
+    mask of what was replaced. The places on even film are filled without the model (fill_even). For the others
+    `fill(piece, hidden)` gives a piece of SIDE pixels a side with its hidden pixels filled (`lama()`, or a stand-in;
+    hidden is all that is marked in the piece, the places on even film too, so the model sees the film as it was);
+    grain as uneven as the film next to the place is put on top, drawn from `seed`.
     The replaced pixels may lie a little outside 0..1. `progress(done, total)`, in pixels, is called after every
     piece; when it raises, the work ends there: nothing was written anywhere but into `picture`.
     `piece(k, of, box, part)`, when given, is called before the first piece (k = 0, no box) and after piece k of
-    `of`: `box` [x0, y0, x1, y1] is where it filled something and `part` the picture there as it is now.
-    NotRepaired for a frame smaller than a piece."""
+    `of`: `box` [x0, y0, x1, y1] is where it filled something and `part` the picture there as it is now. For a piece
+    of small places put together (together()) it is called once for each of them, with the same k.
+    `ahead`: how many pieces the fill may be given before they are needed (in_turn): the same picture sooner, for a fill
+    that does not look at the hidden pixels, which may still be the dust then where they would be filled already.
+    `positive`: the film is a slide (defects). NotRepaired for a frame smaller than a piece."""
     side = SIDE
     h, w = picture.shape[:2]
     if h < side or w < side:
         raise NotRepaired(f"the frame is {w} x {h} pixels, smaller than the piece of {side} the model takes")
-    mask = defects(picture, marks)
+    mask = defects(picture, marks, positive)
     total = int(mask.sum())
     rng = np.random.default_rng(seed)
-    of = sum(1 for _ in pieces(mask)) if piece else 0
+    rest, even = fill_even(picture, mask, seed) if EVEN > 0 else (mask, None)  # what is left for the model
+    lots, large = together(rest)
+    of = len(lots) + sum(1 for _ in pieces(large)) if piece else 0
     if piece:
         piece(0, of, None, None)
-    for k, (y0, x0, now, left) in enumerate(pieces(mask), 1):
-        here = (slice(y0, y0 + side), slice(x0, x0 + side))
-        tile, hidden = picture[here], mask[here]
-        got = np.where(now[..., None], fill(tile, hidden), tile)
-        # grain: as uneven as the film next to the place, less what the model gave
-        ring = grow(hidden, 10) & ~grow(hidden, 2)
-        share = np.maximum(blur(ring.astype(np.float32), 12), 1e-3)
-        fine, gave = tile - soft(tile), got - soft(got)
-        want = np.stack([blur(np.where(ring, fine[..., c] ** 2, 0), 12) / share for c in range(3)], -1)
-        have = np.stack([blur(np.where(now, gave[..., c] ** 2, 0), 12) / np.maximum(blur(now.astype(np.float32), 12), 1e-3) for c in range(3)], -1)
-        noise = rng.normal(size=tile.shape).astype(np.float32)
-        noise -= soft(noise)
-        noise /= noise.std()
-        picture[here] = np.where(now[..., None], got + noise * np.sqrt(np.maximum(want - have, 0)), tile)
-        if progress:
-            progress(total - left, total)
-        if piece:
-            ys, xs = np.flatnonzero(now.any(axis=1)), np.flatnonzero(now.any(axis=0))
-            box = [x0 + int(xs[0]), y0 + int(ys[0]), x0 + int(xs[-1]) + 1, y0 + int(ys[-1]) + 1]
-            piece(k, of, box, picture[box[1]:box[3], box[0]:box[2]])
+
+    # Each job: the piece, what is hidden in it, and what puts the fill of it into the picture. That returns the boxes it
+    # filled and is called in the order of the jobs, so the grain is drawn in one order whenever the model was asked.
+    def grain_on(here, got, now):
+        tile = picture[here]
+        picture[here] = grained(tile, np.where(now[..., None], got, tile), mask[here], now, rng.normal(size=tile.shape).astype(np.float32))
+
+    def lot_in(lot, squares, got):
+        boxes = []
+        for (ys, xs), (here, there) in zip(lot, squares):
+            now = np.zeros((SIDE // TOGETHER,) * 2, dtype=bool)
+            now[ys - here[0].start, xs - here[1].start] = True
+            grain_on(here, got[there], now)
+            boxes.append([int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1])
+        return boxes
+
+    def piece_in(here, now, got):
+        grain_on(here, got, now)
+        ys, xs = np.flatnonzero(now.any(axis=1)), np.flatnonzero(now.any(axis=0))
+        y0, x0 = here[0].start, here[1].start
+        return [[x0 + int(xs[0]), y0 + int(ys[0]), x0 + int(xs[-1]) + 1, y0 + int(ys[-1]) + 1]]
+
+    def jobs():
+        waiting = int(rest.sum())  # pixels still to be filled after a job
+        if even:
+            yield None, None, lambda _: even(), waiting
+        for lot in lots:
+            sheet, hidden, squares = side_by_side(picture, mask, lot)
+            waiting -= sum(len(ys) for ys, _ in lot)
+            yield sheet, hidden, functools.partial(lot_in, lot, squares), waiting
+        for y0, x0, now, left in pieces(large):
+            here = (slice(y0, y0 + side), slice(x0, x0 + side))
+            yield picture[here], mask[here], functools.partial(piece_in, here, now), left
+
+    k = 0
+    with contextlib.closing(in_turn(fill, jobs(), ahead)) as done:
+        for (tile, _, put_in, waiting), got in done:
+            boxes = put_in(got)
+            if progress:
+                progress(total - waiting, total)
+            if tile is None:
+                continue
+            k += 1
+            for box in boxes if piece else ():
+                piece(k, of, box, picture[box[1]:box[3], box[0]:box[2]])
     return mask
 
 
@@ -396,6 +792,11 @@ def inside(window, outer) -> bool:
     return outer[0] <= window[0] and window[1] <= outer[1] and outer[2] <= window[2] and window[3] <= outer[3]
 
 
+def meets(window, other) -> bool:
+    """Whether two windows have film in common."""
+    return min(window[1], other[1]) > max(window[0], other[0]) and min(window[3], other[3]) > max(window[2], other[2])
+
+
 def searched_in(entry: dict) -> list:
     """The windows of the pass whose infrared marks a record has had, whatever became of them since."""
     out, found = [list(w) for w in entry.get("searched", [])], entry.get("infrared")
@@ -417,17 +818,16 @@ def kept_of(entry: dict) -> dict:
 def parted(points: list, within) -> tuple[list, list]:
     """A stroke (points [x, y]) cut where it leaves a region: (the runs in it, the runs out of it), `within(x, y)` says which.
     A stroke that lies on one side whole comes back as it is; one that crosses gets points close enough to be cut at."""
-    sides = {bool(within(x, y)) for x, y in points}
-    if len(sides) == 1:
-        return ([points], []) if sides.pop() else ([], [points])
     fine = [points[0]]
     for (x0, y0), (x1, y1) in zip(points, points[1:]):
         k = max(1, int(np.ceil(max(abs(x1 - x0), abs(y1 - y0)) / 8)))
         fine += [[x0 + (x1 - x0) * i / k, y0 + (y1 - y0) * i / k] for i in range(1, k + 1)]
+    sides = [bool(within(*p)) for p in fine]  # not of its own points alone: a long line may cross with both its ends outside
+    if len(set(sides)) == 1:
+        return ([points], []) if sides[0] else ([], [points])
     runs = {True: [], False: []}
-    side, run = bool(within(*fine[0])), [fine[0]]
-    for p in fine[1:]:
-        now = bool(within(*p))
+    side, run = sides[0], [fine[0]]
+    for p, now in zip(fine[1:], sides[1:]):
         if now != side:
             runs[side].append(run)
             side, run = now, []
@@ -529,6 +929,8 @@ class Marks:
             return
         frames = self.data.setdefault("frames", {})
         aside = self.data.get("aside") or []
+        for e in [*frames.values(), *aside]:
+            self.settle(e)
         home = lambda e: place.get(tuple(e["window"])) if isinstance(e.get("window"), list) else None  # noqa: E731
         out = {n: e for n, e in frames.items() if home(e) == n}
         rest = [(n, e) for n, e in frames.items() if n not in out]
@@ -545,7 +947,7 @@ class Marks:
                 out[n] = e
                 continue
             changed = True
-            if marked_in(e):
+            if marked_in(e) or searched_in(e):  # (searched and empty: the person rubbed all of it out)
                 aside.append({"frame": int(n), **e, "left": True})
         for i in range(len(aside) - 1, -1, -1):  # the last put aside first
             n = home(aside[i])
@@ -563,6 +965,17 @@ class Marks:
                 self.data["aside"] = aside
             self.save()
 
+    def settle(self, e: dict) -> None:
+        """A record brought from the scan before says where frames were scanned anew since ("rescanned", joins.carry_settings): its marks
+        of the old pass there are taken out, once. What is marked there later is of the new pass and stays."""
+        if not e.get("rescanned") or not isinstance(e.get("window"), list) or not all(k in e for k in GEOMETRY):
+            return
+        anew, now = e.pop("rescanned"), {k: e[k] for k in GEOMETRY}
+        old = lambda x, y: any(self.lies_in(x, y, now, w) for w in anew)  # noqa: E731
+        e["marks"] = [{**m, "points": run} for m in e.get("marks", []) for run in parted(m["points"], old)[1]]
+        if "checked" in e:
+            e["checked"] = [b for b in e["checked"] if not old((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)]
+
     def follow(self, out: dict, rest: list, aside: list, place: dict) -> tuple[list, list, bool]:
         """Marks follow the film when it is cut anew: every frame of `place` ({window: number}) that has no record of its own in `out`
         gets one, of the marks that lie in its window now, out of the records of the windows that are no more: `rest` ((number,
@@ -579,7 +992,7 @@ class Marks:
         gone, left = [], []
         for number, e, waited in sources:
             w = e["window"]
-            near = [(v, n) for v, n in free.items() if min(v[1], w[1]) > max(v[0], w[0]) and min(v[3], w[3]) > max(v[2], w[2])]
+            near = [(v, n) for v, n in free.items() if meets(v, w)]
             if not near:
                 continue
 
@@ -622,11 +1035,19 @@ class Marks:
                 seen = entry.setdefault("searched", [])
                 seen += [s for s in searched_in(e) if s not in seen]
             gone.append(id(e))
-            if marks or checked:
-                left.append({"frame": int(number), **{k: e[k] for k in GEOMETRY}, "marks": marks, "checked": checked, **kept_of(e), "left": True})
+            searched = searched_in(e)
+            if marks or checked or searched and not any(inside(w, v) for v, _ in near):  # (nothing left of it but that it was looked through)
+                left.append({"frame": int(number), **{k: e[k] for k in GEOMETRY}, "marks": marks, "checked": checked, **kept_of(e),
+                             **({"searched": searched} if searched else {}), "left": True})
         for n in {n for _, n in place.items() if n in out and not out[n].get("searched", True)}:
             del out[n]["searched"]
-        return [(n, e) for n, e in rest if id(e) not in gone], [e for e in aside if id(e) not in gone] + left[::-1], bool(gone)
+        waiting = []  # the last cut of a frame says the same of the places searched as the cuts before it: once is enough
+        for e in [e for e in aside if id(e) not in gone] + left[::-1]:
+            if e.get("left") and not marked_in(e) and any(o.get("left") and inside(e["window"], o["window"]) and all(
+                    any(inside(s, t) for t in searched_in(o)) for s in searched_in(e)) for o in waiting):
+                continue
+            waiting.append(e)
+        return [(n, e) for n, e in rest if id(e) not in gone], waiting, bool(gone)
 
     # ---- the frame ----
     def settings(self, n: int) -> dict:
@@ -728,9 +1149,8 @@ class Marks:
             was = None  # the file is let go before it is removed
             if not same:
                 return
-            with self.lock:
-                marks = [[m["r"], [list(p) for p in m["points"]]] for m in self.entry(n).get("marks", [])]
-            sign = lambda frame: hashlib.sha1(json.dumps([REPAIR, frame, marks, *self.infrared_way(n)]).encode()).hexdigest()
+            marks = self.to_repair(n)
+            sign = lambda frame: self.signed(n, frame, marks)  # noqa: E731
             with np.load(files[2]) as kept:
                 if str(kept["key"]) != sign(old):
                     return  # a patch of other marks
@@ -744,7 +1164,7 @@ class Marks:
                     atomic.replace(files[3], c / f"repaired-{n}.jpg")
                     if files[4].exists():
                         atomic.replace(files[4], c / f"repaired-{n}.tif")
-                    done["frame"] = key
+                    done["frame"], done["of"] = key, sign(key)
                     self.save()
         except Exception:
             pass  # damaged or half carried: Repair makes the repair again
@@ -827,7 +1247,8 @@ class Marks:
 
     def fresh(self, n: int, s: dict | None = None) -> None:
         """Before new marks are kept for frame n: a record made on another cut of the frame goes to "aside" in
-        marks.json, and the frame starts with an empty one."""
+        marks.json, and the frame starts with an empty one. A record that meets no frame of now (its frame was taken out) waits
+        there for the frame that reaches it ("left", `follow`)."""
         try:
             self.fit(n, s)
         except Misfit:
@@ -835,7 +1256,8 @@ class Marks:
             with self.lock:
                 old = self.data["frames"].pop(str(n), None)
                 if old is not None:
-                    self.data.setdefault("aside", []).append({"frame": n, **old})
+                    alone = all(old.get(k) is not None for k in GEOMETRY) and not any(meets(old["window"], w) for w in self.scan.windows)
+                    self.data.setdefault("aside", []).append({"frame": n, **old, **({"left": True} if alone else {})})
                 self.data["frames"][str(n)] = {**now, "marks": []}
                 self.save()
 
@@ -876,7 +1298,7 @@ class Marks:
     def repair_states(self) -> dict:
         return {n: self.repair_state(n) for n in range(1, self.count + 1)}
 
-    def to_repair(self, states: dict) -> list:
+    def left_to_repair(self, states: dict) -> list:
         """The frames "Repair all" would repair now: marked, and not repaired as they are marked and developed now. Not one whose marks
         are of another cut (`fit` says so, and this writes nothing). `states`: `repair_states`. Local addition."""
         def of_now(n):
@@ -898,9 +1320,11 @@ class Marks:
         if self.infrared_waits(n):
             note["infrared_bw"] = True
         e = self.entry(n)
-        return {"marks": e.get("marks", []), "checked": e.get("checked", []), "review": e.get("review", []),
-                "repaired": e.get("repaired") if self.is_repaired(n, s) else None, "infrared_level": self.infrared_level(n),
-                "infrared_grow": self.infrared_grow(n), "infrared_old": self.infrared_old(n),
+        done = e.get("repaired") if self.is_repaired(n, s) else None
+        if done:  # "current": the repair is of the marks of now ("of" is their key; a record from before it was kept: the kept patch says)
+            done = {**done, "current": done["of"] == self.patch_key(n, s)[1] if "of" in done else self.kept_patch(n, s) is not None}
+        return {"marks": e.get("marks", []), "checked": e.get("checked", []), "review": e.get("review", []), "repaired": done,
+                "infrared_level": self.infrared_level(n), "infrared_grow": self.infrared_grow(n), "infrared_old": self.infrared_old(n),
                 "mould": mouldwork.setting(self, n), "spared": e.get("spared", []), "mould_can": mouldwork.able(self), **note}
 
     # ---- dust from the infrared picture of a 135i scan ----
@@ -1091,7 +1515,8 @@ class Marks:
                 if "size" not in entry:
                     entry.update(now)
                 if entry.get("searched") and not self.infrared_old(n):  # the frame was cut anew and its marks came along: only what lies where nobody looked yet
-                    found = [m for m in found if not any(self.lies_in(m, now, w) for w in entry["searched"])]
+                    seen = lambda x, y: any(self.lies_in(x, y, now, w) for w in entry["searched"])  # noqa: E731
+                    found = [{**m, "points": [[round(a, 1) for a in p] for p in run]} for m in found for run in parted(m["points"], seen)[1]]
                     entry["marks"] = entry.get("marks", []) + found
                 else:
                     entry["marks"] = [m for m in entry.get("marks", []) if not m.get("ir")] + found
@@ -1113,10 +1538,9 @@ class Marks:
             if read:
                 self.save()
 
-    def lies_in(self, mark: dict, now: dict, window) -> bool:
-        """Whether the middle of a mark of a frame (`now`: its geometry) lies in a window of the pass."""
+    def lies_in(self, x: float, y: float, now: dict, window) -> bool:
+        """Whether a point of a frame (`now`: its geometry) lies in a window of the pass."""
         across, along = frames.picture_steps(self.scan.dpi, self.scan.width)
-        x, y = mark["points"][len(mark["points"]) // 2]
         r, c = develop.unoriented(develop.frame_size(now["window"], self.scan.dpi, self.scan.width), now["mirror"], now["rotation"], x, y)
         line, pixel = now["window"][0] + c * along, now["window"][2] + r * across
         return window[0] <= line < window[1] and window[2] <= pixel < window[3]
@@ -1132,8 +1556,10 @@ class Marks:
             return [round(min(x0, x1)), round(min(y0, y1)), round(max(x0, x1)), round(max(y0, y1))]
 
         def one(m):
-            out = {"kind": m["kind"], "r": round(float(m.get("r", 4)), 1),
-                   "points": [[round(float(x), 1), round(float(y), 1)] for x, y in m["points"]]}
+            r, points = float(m.get("r", 4)), [[float(x), float(y)] for x, y in m["points"]]
+            if not all(abs(v) < 1e7 for v in (r, *(v for q in points for v in q))):  # NaN and Infinity too
+                raise ValueError("a mark with a number that is no place in a frame")
+            out = {"kind": m["kind"], "r": round(min(200.0, max(0.5, r)), 1), "points": [[round(x, 1), round(y, 1)] for x, y in points]}
             if m.get("ir"):
                 out["ir"] = True
                 if isinstance(m.get("d"), (int, float)):
@@ -1153,10 +1579,12 @@ class Marks:
                 marks += [m for m in entry.get("marks", []) if m.get("ir")]
             if marks != entry.get("marks"):  # else as they are written already: a browser sends 0 for -0.0, and the repair kept for them would not be known as theirs (patch_key)
                 entry["marks"] = marks
-            if body.get("anew") is True:  # the page has put marks found now in the place of the old ones
+            if body.get("redone"):
+                # "Redo from infrared", as the page kept it: the search of this cut. Without the note the marks a person
+                # rubbed out afterwards came back with the next opening, when Infrared capture was off at the time of the
+                # Redo (or the film black and white) and was switched on later. What the person set for it stays (local addition).
+                entry["infrared"] = {**(entry.get("infrared") or {}), "places": sum(1 for m in marks if m.get("ir")), "window": now["window"]}
                 entry["infrared_version"] = irmarks.VERSION
-                if not self._infrared_of_cut(n):  # black and white film: "Redo from infrared" is its first reading
-                    entry["infrared"] = {**(entry.get("infrared") or {}), "places": sum(1 for m in marks if m.get("ir")), "window": now["window"]}
             if isinstance(entry.get("infrared"), dict) and "level" in body:  # None: the one that is found
                 entry["infrared"].pop("level", None)
                 if isinstance(body["level"], (int, float)) and 0 < body["level"] < 100:
@@ -1249,10 +1677,28 @@ class Marks:
     # ---- the repair ----
     def patch_key(self, n: int, s: dict) -> tuple[list, str]:
         """The marks of frame n and the key a patch of them is kept under (patch-N.npz)."""
+        marks = self.to_repair(n)
+        return marks, self.signed(self.scan.frame_key(n, s), marks)
+
+    def to_repair(self, n: int) -> list:
+        """The marks of frame n as the repair takes them: the half width, the points, and "ir" of one from the infrared ("paint" of one whose
+        pixels irmarks.py does not know, so that its brush says where to look; local addition)."""
         with self.lock:
-            marks = [{"r": m["r"], "points": [list(p) for p in m["points"]]} for m in self.entry(n).get("marks", [])]
-        key = hashlib.sha1(json.dumps([REPAIR, self.scan.frame_key(n, s), [[m["r"], m["points"]] for m in marks], *self.infrared_way(n)]).encode()).hexdigest()
-        return marks, key
+            return [{"r": m["r"], "points": [list(p) for p in m["points"]], **({"ir": True, **({} if has_depth(m) else {"paint": True})} if m.get("ir") else {})} for m in self.entry(n).get("marks", [])]
+
+    def own_repair(self, n: int) -> bool:
+        """Whether frame n is repaired by mend.py: a scan with an infrared picture that irmarks.py can read, also where all its
+        marks are drawn by hand. Else by upstream's repair_picture: no cv2, no infrared, another scanner. Local addition."""
+        return mend.usable() and irmarks.usable(self.scan.dpi, self.scan.width) and self.has_infrared()
+
+    def signed(self, n: int, frame: str, marks: list) -> str:
+        """The key of the patch of `marks` (to_repair) in frame n developed under the key `frame`. Local addition: one that is made by the
+        pixels of the infrared or with the mould taken out hangs on what `infrared_way` says and has a version of its own (OWN_REPAIR)."""
+        way = self.infrared_way(n)
+        if way:
+            return hashlib.sha1(json.dumps([OWN_REPAIR, frame, [[m["r"], m["points"], *(["ir"] if m.get("paint") else [])] for m in marks], *way]).encode()).hexdigest()
+        own = [["mend", OWN_REPAIR]] if self.own_repair(n) else []
+        return hashlib.sha1(json.dumps([REPAIR, frame, [[m["r"], m["points"], bool(m.get("ir"))] for m in marks], *own]).encode()).hexdigest()
 
     def kept_patch(self, n: int, s: dict) -> dict | None:
         """The patch kept for frame n as it is now ({"rows", "cols", "words"} as `patch` gives), or None when there is
@@ -1294,11 +1740,11 @@ class Marks:
         in fills-N.npz under a hash of the piece and of what was hidden in it; asked with the very same piece
         again, the kept values are put into it and the fill is not called. Only the hidden pixels are kept, and
         only they are ever taken from what a fill gives (repair_picture). `keep()` writes the fills of this
-        repair, and no others: the file does not grow with the repairs; `keep(True)`, of one that was stopped, those it
-        did not come to as well."""
+        repair, and no others: the file does not grow with the repairs. `keep(True)`, of one that was stopped, leaves those
+        it had not come to; so does the writing every KEEP_EVERY pieces while the repair runs."""
         path = self.out / f"fills-{n}.npz"
-        about = json.dumps([FILLS, REPAIR, SIDE, [model_file().stat().st_size, model_file().stat().st_mtime_ns] if self.fill is None else None])
-        old, used = {}, {}
+        about = json.dumps([FILLS, REPAIR, SIDE, [(at := model_file().stat()).st_size, at.st_mtime_ns] if self.fill is None else None])
+        old, used, asked = {}, {}, [0]
         try:
             with np.load(path) as kept:
                 if str(kept["about"]) == about:
@@ -1307,11 +1753,18 @@ class Marks:
             pass
 
         def with_memory(tile: np.ndarray, hidden: np.ndarray) -> np.ndarray:
-            key = "f" + hashlib.sha1(np.ascontiguousarray(tile).tobytes() + np.packbits(hidden).tobytes()).hexdigest()
+            # The model never sees what is hidden (the same answer, value for value, whatever lies there), so its pixels are
+            # no part of the key: a place repaired a moment ago does not make the pieces around it new ones. A stand-in
+            # fill may read them, and is keyed by the whole piece.
+            seen = np.where(hidden[..., None], 0, tile) if self.fill is None else tile
+            key = "f" + hashlib.sha1(np.ascontiguousarray(seen).tobytes() + np.packbits(hidden).tobytes()).hexdigest()
             got = used.get(key, old.get(key))
             if got is None or got.shape != (int(hidden.sum()), tile.shape[2]):
                 out = fill(tile, hidden)
                 used[key] = np.ascontiguousarray(out[hidden])
+                asked[0] += 1
+                if asked[0] % KEEP_EVERY == 0:  # an editor closed in the middle, or a fault at one piece, costs these few again and not all
+                    keep(True)
                 return out
             used[key] = got
             out = tile.astype(got.dtype)
@@ -1330,32 +1783,56 @@ class Marks:
 
     def patch(self, n: int, s: dict, frame, progress=None, piece=None, step=None, halt=None) -> dict | None:
         """What the repair replaces in frame n developed with the settings `s`: {"rows", "cols": the places,
-        "words": their 16-bit sRGB values, "marks": how many marks, "made": whether it was made just now}; None when
+        "words": their 16-bit sRGB values, "marks": how many marks, "made": whether it was made just now, "key": the
+        key it is kept under}; None when
         nothing is marked. Kept in patch-N.npz under a key of the frame, the marks and REPAIR: asked for again, it is
         read back, and neither the model nor `frame` is touched. `frame()` gives the frame developed with `s`, 16 bit,
         sRGB, mirrored and turned; it is called only when the repair has to be made. `progress(done, total)` as in
         repair_picture, and so is `piece`. `step(name)` is told what is begun: "waiting" (another repair of the folder
         runs, that of an export), "model" (it is loaded), "mending". `halt()` is asked while waiting, between the steps
-        and after every run of the model: when it raises (Stopped), no patch is written.
+        and after every run of the model but the last: when it raises (Stopped), no patch is written.
         Misfit when the marks are of another cut; NotRepaired when the repair cannot be made."""
+        path = self.out / f"patch-{n}.npz"
+
+        def kept_one(marks, key):
+            try:
+                with np.load(path) as kept:
+                    if str(kept["key"]) == key:
+                        return {"rows": kept["rows"], "cols": kept["cols"], "words": kept["words"], "marks": len(marks), "made": False, "key": key, "mould": "painted" in kept}
+            except Exception:  # missing, cut short or damaged: made again
+                return None
+
+        # A kept patch is given at once: an export of repaired frames does not stand still while another frame is repaired
+        # (the file is written whole or not at all, and the preview reads it without the lock too).
+        self.fit(n, s)
+        marks, key = self.patch_key(n, s)
+        if not self.marked(n):
+            return None
+        if (got := kept_one(marks, key)) is not None:
+            return got
         with held(self.mending, halt, step and (lambda: step("waiting"))):
             halt and halt()
             self.fit(n, s)
             marks, key = self.patch_key(n, s)
             if not self.marked(n):
                 return None
-            path = self.out / f"patch-{n}.npz"
-            try:
-                with np.load(path) as kept:
-                    if str(kept["key"]) == key:
-                        return {"rows": kept["rows"], "cols": kept["cols"], "words": kept["words"], "marks": len(marks), "made": False, "mould": "painted" in kept}
-            except Exception:  # missing, cut short or damaged: made again
-                pass
+            if (got := kept_one(marks, key)) is not None:  # made meanwhile, by the repair this one waited for
+                return got
+            taken = None
+            if (self.out / f"carried-{n}.npy").exists():
+                # carried from the scan before (joins.carry_repair) and never looked at in Dust: the export asks first. Taken
+                # when the frame is the very same picture (adopt), so the model is not asked for what it gave already.
+                taken = frame()
+                with self.making(n):
+                    self.adopt(n, self.scan.frame_key(n, s), np.ascontiguousarray(taken))
+                if (got := kept_one(marks, key)) is not None:
+                    return got
             step and step("model")
             fill, keep = self.fill or lama(), None
             if self.fill is None if self.remember is None else self.remember:
                 fill, keep = self.remembered(n, fill)
-            words = frame()
+            words = frame() if taken is None else taken
+            del taken
             halt and halt()
             step and step("mending")
             while True:
@@ -1377,13 +1854,17 @@ class Marks:
 
                 def progress(done, total):
                     told and told(done, total)
-                    halt()
+                    if done < total:  # with the last piece filled there is nothing left to spare
+                        halt()
             try:
-                if also is not None:  # the marks of the infrared are repaired by its own pixels, the others as ever
-                    mask = also | defects(picture, marks_by_hand)
+                if also is not None or self.own_repair(n):  # the marks of the infrared are repaired by its own pixels, the others as ever
+                    mask = defects(picture, marks_by_hand, bool(getattr(self.scan, "positive", False)))
+                    if also is not None:
+                        mask |= also
                     mend.repair(picture, mask, fill, n, progress, piece)
                 else:
-                    mask = repair_picture(picture, marks, fill, n, progress, piece)
+                    mask = repair_picture(picture, marks, fill, n, progress, piece, bool(getattr(self.scan, "positive", False)),
+                                          AHEAD if self.fill is None else 0)
             except Stopped:
                 keep and keep(True)
                 raise
@@ -1395,7 +1876,7 @@ class Marks:
             self.out.mkdir(exist_ok=True)
             with atomic.writing(path) as f:
                 np.savez(f, key=np.array(key), rows=rows.astype(np.int32), cols=cols.astype(np.int32), words=words, **painted)
-            return {"rows": rows, "cols": cols, "words": words, "marks": len(marks), "made": True, "mould": bool(laid)}
+            return {"rows": rows, "cols": cols, "words": words, "marks": len(marks), "made": True, "key": key, "mould": bool(laid)}
 
     def mend(self, n: int, s: dict, words: np.ndarray, space: str | None, frame, progress=None) -> bool:
         """Puts the repair of frame n into `words`, in place: the frame developed with `s` as it is about to be
@@ -1453,7 +1934,7 @@ class Marks:
         with self.lock:
             same()
             entry = self.data["frames"].setdefault(str(n), {})
-            entry["repaired"] = {"marks": p["marks"], "pixels": int(len(p["rows"])), "frame": self.scan.frame_key(n, s),
+            entry["repaired"] = {"marks": p["marks"], "pixels": int(len(p["rows"])), "frame": self.scan.frame_key(n, s), "of": p["key"],
                                  **({"mould": mouldwork.setting(self, n)["strength"]} if p.get("mould") else {"grow": self.infrared_grow(n)} if any(w[0] == "infrared" for w in self.infrared_way(n)) else {})}
             entry["review"] = [v for v in entry.get("review", []) if v["verdict"] == "good"]  # what was bad is to be looked at again
             self.save()
@@ -1580,7 +2061,7 @@ def route(h, method: str, parts: list, scan) -> None:
                        "marked": {n: len(f.get("marks", [])) for n, f in frames.items()},
                        "checked": {n: len(f.get("checked", [])) for n, f in frames.items()},
                        "repaired": [n for n, s in now.items() if m.is_repaired(n, s)],
-                       "states": states, "to_repair": m.to_repair(states),
+                       "states": states, "to_repair": m.left_to_repair(states),
                        "infrared_read": {n: m.infrared_read(n, s) for n, s in now.items()},
                        # for the page to lay a quick picture out before the frame is developed, and to know a frame it has shown before
                        "sizes": {n: m.geometry(n, s)["size"] for n, s in now.items()},
@@ -1592,7 +2073,7 @@ def route(h, method: str, parts: list, scan) -> None:
         return h.json(job)
     if method == "GET" and parts == ["states"]:  # for the frames of Edit and Export (repaired.js; local addition)
         states = m.repair_states()
-        return h.json({"states": states, "to_repair": m.to_repair(states), "infrared_read": {n: m.infrared_read(n) for n in range(1, m.count + 1)}, "running": m.job["running"] and m.job["what"] != "infrared"})
+        return h.json({"states": states, "to_repair": m.left_to_repair(states), "infrared_read": {n: m.infrared_read(n) for n in range(1, m.count + 1)}, "running": m.job["running"] and m.job["what"] != "infrared"})
     if method == "POST" and parts == ["repair"]:  # every frame of the scan (local addition)
         if not m.start_all():
             return h.json({"error": "a repair or a search is running"}, 409)
