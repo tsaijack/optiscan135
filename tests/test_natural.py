@@ -129,7 +129,20 @@ class Roll(unittest.TestCase):
         u = np.linspace(0.3, 2.0, 50)
         out = natural.neutral(np.stack([u] * 3, axis=-1), cast, 1.0)
         self.assertGreater((u - out[:, 2]).min(), 0.03)
-        self.assertIsNone(natural._cast([g[4000:] + np.linspace(0, 0.5, 2000)[:, None]])[0])
+        self.assertLessEqual(cast["from"], cast["to"])
+        cast, anchors = natural._cast([g[4000:] + np.linspace(0, 0.5, 2000)[:, None]])
+        self.assertIsNone(cast)
+        greens = [a["green"] for a in anchors]  # empty, and still at the place of their tones in the plot
+        self.assertEqual(greens, sorted(greens))
+        self.assertGreater(greens[0], 1.8)
+
+    def test_one_sure_tone_alone_holds_the_axis_from_and_to_the_same(self):
+        rng = np.random.default_rng(2)
+        far = lambda lo, hi: rng.uniform(lo, hi, (2000, 1)) + np.array([[1.5, 0.0, -1.5]])  # noqa: E731
+        greys = np.repeat(rng.uniform(0.95, 1.05, (2000, 1)), 3, axis=1) + np.array([0.05, 0.0, 0.0])
+        cast, anchors = natural._cast([np.concatenate([far(0.0, 0.3), greys, far(1.7, 2.0)])])
+        self.assertLessEqual(cast["from"], cast["to"])
+        self.assertTrue(all(np.isfinite([a["green"] for a in anchors])))
 
     def test_odd_input(self):
         self.assertTrue(np.isfinite(natural._tones(np.array([[0.0, 1.0]]))).all())

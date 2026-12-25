@@ -132,7 +132,7 @@ def _cast(frames: list) -> tuple:
             middle = (w[:, None] * off).sum(axis=0) / max(w.sum(), 1e-12)
         sure = float(w.sum() / max(band.sum(), 1e-12))  # the share of this tone that is about grey
         sure = sure / (sure + 0.05)
-        u = float((w * green).sum() / max(w.sum(), 1e-12))
+        u = float((w * green).sum() / w.sum()) if w.sum() > 1e-12 else float(low + at * span)  # none at all: its place in the plot
         anchors.append({"green": u, "red": float(middle[0]), "blue": float(middle[1]), "sure": sure})
     known = [i for i, a in enumerate(anchors) if a["sure"] >= TRUST]
     if not known:
@@ -142,6 +142,7 @@ def _cast(frames: list) -> tuple:
     near = [min(known, key=lambda k: abs(k - i)) for i in range(len(anchors))]
     out = {"from": float(low) if known[0] == 0 else anchors[known[0]]["green"],
            "to": float(high) if known[-1] == len(anchors) - 1 else anchors[known[-1]]["green"]}
+    out["to"] = max(out["from"], out["to"])  # one tone alone may be both; the other way round a clamp is undefined in a shader
     for c, name in enumerate(("red", "blue")):
         x = np.array([a["green"] + a[name] if i in known else low + at * span for i, (a, at) in enumerate(zip(anchors, BANDS))])
         y = np.array([np.clip(anchors[k][name] * anchors[k]["sure"], -CAST_LIMIT, CAST_LIMIT) for k in near])

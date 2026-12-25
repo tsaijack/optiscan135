@@ -70,12 +70,15 @@ $("filmstrip").addEventListener("click", (e) => {
   if (!out.delete(nameOf(card))) out.add(nameOf(card));
   paint();
 }, true);
+const APART = "Marked !: taken in so different a light from the rest of the roll that it does not count for the line of the greys. Click to leave it out altogether";
 function ticks() {
   $("filmstrip").classList.toggle("ticking", !!out);
   const apart = new Set((out && plots?.line?.left_out || []).map(([s, n]) => id(s, n)));
   for (const c of document.querySelectorAll("#filmstrip .card, #filmstrip .mate")) {
     if (out) c.classList.toggle("unticked", out.has(nameOf(c)));
-    c.classList.toggle("apart", apart.has(nameOf(c)) && !out.has(nameOf(c)));
+    const is = apart.has(nameOf(c)) && !out.has(nameOf(c));
+    if (is !== c.classList.contains("apart")) [c.dataset.said, c.title] = is ? [c.title, APART] : ["", c.dataset.said];
+    c.classList.toggle("apart", is);
   }
 }
 

@@ -17,7 +17,8 @@ has put on Natural. What such a strip has more in its file:
     "starts": {OWN: {"method": "natural", "own": true, "numbers", "of"}}: its own start for Natural, measured when the strip is opened (`Start.settle`);
         "twin" in the starts of a roll: the key of the other one of the two measured from the same frames
     "tone": {develop: {frame: {"brightness", "contrast"}}}: those two belong to the develop they were set in, put by like the filters
-    "left": what "roll" and "stay" were in the other develop, and "to" what was made of them: to go back to exactly that."""
+    "left": "roll", "stay", "back" and "undo" as they are in the other develop. A turn puts these in place of those here and the other way round, and every
+        act on the strip is done to both (`_act`): a frame corrected in one alone keeps its start there and not in the other."""
 
 from __future__ import annotations
 
@@ -154,13 +155,23 @@ def arranged(doc: dict, edits: dict, roll: str, stay: dict) -> tuple:
 
 
 def on_own(doc: dict, edits: dict, own) -> tuple:
-    """(doc, {frame: {"cmy": filters}}) with the strip's own start Measured (`own` True) or Standard, as Scan.set_own_line does it. doc["line"] is
-    film-line.json (`_change` puts it there). For a strip all on its own start: filters of a start of the roll must not get among them."""
+    """(doc, {frame: {"cmy": filters}}) with the strip's own start for Classic Measured (`own` True) or Standard, as Scan.set_own_line does it. doc["line"]
+    is film-line.json (`_change` puts it there). Only the filters set on that start change places with those of the other one, wherever they are: in
+    `edits` for a frame that is on it, put by in doc["cmy"] for one on a start of the roll or on Natural."""
     line = doc["line"]
     if own is None or own == line["own"]:  # None: noted before "own" was
         return doc, {}
-    packs, before = {n: s["cmy"] for n, s in edits.items() if isinstance(s, dict) and any(s.get("cmy") or [])}, line.get("cmy") or {}
-    return {**doc, "line": {"own": own, "cmy": packs}}, {n: {"cmy": before.get(n, [0.0, 0.0, 0.0])} for n in set(packs) | set(before)}
+    before, put, packs, changes = line.get("cmy") or {}, dict((doc.get("cmy") or {}).get("", {})), {}, {}
+    for n in _touched(doc, edits) | set(before):
+        there = not label(doc, n)
+        have, back = (edits.get(n) or {}).get("cmy") if there else put.pop(n, None), before.get(n, [0.0, 0.0, 0.0])
+        if any(have or []):
+            packs[n] = have
+        if there and (n in packs or n in before):
+            changes[n] = {"cmy": back}
+        elif any(back):
+            put[n] = back
+    return {**doc, "line": {"own": own, "cmy": packs}, "cmy": {**{k: v for k, v in (doc.get("cmy") or {}).items() if k}, **({"": put} if put else {})}}, changes
 
 
 def _with(edits: dict, changes: dict) -> dict:
@@ -173,9 +184,8 @@ def renumbered(doc: dict, place: dict) -> dict:
         return {str(place[int(n)]): v for n, v in (of or {}).items() if int(n) in place}
 
     def state(of):
-        return {**of, **{k: moved(of[k]) for k in ("stay", "after") if k in of}, **({"to": state(of["to"])} if "to" in of else {})}
-    return {**state(doc), **{k: {of: moved(v) for of, v in (doc.get(k) or {}).items()} for k in ("cmy", "tone") if k == "cmy" or k in doc},
-            **{k: state(doc[k]) for k in ("back", "undo", "left") if doc.get(k)}}
+        return {**of, **{k: moved(of[k]) for k in ("stay", "after") if k in of}, **{k: state(of[k]) for k in ("back", "undo", "left") if of.get(k)}}
+    return {**state(doc), **{k: {of: moved(v) for of, v in (doc.get(k) or {}).items()} for k in ("cmy", "tone") if k == "cmy" or k in doc}}
 
 
 def carry(base: Path, out: Path, place: dict) -> None:
@@ -218,7 +228,7 @@ class Start:
         that begins with it (scan.json "develop"), its first opening."""
         if scan.film != "colour" or scan.by_hand or not previews:
             return
-        doc = self.doc or ({"version": VERSION, "roll": OWN, "stay": {}, "starts": {OWN: _blank()}, "cmy": {}} if jsonfile.read(self.dir / "scan.json").get("develop") == NATURAL else {})
+        doc = self.doc or first(self.dir)
         used, of = {label(doc, n) for n in range(0, len(scan.windows) + 1)}, f"{scan.tag()}-{natural.VERSION}"
         if OWN not in used or doc["starts"][OWN].get("of") == of and doc["starts"][OWN]["numbers"]:
             return
@@ -350,7 +360,7 @@ def _change(folder: Path, does) -> bool:
     scan = opened(folder)
     lock = scan.lock if scan is not None else threading.Lock()
     with lock:
-        doc, edits = read(folder), scan.edits if scan is not None else _edits(folder)
+        doc, edits = read(folder) or first(folder), scan.edits if scan is not None else _edits(folder)
         line = jsonfile.read(folder / LINE)
         if not isinstance(line.get("own"), bool):  # not kept yet: as Scan._own_line has it
             line = {"own": not any(any(s.get("cmy") or []) for s in edits.values() if isinstance(s, dict))}
@@ -401,12 +411,22 @@ def mend(folder: Path) -> None:
             atomic.write(folder / FILE, json.dumps({k: v for k, v in doc.items() if k not in ("set", "line")}, indent=1))
 
 
+def _labels(of: dict) -> dict:
+    return {"roll": of.get("roll") or "", "stay": dict(of.get("stay") or {})}
+
+
 def _state(doc: dict) -> dict:
-    return {"roll": doc.get("roll") or "", "stay": dict(doc.get("stay") or {}), "own": doc["line"]["own"]}
+    return {**_labels(doc), "own": doc["line"]["own"]}
 
 
 def _merged(first: dict, more: dict) -> dict:
     return {**first, **{n: {**first.get(n, {}), **change} for n, change in more.items()}}
+
+
+def first(folder: Path) -> dict:
+    """What roll-start.json would say of a strip that has none yet: something for a new scan that begins with Natural alone."""
+    said = jsonfile.read(folder / "scan.json")
+    return {"version": VERSION, "roll": OWN, "stay": {}, "starts": {OWN: _blank()}, "cmy": {}} if said.get("develop") == NATURAL and said.get("film", "colour") == "colour" else {}
 
 
 def _blank() -> dict:
@@ -421,67 +441,95 @@ def _entries(start: dict) -> dict:
 
 
 def _facing(start: dict, to: str) -> dict:
-    """The start of a roll with the one of its twins first that is of the develop `to`; as it is when it has none."""
-    is_ = NATURAL if start["method"] == NATURAL else CLASSIC
-    if is_ == to or not start.get("twin"):
+    """The start of a roll with the one of its twins first that is of the develop `to`; as it is when it has none (`_fits`)."""
+    if _fits(start, to) or not start.get("twin"):
         return start
     mine = ("key", "method", "version", "numbers")
     return {**start, **{k: start["twin"][k] for k in mine}, "twin": {k: start[k] for k in mine}}
 
 
-def _turned(doc: dict, edits: dict, to: str, more: dict) -> tuple | None:
-    """The strip with every frame in the develop `to`: each on the start there that stands for the one it has (the roll's twin, or the strip's
-    own). The very state it was left in when nothing was moved since. `more`: starts of the roll it may not have yet (`_entries`)."""
-    starts = {OWN: _blank(), **doc.get("starts", {}), **more}
-    doc = {**doc, "starts": starts}
+def _fits(start: dict, to: str) -> bool:
+    return (start["method"] == NATURAL) == (to == NATURAL)
 
+
+def developed(doc: dict) -> str:
+    """The develop of the strip: that of all its frames."""
+    return develops(doc, doc.get("roll") or "")
+
+
+# ---- the two develops of one strip ----
+def _view(doc: dict) -> dict:
+    """What a strip has for each develop by itself, beside the filters and tones, which are put by under their start and develop."""
+    return {**_labels(doc), **{k: doc[k] for k in ("back", "undo") if doc.get(k)}}
+
+
+def _new_view(starts: dict, doc: dict, to: str, edits: dict, after: dict) -> dict:
+    """That of a strip that comes to the develop `to` for the first time: for every start its twin, or the strip's own where it has none. `edits`: its
+    settings, `after`: the same in the other develop."""
     def other(key: str) -> str:
-        if key not in starts:
-            key = ""
-        if develops(doc, key) == to:
+        key = key if key in starts else ""
+        if develops({"starts": starts}, key) == to:
             return key
         twin = starts.get(key, {}).get("twin")
         return twin if twin in starts else OWN if to == NATURAL else ""
 
     def state(of: dict) -> dict:
         roll = other(of.get("roll") or "")
-        return {**of, "roll": roll, "stay": {n: k for n, k in ((n, other(k)) for n, k in (of.get("stay") or {}).items()) if k != roll}}
+        out = {**of, "roll": roll, "stay": {n: k for n, k in ((n, other(k)) for n, k in (of.get("stay") or {}).items()) if k != roll}}
+        if "after" in of:  # nobody has corrected a frame in this develop yet, but for what belongs to both
+            none = _mark(None)
+            now = {n: m if (m := of["after"].get(n, none)) != _mark(edits.get(n)) and corrected(after.get(n)) else _mark(after.get(n)) for n in {*of["after"], *edits, *after}}
+            out["after"] = {n: m for n, m in now.items() if m != none}
+        return {**out, **({"back": state(of["back"])} if of.get("back") else {})}
+    return {**state(_labels(doc)), **{k: state(doc[k]) for k in ("back", "undo") if doc.get(k)}}
 
-    was = {"roll": doc.get("roll") or "", "stay": dict(doc.get("stay") or {})}
-    now, left = state(was), doc.get("left")
-    if now == was:
+
+def _turned(doc: dict, edits: dict, to: str, more: dict) -> tuple | None:
+    """The strip with every frame in the develop `to`, as it was left there; None when it is in it. There and back without anything between gives the
+    very same "roll", "stay", "back" and "undo". `more`: starts of the roll it may not have yet (`_entries`)."""
+    if developed(doc) == to:
         return None
-    if left and left["to"] == was and develops(doc, left["roll"]) == to:
-        now = {"roll": left["roll"], "stay": left["stay"]}
-    new, changes = arranged(doc, edits, now["roll"], now["stay"])
-    new.pop("left", None)
-    if develops(doc, was["roll"]) != to:
-        new["left"] = {**was, "to": {"roll": new["roll"], "stay": new["stay"]}}
-    after = _with(edits, changes)
-    if new.get("back"):
-        new["back"] = state(new["back"])
-    if new.get("undo"):
-        undo = state(new["undo"])
-        undo["after"] = {n: _mark(after.get(n)) if m == _mark(edits.get(n)) else m for n, m in undo["after"].items()}
-        new["undo"] = {**undo, **({"back": state(undo["back"])} if undo.get("back") else {})}
-    return new, changes
+    starts, was = {OWN: _blank(), **doc.get("starts", {}), **more}, _view(doc)
+    doc = {**doc, "starts": starts}
+    at = _labels(doc["left"] if doc.get("left") else _new_view(starts, _labels(doc), to, {}, {}))
+    new, changes = arranged(doc, edits, at["roll"], at["stay"])
+    there = doc.get("left") or _new_view(starts, doc, to, edits, _with(edits, changes))
+    return {**{k: v for k, v in new.items() if k not in ("back", "undo")}, **there, "left": was}, changes
+
+
+def _act(does):
+    """An act on a strip for `_change`: `does(doc, edits)` in the develop the strip is in, and the same thought through in the other one if it has ever
+    been there, where other frames may be corrected: so the way back to it, by a turn or by the undo after one, is as if the act had been done there."""
+    def twice(doc: dict, edits: dict) -> tuple | None:
+        said = does(doc, edits)
+        if said is None or OWN not in (doc.get("starts") or {}):
+            return said
+        there, changes = _turned(doc, edits, CLASSIC if developed(doc) == NATURAL else NATURAL, {})
+        there, _ = does(there, _with(edits, changes)) or (there, {})
+        new, changes = said
+        return {**new, "starts": {**there["starts"], **new["starts"]}, "left": _view(there)}, changes
+    return twice
 
 
 def _give(doc: dict, edits: dict, start: dict, act: str, every: bool = False, only=None) -> tuple:
-    """The strip on the roll's `start`: the frames nobody has corrected; `every`: all; `only`: this frame alone. What was is kept for the undo `act`."""
-    key = start["key"]
+    """The strip on the roll's `start`, on the one of its twins that is of the develop the strip is in: the frames nobody has corrected; `every`: all;
+    `only`: this frame alone. Without one of that develop no frame takes it. What was is kept for the undo `act`."""
+    start = _facing(start, developed(doc))
+    key = start["key"] if _fits(start, developed(doc)) else None
     doc = {**doc, "starts": {**doc.get("starts", {}), **_entries(start)}}
     before, back, first = _state(doc), doc.get("back"), {}
-    if only is not None:
-        new, cmy = arranged(doc, edits, before["roll"], {**before["stay"], str(only): key})
+    if back and only is None:  # the strip was put on Measured or Standard: first as it was before that
+        doc, first = on_own(doc, edits, back.get("own"))
+        edits = _with(edits, first)
+        doc, more = arranged(doc, edits, back["roll"], back["stay"])
+        edits, first = _with(edits, more), _merged(first, more)
+    if key is None:
+        roll, stay = doc.get("roll") or "", dict(doc.get("stay") or {})
+    elif only is not None:
+        roll, stay = before["roll"], {**before["stay"], str(only): key}
     else:
-        if back:  # the strip was put on Measured or Standard: first as it was before that
-            doc, first = on_own(doc, edits, back.get("own"))
-            edits = _with(edits, first)
-            doc, more = arranged(doc, edits, back["roll"], back["stay"])
-            edits, first = _with(edits, more), _merged(first, more)
-        stay = {} if every else {n: label(doc, n) for n in _touched(doc, edits) if corrected(edits.get(n))}
-        new, cmy = arranged(doc, edits, key, stay)
+        roll, stay = key, {} if every else {n: label(doc, n) for n in _touched(doc, edits) if corrected(edits.get(n))}
+    new, cmy = arranged(doc, edits, roll, stay)
     cmy = _merged(first, cmy)
     if only is None:
         new.pop("back", None)
@@ -505,19 +553,19 @@ def _take_back(act: str):
             new, more = on_own(new, _with(edits, cmy), undo.get("own"))
             new, cmy = {**new, "back": undo["back"]}, _merged(cmy, more)
         return new, cmy
-    return does
+    return _act(does)
 
 
 def leave(folder: Path) -> bool:
-    """The strip back on its own start (Measured or Standard was pressed), every frame of it; `use` brings back what was."""
+    """The strip back on its own start (Measured or Standard was pressed), every frame of it, in the develop it is in; `use` brings back what was."""
     def does(doc, edits):
-        own = OWN if develops(doc, doc.get("roll") or "") == NATURAL else ""  # the develop stays
-        if not doc or ((doc.get("roll") or "") == own and not doc.get("stay")):
+        own = OWN if developed(doc) == NATURAL else ""
+        if (doc.get("roll") or "") == own and not doc.get("stay"):
             return None
-        new, cmy = arranged({**doc, "starts": {OWN: _blank(), **doc["starts"]}} if own else doc, edits, own, {})
+        new, cmy = arranged({"starts": {}, **doc}, edits, own, {})
         return {**new, "back": _state(doc), **({"undo": {**doc["undo"], "left": True}} if doc.get("undo") else {})}, cmy
     with _acting:
-        return _change(folder, does)
+        return _change(folder, _act(does))
 
 
 def show(picture: Path) -> None:
@@ -528,9 +576,10 @@ def show(picture: Path) -> None:
 
 
 def follows(folder: Path, roll: dict) -> bool:
-    """Whether a frame of the strip starts from the start its roll has now."""
+    """Whether a frame of the strip starts from the start its roll has now, or would after Roll or the undo."""
     doc, start = read(folder), roll.get("start")
-    return bool(start) and start.get("key") in (doc.get("roll"), *(doc.get("stay") or {}).values())
+    states = [of for of in (doc, doc.get("back"), doc.get("undo"), (doc.get("undo") or {}).get("back")) if of]
+    return bool(start) and any(start.get("key") in (of.get("roll"), *(of.get("stay") or {}).values()) for of in states)
 
 
 def turn(scans: Path, folders: list, to: str, roll: dict | None = None, every: bool = False) -> bool:
@@ -568,13 +617,16 @@ def both(scans: Path, roll: dict, desk) -> None:
 
 def use(scans: Path, roll: dict, name: str, only=None) -> bool:
     """The strip `name` on the start of its roll: as it was before Measured or Standard was pressed, then the roll's start for the frames
-    nobody has corrected. `only`: this one frame, also a corrected one."""
+    nobody has corrected. `only`: this one frame, also a corrected one. The develop stays (ValueError when the start has none for it)."""
     import rolls
     start, folder, act = _start(roll), scans / name, f"{time.time_ns():x}"
     with _acting:
         _ready([folder])
+        to = developed(read(folder) or first(folder))
+        if not _fits(_facing(start, to), to):
+            raise ValueError(f"The start of this roll could not be measured for {to.capitalize()}. Choose its frames again.")
         rolls._write(scans, roll, **{"start-undo": {"act": act, "start": start, "what": "strip" if only is None else "frame"}})
-        return _change(folder, lambda doc, edits: _give(doc, edits, _facing(start, develops(doc, doc.get("roll") or "")), act, False, only))
+        return _change(folder, _act(lambda doc, edits: _give(doc, edits, start, act, False, only)))
 
 
 def _start(roll: dict) -> dict:
@@ -597,7 +649,8 @@ def _takes(folder: Path) -> bool:
 
 def give(scans: Path, roll: dict, start: dict, every: bool, what: str) -> None:
     """`start` for the roll and its strips; the act before it can no longer be undone. The roll's file is written first: a stop in between
-    leaves strips on the start they had, never one on half of it."""
+    leaves strips on the start they had, never one on half of it. No strip changes its develop by it: each takes the twin of its own, and one the
+    start could not be measured for stays as it is."""
     import rolls
     with _acting:
         folders = [f for f in _folders(scans, roll) if _takes(f)]
@@ -605,7 +658,7 @@ def give(scans: Path, roll: dict, start: dict, every: bool, what: str) -> None:
         act = f"{time.time_ns():x}"
         rolls._write(scans, roll, start=start, **{"start-undo": {"act": act, "start": roll.get("start"), "what": what}})
         for folder in folders:
-            _change(folder, lambda doc, edits: _give(doc, edits, start, act, every))
+            _change(folder, lambda doc, edits: _act(lambda *a: _give(*a, start, act, every))(doc, edits) if _fits(_facing(start, developed(doc)), developed(doc)) else None)
 
 
 def undo(scans: Path, roll: dict) -> None:
@@ -622,8 +675,8 @@ def undo(scans: Path, roll: dict) -> None:
 
 
 def joined(scans: Path, roll_id: str, names: list) -> None:
-    """Strips that came into a roll take its start, but for frames corrected already. Never an error: the strip is in the roll, and its
-    start can be chosen in Edit."""
+    """Strips that came into a roll take its start, but for frames corrected already. One that nothing was done to yet takes the develop of the roll too,
+    any other keeps its own. Never an error: the strip is in the roll, and its start can be chosen in Edit."""
     import rolls
     try:
         with _acting:
@@ -631,10 +684,19 @@ def joined(scans: Path, roll_id: str, names: list) -> None:
             if roll is None or not roll.get("start"):
                 return
             start, act = _start(roll), (roll.get("start-undo") or {}).get("act", "")
+
+            def comes(doc, edits):
+                if doc.get("roll") in _entries(start):
+                    return None
+                to = NATURAL if start["method"] == NATURAL else CLASSIC
+                turned = _turned(doc, edits, to, _entries(start)) if OWN not in (doc.get("starts") or {}) and not any(corrected(s) for s in edits.values()) else None
+                if turned:
+                    return _give(*turned[:1], _with(edits, turned[1]), start, act)
+                return _act(lambda *a: _give(*a, start, act))(doc, edits) if _fits(_facing(start, developed(doc)), developed(doc)) else None
             for folder in _folders(scans, roll, names):
                 if _takes(folder):
                     _ready([folder])
-                    _change(folder, lambda doc, edits: None if doc.get("roll") in _entries(start) else _give(doc, edits, start, act, False))
+                    _change(folder, comes)
     except Exception as e:
         print(f"{', '.join(names)}: not on the start of the roll: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
@@ -849,7 +911,8 @@ def route(handler, method: str, parts: list, query: dict, scans: Path) -> None:
             with handler.cut_lock:
                 give(scans, find(), start, body.get("every") is True, "measure")
         else:
-            if parts == ["use"] and body.get("strip") in roll["strips"] and develops(doc := read(scans / body["strip"]), doc.get("roll") or "") != develops({"starts": _entries(_start(roll))}, _start(roll)["key"]):
+            asked = _folders(scans, roll, [body.get("strip")]) if parts == ["use"] else _folders(scans, roll) if parts == ["every"] else []
+            if not all(_fits(_start(roll), developed(read(f) or first(f))) for f in asked):
                 both(scans, roll, handler.desk)
             with handler.cut_lock:
                 roll = find()

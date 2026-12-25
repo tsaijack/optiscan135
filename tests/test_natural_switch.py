@@ -2,6 +2,7 @@
 page and the export show the same, and a strip nobody has put on Natural is what it was. Local addition (Film-scanner, 2026-12-26), not upstream."""
 
 import json
+import time
 import unittest
 from unittest import mock
 
@@ -127,7 +128,7 @@ class Files(bed.Files):
         self.assertEqual(self.labels("a"), ["NK1", "NK1", "NK2", "NK1"])  # frame 3 was corrected since
         self.assertEqual(self.labels("b"), ["K1"] * 4)
         self.turn("a", CLASSIC)
-        self.assertEqual(self.labels("a"), ["K1", "K1", "K2", "K1"])
+        self.assertEqual(self.labels("a"), ["K1"] * 4)  # in Classic nobody touched it
 
     def test_random_turns_and_corrections_keep_each_develop_to_itself(self):
         rng = np.random.default_rng(5)
@@ -149,7 +150,11 @@ class Files(bed.Files):
         self.turn("a", NATURAL)
         doc = rollstart.renumbered(rollstart.read(self.scans / "a"), {1: 2, 2: 3, 3: 4})
         self.assertEqual(doc["tone"][CLASSIC]["2"]["brightness"], 7)
-        self.assertEqual(doc["left"]["to"], {"roll": OWN, "stay": {}})
+        self.assertEqual((doc["roll"], doc["left"]), (OWN, {"roll": "", "stay": {}}))
+        self.give("K1")
+        doc = rollstart.renumbered(rollstart.read(self.scans / "a"), {1: 2, 2: 3, 3: 4})
+        self.assertEqual(doc["left"]["stay"], {"2": "", "4": ""})  # corrected in Classic
+        self.assertEqual((set(doc["left"]["undo"]["after"]), set(doc["undo"]["after"])), ({"2", "3", "4"}, {"2", "3", "4"}))
 
     def test_a_stop_between_the_two_files_loses_nothing(self):
         self.set("a", 1, brightness=7)
@@ -164,6 +169,257 @@ class Files(bed.Files):
     def test_filters_put_by_as_the_program_wrote_them_before(self):
         rollstart._set(self.scans / "a", {}, {"1": [0, 5, 0]})
         self.assertEqual(self.cmy("a", 1), [0, 5, 0])
+
+
+class Mixed(Files):
+    """A roll whose strips are not all in the same develop (agy's review of 2026-12-26, section 2)."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("a", "b", "c"):
+            (self.scans / name / rollstart.LINE).write_text(json.dumps({"own": True}))  # as openscan.Scan.put_settings writes it at the first correction
+
+    def line(self, name):
+        return json.loads((self.scans / name / rollstart.LINE).read_text())
+
+    def doc(self, name):
+        return rollstart.read(self.scans / name)
+
+    def measured(self, name, own=True):
+        """The button Measured, as server.film_line does it; `own` False: Standard, which the page has no more."""
+        rollstart.leave(self.scans / name)
+        if rollstart.develops(self.doc(name), self.doc(name).get("roll")) == CLASSIC:
+            openscan.Scan(self.scans / name, False).set_own_line(own)
+
+    def use(self, name):
+        rollstart.use(self.scans, self.now(), name)
+
+    def undo(self):
+        rollstart.undo(self.scans, self.now())
+
+    def test_roll_pressed_on_natural_leaves_the_filters_of_classic_and_its_own_alone(self):
+        self.edit("a", {})
+        (self.scans / "a" / rollstart.LINE).write_text(json.dumps({"own": False, "cmy": {"1": [5, 0, 0]}}))
+        self.give("K1", every=True)
+        self.set("a", 1, cmy=[10, 0, 0])
+        self.measured("a")
+        self.assertEqual((self.line("a")["own"], self.cmy("a", 1)), (True, [5, 0, 0]))
+        self.turn("a", NATURAL)
+        self.set("a", 1, cmy=[25, 0, 0], brightness=-8)
+        before = self.state("a")
+        self.use("a")
+        self.assertEqual((self.line("a"), self.labels("a")), ({"own": False, "cmy": {"1": [5, 0, 0]}}, ["NK1"] * 4))
+        self.assertEqual((self.state("a")[0][1:3], self.doc("a")["cmy"][OWN]), (([0, 0, 0], -8), {"1": [25, 0, 0]}))  # as with Classic: put by for Measured
+        self.undo()
+        self.assertEqual((self.line("a")["own"], self.state("a")), (True, before))
+        self.turn("a", CLASSIC)
+        self.assertEqual((self.labels("a"), self.cmy("a", 1)), ([""] * 4, [5, 0, 0]))
+        self.use("a")
+        self.assertEqual((self.labels("a"), self.cmy("a", 1), self.line("a")["own"]), (["K1"] * 4, [10, 0, 0], False))
+        self.turn("a", NATURAL)
+        self.measured("a")
+        self.assertEqual(self.state("a"), before)
+
+    def test_frames_chosen_again_change_no_develop(self):
+        self.set("a", 1, cmy=[12, 0, 0], brightness=15, contrast=2.1)
+        self.give("K1")
+        self.turn("b", NATURAL)
+        a = self.state("a")[0]
+        self.give("K2", to=NATURAL)
+        self.assertEqual((self.labels("a"), self.labels("b")), (["", "K2", "", "K2"], ["NK2"] * 4))
+        self.assertEqual(self.state("a")[0], a)
+        self.measured("a")
+        self.assertEqual(self.state("a")[0], a)
+        self.use("a")
+        self.give("K3", every=True, to=CLASSIC)
+        self.assertEqual((self.labels("a"), self.labels("b")), (["K3"] * 4, ["NK3"] * 4))
+
+    def test_a_strip_the_start_has_no_twin_for_stays_as_it_is(self):
+        self.give("K1", every=True)
+        self.turn("a", NATURAL)
+        a = self.doc("a"), self.state("a")
+        rollstart.give(self.scans, self.now(), start("K2", twin=False), True, "measure")
+        self.assertEqual(((self.doc("a"), self.state("a")), self.labels("b")), (a, ["K2"] * 4))
+        with self.assertRaises(ValueError):
+            self.use("a")
+        self.undo()
+        self.assertEqual(((self.doc("a"), self.state("a")), self.labels("b")), (a, ["K1"] * 4))
+
+    def test_a_strip_that_joins_keeps_the_develop_it_was_worked_on_in(self):
+        self.edit("c", {"1": {"cmy": [3, 0, 0]}})
+        self.give("K1", every=True, to=NATURAL)
+        rolls.move(self.scans, ["c"], self.roll)
+        self.assertEqual(self.labels("c"), ["", "K1", "K1", "K1"])
+
+    def test_what_roll_brings_back_survives_natural_in_a_roll_from_before(self):
+        self.edit("a", {"1": {"cmy": [3, 0, 0]}})
+        rollstart.give(self.scans, self.now(), start("Rold", twin=False), False, "measure")
+        self.assertFalse(rollstart.follows(self.scans / "a", {"start": start("K9")}))
+        self.measured("a")
+        self.assertTrue(rollstart.follows(self.scans / "a", self.now()))
+        had, state = self.doc("a"), self.state("a")
+        self.assertEqual(had["back"], {"roll": "Rold", "stay": {"1": ""}, "own": True})
+        for _ in range(2):
+            self.turn("a", NATURAL)
+            self.turn("a", CLASSIC)
+            now = self.doc("a")
+            self.assertEqual((now["back"], now["undo"], self.state("a")), (had["back"], had["undo"], state))
+        self.use("a")
+        self.assertEqual(self.labels("a"), ["", "Rold", "Rold", "Rold"])
+
+    def test_the_undo_reaches_a_frame_that_only_natural_knows(self):
+        self.edit("a", {})
+        self.turn("a", NATURAL)
+        self.set("a", 1, brightness=-6, contrast=2.2)
+        self.turn("a", CLASSIC)
+        self.edit("a", {})
+        self.give("K1", every=True)
+        self.turn("a", NATURAL)
+        self.assertEqual(self.labels("a"), ["NK1"] * 4)
+        self.undo()
+        self.assertEqual((self.labels("a"), self.state("a")[0][2:4]), ([OWN] * 4, (-6, 2.2)))
+
+    def test_each_develop_keeps_the_frames_corrected_in_it(self):
+        self.edit("a", {})
+        self.give("K1", every=True)
+        self.set("a", 1, cmy=[7, 0, 0])
+        self.turn("a", NATURAL)
+        self.set("a", 2, cmy=[0, 7, 0])
+        self.give("K2", to=NATURAL)
+        self.assertEqual((self.labels("a"), self.cmy("a", 2)), (["NK2", "NK1", "NK2", "NK2"], [0, 7, 0]))
+        self.turn("a", CLASSIC)
+        self.assertEqual((self.labels("a"), self.cmy("a", 1)), (["K1", "K2", "K2", "K2"], [7, 0, 0]))
+        self.undo()
+        self.assertEqual((self.labels("a"), self.cmy("a", 1)), (["K1"] * 4, [7, 0, 0]))
+        self.turn("a", NATURAL)
+        self.assertEqual((self.labels("a"), self.cmy("a", 2)), (["NK1"] * 4, [0, 7, 0]))
+
+
+    # ---- anything, in any order ----
+    def all_of(self, name):
+        """Everything a strip has, an edit.json without the values nobody set."""
+        doc = self.doc(name)
+        view = lambda of: {"roll": of.get("roll") or "", "stay": of.get("stay") or {}, "back": of.get("back"), "undo": of.get("undo")}  # noqa: E731
+        return {**view(doc), "left": view(doc["left"]) if doc.get("left") else None, "cmy": doc.get("cmy") or {}, "tone": doc.get("tone") or {}, "line": {"cmy": {}, **self.line(name)}, "state": self.state(name)}
+
+    def seen(self, name):
+        """The same without what the next undo would do, which is used up by one."""
+        said = self.all_of(name)
+        return {**said, "undo": None, "left": said["left"] and {**said["left"], "undo": None}}
+
+    def test_anything_in_any_order_on_a_mixed_roll(self):
+        for seed in (1, 2, 3, time.time_ns() % 10**6):  # three the same every time and a new one
+            with self.subTest(seed=seed):
+                print(f"mixed roll: seed {seed}", flush=True)
+                self.wander(np.random.default_rng(seed), 70)
+
+    def wander(self, rng, steps):
+        names, some = ["a", "b", "c"], lambda *of: of[int(rng.integers(len(of)))]
+        rolls.move(self.scans, ["c"], None)
+        for name in names:
+            (self.scans / name / rollstart.FILE).unlink(missing_ok=True)
+            self.edit(name, {})
+            (self.scans / name / rollstart.LINE).write_text(json.dumps({"own": some(True, False)}))
+        rolls._write(self.scans, self.now(), start=None, **{"start-undo": None})
+        filters, tone, both, count = {}, {}, {}, 0  # what was set on each start, in each develop, and in both
+
+        def check(said):
+            for name in names:
+                doc, own = self.doc(name), self.line(name)["own"]
+                at = rollstart.developed(doc)
+                self.assertEqual({rollstart.develops(doc, k) for k in self.labels(name)}, {at}, said)
+                for n, (key, cmy, *rest) in enumerate(self.state(name), 1):
+                    brightness, contrast = tone.get((name, n, at), (0, chain.CONTRAST))
+                    self.assertEqual((cmy, *rest), (filters.get((name, n, key or own), [0, 0, 0]), brightness, contrast, both.get((name, n), 1)), (said, name, n, key))
+
+        def there_and_back(name):
+            at, had = rollstart.developed(self.doc(name)), self.all_of(name)
+            for to in (NATURAL, CLASSIC) if at == CLASSIC else (CLASSIC, NATURAL):
+                self.assertTrue(self.turn(name, to))
+            now = self.all_of(name)
+            self.assertEqual({**now, "left": None}, {**had, "left": None})
+            if had["left"]:
+                self.assertEqual(now["left"], had["left"])
+
+        def correct(name):
+            n, doc = int(rng.integers(1, 5)), self.doc(name)
+            what, key = some("cmy", "tone", "both", "all"), rollstart.label(doc, n) or self.line(name)["own"]
+            if what in ("cmy", "all"):
+                filters[name, n, key] = [0, int(rng.integers(0, 30)), 0]
+                self.set(name, n, cmy=filters[name, n, key])
+            if what in ("tone", "all"):
+                tone[name, n, rollstart.developed(doc)] = (int(rng.integers(-20, 20)), some(1.2, 1.8, 2.4))
+                self.set(name, n, **dict(zip(("brightness", "contrast"), tone[name, n, rollstart.developed(doc)])))
+            if what == "both":
+                both[name, n] = some(1, 1.4)
+                self.set(name, n, saturation=both[name, n])
+
+        def act(what, name):
+            """An act on the start of the roll; None when there is no such start."""
+            nonlocal count
+            develops = {s: rollstart.developed(self.doc(s)) for s in names}
+            if what == "give":
+                count += 1
+                of = rollstart._facing(start(f"K{count}"), some(CLASSIC, NATURAL))
+                if some(0, 0, 1):
+                    del of["twin"]
+                rollstart.give(self.scans, self.now(), of, some(True, False), "measure")
+            else:
+                had = {s: self.all_of(s) for s in names}
+                try:
+                    self.use(name)
+                except ValueError:
+                    self.assertEqual({s: self.all_of(s) for s in names}, had)
+                    return False
+            self.assertEqual({s: rollstart.developed(self.doc(s)) for s in names}, develops)
+            return True
+
+        for step in range(steps):
+            what, name = some("correct", "correct", "correct", "turn", "turn", "turn all", "give", "give", "use", "use", "measured", "undo", "move"), some(*names)
+            said = (step, what, name)
+            others = {s: self.all_of(s) for s in names if s != name}
+            of_roll = name in self.now()["strips"]
+            if what == "correct":
+                correct(name)
+            elif what == "turn":
+                there_and_back(name)
+                self.turn(name, some(CLASSIC, NATURAL))
+            elif what == "turn all":
+                to = some(CLASSIC, NATURAL)
+                rollstart.turn(self.scans, rollstart._folders(self.scans, self.now()), to, self.now(), every=True)
+                self.assertEqual({rollstart.developed(self.doc(s)) for s in self.now()["strips"]}, {to})
+            elif what in ("give", "use") and (what == "give" or of_roll):
+                had, start_, then = {s: self.seen(s) for s in names}, self.now()["start"], some("go on", "undo", "turn, undo")
+                if act(what, name) and then != "go on":
+                    check(said)
+                    turned = [s for s in names if some(0, 1)] if then == "turn, undo" else []
+                    at = {s: rollstart.developed(self.doc(s)) for s in turned}
+                    for s in turned:
+                        self.turn(s, CLASSIC if at[s] == NATURAL else NATURAL)
+                    self.undo()
+                    check((*said, then))
+                    for s in turned:
+                        self.turn(s, at[s])
+                    for s in names:  # one turned for the first time has a "left" since
+                        now = self.seen(s)
+                        self.assertEqual({**now, "left": None}, {**had[s], "left": None}, (said, then, s))
+                        if had[s]["left"]:
+                            self.assertEqual(now["left"], had[s]["left"], (said, then, s))
+                    self.assertEqual(self.now()["start"], start_)
+            elif what == "measured":
+                self.measured(name, some(True, True, False))
+                self.assertEqual(set(self.labels(name)), {OWN if rollstart.developed(self.doc(name)) == NATURAL else ""})
+            elif what == "undo" and self.now().get("start-undo"):
+                self.undo()
+            elif what == "move":
+                rolls.move(self.scans, ["c"], None if "c" in self.now()["strips"] else self.roll)
+            if what in ("correct", "turn", "use", "measured"):
+                self.assertEqual({s: {**self.all_of(s), "undo": 0, "left": 0} for s in others}, {s: {**v, "undo": 0, "left": 0} for s, v in others.items()}, said)
+            check(said)
+
+
+for _name in [n for n in dir(Files) if n.startswith("test_") and n not in Mixed.__dict__]:
+    setattr(Mixed, _name, None)
 
 
 # the tests of the class it is made of are run in their own file
@@ -360,6 +616,18 @@ class Noise(unittest.TestCase):
                 file = chroma.smooth(plain.copy(), 60, 3600)
                 self.assertLess(far(page, file), 0.3 * far(plain, file))
         self.assertIs(chroma.film(g, 0, 3600, roll, frame), g)
+
+    def test_no_colour_gets_lighter_or_darker(self):
+        """In the file: also a dark blue, whose three densities lie on quite different parts of the curve and outside sRGB."""
+        rng = np.random.default_rng(1)
+        roll = {"cast": None}
+        for name, d in (("skin", (0.9, 0.85, 0.75)), ("grey", (0.6, 0.6, 0.6)), ("dark blue", (0.18, 0.30, 0.85)), ("dark red", (0.8, 0.25, 0.2))):
+            g = (np.array(d) + rng.normal(0, 0.05, (150, 200, 3))).astype(np.float32)
+            for slope in (1.0, 2.0):
+                frame = {"shift": -0.9, "slope": slope}
+                was, now = (lab(words(colour.to_srgb(natural.print_of(v, roll, frame, {}))))[0] for v in (g, chroma.film(g, 60, 3600, roll, frame)))
+                self.assertLess(np.abs(now - was).mean(), 0.05, (name, slope))
+                self.assertLess(np.percentile(np.abs(now - was), 99), 0.5, (name, slope))
 
     def test_the_lights_are_not_cut_off_and_strong_settings_agree_too(self):
         """The density of Natural goes well above 1, where that of Classic ends (chroma.density)."""

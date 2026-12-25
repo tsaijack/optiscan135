@@ -190,20 +190,24 @@ def film(g: np.ndarray, amount: float, pitch: float, roll: dict, frame: dict) ->
         return g
     usual, to_xyz, h = chain.clean(None), _matrix(None), np.float32(0.02)
 
-    def light(e):
-        return np.log(np.maximum(natural.printed(e, frame, usual) @ natural.LUMA, np.float32(1e-5)))
+    def light(e):  # of the file: pressed into sRGB, which makes a strong colour lighter or darker (a dark blue by 0.6 L* and more)
+        return np.log(np.maximum(colour.compress(natural.printed(e, frame, usual)) @ natural.LUMA, np.float32(1e-5)))
 
     def work(p):
         e = natural.exposed(p, roll, frame, usual)
         _, _, a, b = _lab(np.clip(natural.printed(e, frame, usual), 0.0, 1.0), to_xyz)
         red, blue = _smoothed(a, b, r, (p[..., 0] - p[..., 1], p[..., 2] - p[..., 1]))
         q = np.stack([red, np.zeros_like(red), blue], axis=-1) + p[..., 1:2]
-        # the light the pixel had: near enough by the three densities, then one step along the curve of the print
+        # the light the pixel had: near enough by the three densities, then two steps along the curve of the print (one is not enough where
+        # the three lie on quite different parts of it)
         q += ((p - q) @ natural.LUMA)[..., None]
-        f = natural.exposed(q, roll, frame, usual)
-        now = light(f)
-        rise = light(f + h) - now
-        return q + np.where(rise > 1e-3, np.clip((light(e) - now) / np.maximum(rise, 1e-3), -3.0, 3.0) * h, 0.0)[..., None]
+        want = light(e)
+        for _ in range(2):
+            f = natural.exposed(q, roll, frame, usual)
+            now = light(f)
+            rise = light(f + h) - now
+            q += np.where(rise > 1e-3, np.clip((want - now) / np.maximum(rise, 1e-3), -10.0, 10.0) * h, 0.0)[..., None]
+        return q
 
     return _tiles(g, margin(r), work)
 
