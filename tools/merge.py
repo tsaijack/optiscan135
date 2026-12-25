@@ -348,27 +348,12 @@ def resample(long: np.ndarray, dy: np.ndarray, dx: np.ndarray, n: int, turn: np.
     the join keeps of the grain"). Across, the rounded shift. The lines are made on
     threads (optiscan/picture/threads.py). `turn` (turned_shifts): dy is that of the middle strip, and so much more
     for every pixel to the right of it."""
+    if turn is not None:
+        return closer.whole(long, n, dy, dx, turn, between=False)
     h, w = long.shape[0], long.shape[1]
     out = np.zeros((n, w, 3), np.float32)
     valid = np.zeros((n, w), bool)
     cols = np.arange(w)
-
-    # the weights of the six lines for a thousand places between two lines
-    x = np.arange(1001)[:, None] / 1000 - np.arange(-TAPS + 1, TAPS + 1)
-    table = np.sinc(x) * np.sinc(x / TAPS)
-    table = (table / table.sum(1, keepdims=True)).astype(np.float32)
-
-    def turned(first: int) -> None:
-        for k in range(first, min(first + AT_ONCE, n)):
-            p = k + dy[k] + turn[k] * (cols - (bt.STRIP.start + bt.STRIP.stop - 1) / 2)
-            i0, src = np.floor(p).astype(int), cols + dx[k]
-            s = np.clip(src, 0, w - 1)
-            wts = table[((p - i0) * 1000).astype(int)]
-            total = np.zeros((w, 3), np.float32)
-            for t in range(2 * TAPS):
-                total += long[np.clip(i0 + t - TAPS + 1, 0, h - 1), s] * wts[:, t, None]
-            ok = (src >= 0) & (src < w) & (i0 - TAPS + 1 >= 0) & (i0 + TAPS < h)
-            out[k][ok], valid[k] = total[ok], ok
 
     def part(first: int) -> None:
         for k in range(first, min(first + AT_ONCE, n)):
@@ -385,7 +370,7 @@ def resample(long: np.ndarray, dy: np.ndarray, dx: np.ndarray, n: int, turn: np.
             out[k] = np.tensordot(wt, long[taps][:, s].astype(np.float32), axes=1)
             valid[k] = (src >= 0) & (src < w)
 
-    for _ in in_order(part if turn is None else turned, range(0, n, AT_ONCE)):  # every line stands on its own: no two threads write to one
+    for _ in in_order(part, range(0, n, AT_ONCE)):  # every line stands on its own: no two threads write to one
         pass
     return out, valid
 
