@@ -478,6 +478,15 @@ body > #busy::before { content: ""; display: inline-block; width: 8px; height: 8
 #compass text { fill: var(--text-hi); font-size: 11px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
 #compass .mid { fill: var(--panel2); stroke: var(--line); }
 #compass .at { fill: #fff; stroke: #000; stroke-width: 1.5; }
+/* the same for Tone (tonemarks.js): a sun, a moon, a disc on every cell, and a dial of the two */
+#cell-tags b { position: absolute; display: flex; padding: 2px 4px; border-radius: min(var(--radius), 5px); background: rgba(16, 16, 16, .72); box-shadow: 0 0 0 1px rgba(255, 255, 255, .22); pointer-events: none; }
+#cell-tags b.on { background: #101010; box-shadow: 0 0 0 1.5px var(--accent); }
+#compass.tone path.on { fill: var(--accent); }
+#compass.tone { filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, .8)); }
+#compass path.cross { fill: none; stroke: rgba(0, 0, 0, .55); stroke-width: 1; opacity: 1; }
+#compass .end path { stroke-width: 1.5; opacity: 1; }
+#compass .end path:not(.rays) { stroke: none; }
+#compass .end path.rays { stroke: #fff; }
 #cell-tags { transition: opacity .12s; }
 #cell-tags.away { opacity: 0; transition: none; }
 #cell-tags.off, #compass.off { display: none; }

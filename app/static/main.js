@@ -7,6 +7,7 @@ import { createDetail } from "./detail.js";
 import { count, noteOf, paint } from "./histogram.js";
 import { pref, setPref } from "./prefs.js";
 import { action } from "./settings.js";
+import * as tone from "./tonemarks.js";
 import { clampPatch, clean, CURVES, curveTable, displayed, fullText, geometry, hitSector, isIdentity, modeText, mono, slide, normalizeCmy, panPatch, patchAtScale, PATCH_SIZE, RANGES, rangeDelta, scaleOf, sectorSettings, shownRect, sourceUv, TILE_ROUND, zoomPatch } from "./ring.js";
 
 const $ = (id) => document.getElementById(id);
@@ -615,21 +616,27 @@ function buildKeys() {
   window.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.plain && !document.querySelector("dialog[open]")) setPlain(false); });
 }
 
-// ---------- which way a correction lies: a dot of its colour on every cell, the wheel of the colours ----------
+// ---------- which way a correction lies: a dot of its colour on every cell, the wheel of the colours (Tone: tonemarks.js) ----------
 const LETTER = { "1,0,0": "R", "-1,0,0": "C", "0,1,0": "G", "0,-1,0": "M", "0,0,1": "B", "0,0,-1": "Y" };
 const WHEEL_FULL = 60;  // CC of correction that puts the dot on the rim of the wheel
+const WHEEL_TITLE = $("compass").querySelector("title").textContent;
 let guidesFor = "";
 function updateGuides(s) {
   const tags = $("cell-tags"), wheel = $("compass"), secs = sectors(), colour = state.mode === "colour" && !bw;
-  const shown = geom.cells && state.dprev === "off";
-  tags.hidden = !(shown && geom.tiles);
-  wheel.style.display = shown && colour ? "" : "none";
-  if (!shown) return;
-  const hue = (sec) => (colour ? `hsl(${sec.angle} 85% 55%)` : `hsl(0 0% ${50 + 30 * sec.brightness}%)`);
-  const key = [state.mode, bw, geom.tiles, geom.sw, geom.sh, geom.sc, geom.off].join();
+  const seen = geom.cells && state.dprev === "off";
+  tags.hidden = !(seen && (geom.tiles || !colour));
+  wheel.style.display = seen ? "" : "none";
+  if (!seen) return;
+  const hue = (sec) => `hsl(${sec.angle} 85% 55%)`;
+  const key = [state.mode, bw, geom.tiles, geom.sw, geom.sh, geom.sc, geom.off, geom.hw, geom.hh].join();
   if (key !== guidesFor) {
     guidesFor = key;
-    if (geom.tiles) {
+    wheel.querySelector("title").textContent = colour ? WHEEL_TITLE : tone.TITLE;
+    wheel.classList.toggle("tone", !colour);
+    if (!colour) {
+      tags.replaceChildren(...tone.marks(geom, secs));
+      wheel.innerHTML = wheel.querySelector("title").outerHTML + tone.dial(secs);
+    } else if (geom.tiles) {
       const dot = (o, fill) => {
         const el = document.createElement("i");
         Object.assign(el.style, { background: fill, left: `${geom.sc[0] + o[0] - geom.sw / 2 + 8}px`, top: `${geom.sc[1] + o[1] - geom.sh / 2 + 8}px` });
@@ -646,8 +653,14 @@ function updateGuides(s) {
       }).join("") + `<circle class="mid" r="14"/><circle class="at" r="4"/>`;
     }
   }
-  if (!colour) return;
   wheel.querySelectorAll("path").forEach((p, k) => p.classList.toggle("on", k === state.hover));
+  const dot = wheel.querySelector(".at");
+  if (!colour) {
+    tags.querySelectorAll("b").forEach((b, k) => b.classList.toggle("on", k === state.hover));
+    const [cx, cy] = tone.stands(shown(), state.range);
+    dot.setAttribute("cx", cx.toFixed(1)); dot.setAttribute("cy", cy.toFixed(1));
+    return;
+  }
   // the correction of the frame as a place on the wheel: each sector pulls its own way by its share of the cmy
   let x = 0, y = 0;
   for (const sec of secs) {
@@ -655,7 +668,6 @@ function updateGuides(s) {
     x += d * Math.cos(a); y -= d * Math.sin(a);
   }
   const far = Math.hypot(x, y), k = far > WHEEL_FULL ? 46 / far : 46 / WHEEL_FULL;
-  const dot = wheel.querySelector(".at");
   dot.setAttribute("cx", (x * k).toFixed(1)); dot.setAttribute("cy", (y * k).toFixed(1));
 }
 
