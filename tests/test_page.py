@@ -301,7 +301,7 @@ class WordsTests(unittest.TestCase):
 
     def test_scans_made_before_can_be_opened(self):
         """The list of scans (upstream's Scans side tab, which has no button here); the corrections of the scan on screen are kept before another is opened."""
-        self.assertNotIn("hidden", need(self, "scans").attrs)
+        self.assertIn("hidden", need(self, "scans").attrs)  # local addition: the Rolls page opens them
         js = (STATIC / "scanner.js").read_text()
         self.assertIn("openOnServer({ name: v, earlier: true })", js)
         for i in ("scan-list", "open-scan", "open-folder"):

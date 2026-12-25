@@ -303,6 +303,7 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #side-tabs { display: none; margin: 0; }
 #app.tab-scan #side-tabs { display: flex; }
 #side-tabs button { flex: 1; }
+#scans[hidden] { display: none !important; }  /* the Rolls page opens the scans (local addition); scanner.js still binds its controls */
 #app.tab-scan:not(.side-calibration) #calibration, #app.tab-scan:not(.side-scans) #scans { display: none !important; }
 #app.tab-scan:is(.side-scans, .side-calibration) :is(#scanner, #quality, #sc-frames, #sc-hand) { display: none !important; }
 /* a heading that only repeats the side tab or the tab above says nothing, and folding the one panel shown leaves it empty */

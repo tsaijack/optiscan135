@@ -53,7 +53,8 @@
       <div id="sc-hand-note" class="note"></div>
       <div class="row"><button id="sc-hand-preview" title="A quick look at the frame in the window, 600 dpi, some ten seconds; it finds the exposure the film of this frame takes. Then the infrared pass for the dust, about as long again (Settings, Infrared capture): the scan uses it if the holder has not been moved. Stop during it keeps the preview">Preview</button><button id="sc-hand-scan" class="big" title="Scan the frame in the window and add it to the scan of this film (New strip starts another)">Scan frame</button></div>
     </section>
-    <section id="scans">
+    <!-- hidden here, in every tab: the Rolls page opens the scans; scanner.js binds its controls (local addition) -->
+    <section id="scans" hidden>
       <h2>Scans</h2>
       <div class="row tools"><select id="scan-list" title="The scans in the folder, newest first"></select></div>
       <div class="row"><button id="open-scan" title="Open the chosen scan">Open</button><button id="open-folder" title="Open a folder with a pass.raw from anywhere">Folder…</button></div>
