@@ -385,6 +385,25 @@ class InTheRepair(unittest.TestCase):
             self.assertEqual(self.m.data["frames"]["2"]["mould"], {"on": True, "strength": 100})
             self.assertEqual(self.m.data["frames"]["3"]["mould"], {"on": False, "strength": 70})
 
+    def test_switched_off_for_all_it_stays_off_when_the_frame_is_cut_long_again(self):
+        w, h = self.m.geometry(1)["size"]
+        old, (l0, l1, p0, p1) = self.scan.windows, made.WINDOW
+        self.addCleanup(self.m.data.pop, "aside", None)
+        for strength, short in ((100, (l0, l1 - (l1 - l0) // 4, p0, p1)), (100, (l0 + (l1 - l0) // 4, l1, p0, p1)), (70, (l0, l1 - (l1 - l0) // 4, p0, p1))):
+            with self.subTest(strength=strength, short=short):
+                self.m.data.pop("aside", None)
+                self.put(strength=strength, marks=[{"kind": "dust", "r": 4, "points": [[x, y]]} for x in (20, w - 20) for y in (20, h - 20)])
+                try:
+                    self.scan.windows = [short]
+                    self.m.rehome()
+                    self.assertTrue(any(e.get("mould", {}).get("on") for e in self.m.data["aside"]))  # what lies outside waits, with the switch as it was
+                    self.assertEqual(mouldwork.off_all(self.m, None), [1])
+                finally:
+                    self.scan.windows = old
+                    self.m.rehome()
+                self.assertEqual(len(self.m.entry(1)["marks"]), 4)
+                self.assertFalse(mouldwork.on(self.m, 1))
+
     def test_the_requests_of_the_page(self):
         def ask(method, *parts, body=None):
             h = bed.Handler(body)
@@ -562,6 +581,35 @@ class Page(unittest.TestCase):
         r = subprocess.run(["node", "-e", script, str(ROOT / "app" / "static" / "repaired.js")], capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), ["ABC", "B", "AB", "B", "ABC", "B"])
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_a_correction_saved_while_the_answer_about_the_one_before_is_on_its_way_is_asked_for_too(self):
+        import subprocess
+        script = r"""
+          const mk = (extra = {}) => ({ style: {}, dataset: {}, className: '', textContent: '', title: '', hidden: false,
+            classList: { contains: c => c === 'tab-edit', add() {}, remove() {}, toggle() {} }, querySelector: () => null, querySelectorAll: () => [], append() {}, ...extra });
+          let sign = null; const card = { dataset: { strip: 'A', own: '1', n: '1' }, querySelector: () => sign, append: e => { sign = e; e.remove = () => { sign = null; }; } };
+          const app = mk(), row = mk({ querySelectorAll: () => [card] });
+          globalThis.document = { getElementById: id => ({ app, filmstrip: row })[id] || mk(), createElement: () => ({}) }; globalThis.window = globalThis;
+          globalThis.optiscanShows = () => 'A'; globalThis.optiscanStrip = { id: 'A', url: (u, s) => `${u}?scan=${s}` };
+          globalThis.MutationObserver = class { observe() {} };
+          const on = {}; globalThis.addEventListener = (k, f) => { on[k] = f; };
+          let timer = null, state = 'current', answer = null; globalThis.setTimeout = f => { timer = f; return 1; }; globalThis.clearTimeout = () => { timer = null; };
+          globalThis.fetch = () => { const s = state; return new Promise(done => { answer = () => done({ ok: true, status: 200, json: async () => ({ states: { 1: s }, infrared_read: {}, running: false }) }); }); };
+          const rest = () => new Promise(r => setImmediate(r)), begin = () => { const f = timer; timer = null; f?.(); return !!f; }, told = async () => { answer?.(); answer = null; await rest(); };
+          eval(require('fs').readFileSync(process.argv[1], 'utf8'));
+          (async () => { const got = []; begin(); await told(); got.push(sign.textContent);
+            on['optiscan:frame'](); begin(); state = 'changed'; on['optiscan:frame'](); await told(); got.push(begin()); await told(); got.push(sign.textContent);  // answered before the next is asked
+            state = 'current'; on['optiscan:frame'](); begin(); const late = answer; state = 'changed'; on['optiscan:frame'](); begin(); late(); await rest(); await told(); got.push(sign.textContent, timer === null);  // overtaken by the next
+            console.log(JSON.stringify(got)); })();
+        """
+        r = subprocess.run(["node", "-e", script, str(ROOT / "app" / "static" / "repaired.js")], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout)
+        self.assertEqual((got[1], got[4]), (True, True))
+        self.assertNotIn("again", got[0])
+        self.assertIn("again", got[2])
+        self.assertIn("again", got[3])
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
     def test_on_the_page_shows_it_and_erase_spares_a_place_first_from_the_model_then_altogether(self):

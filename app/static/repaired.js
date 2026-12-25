@@ -16,6 +16,7 @@ const known = {}, fails = {};  // strip -> what the server said of it; consecuti
 const said = (what, card) => known[stripOf(card)]?.[what]?.[card.dataset.own || card.dataset.n];
 let timer = 0, asked = 0, wanted = 1, had = 0;  // wanted, had: how often every strip was to be asked for, and up to which of these it was
 const due = new Set();  // else only these are asked for: what is still opening, running or failing, and the strip shown after a correction
+let asking = null;  // the strip whose answer is on its way
 
 function paint() {
   for (const card of cards()) {
@@ -35,17 +36,21 @@ function tell() {
   line.hidden = !text;
 }
 async function ask() {
+  timer = 0;
   if (!seen() || !cards().length) return;
   const turn = ++asked, whole = wanted, every = whole > had;
+  if (asking !== null) due.add(asking);  // overtaken: that answer will not be looked at
   // One after another, the one shown first: all at once took every connection the browser has to the program, and the picture waited behind them.
   const strips = [...new Set([...(every || due.has(here()) ? [here()] : []), ...(every ? cards().map(stripOf) : due)])];
   if (every) due.clear();  // of a row that may be gone; one of these that is still to be waited for comes in again below
   for (const id of strips) {
     let status = 0;
+    due.delete(id);  // before it is asked for: a correction saved while the answer is on its way puts it in again
+    asking = id;
     const got = await fetch(optiscanStrip.url("/api/dust/states", id)).then((r) => { status = r.status; return r.ok ? r.json() : null; }).catch(() => null);
     if (turn !== asked) return;
+    asking = null;
     known[id] = got;
-    due.delete(id);
     if (got) {
       fails[id] = 0;
       if (got.running) due.add(id);
@@ -57,7 +62,7 @@ async function ask() {
     tell();
   }
   if (every) had = whole;
-  if (due.size) later(2000, false);
+  if (due.size && !timer) later(2000, false);
 }
 function later(ms = 300, all = true) {
   if (all) wanted++;

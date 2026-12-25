@@ -338,18 +338,21 @@ def for_all(m, n: int | None, state: bool) -> list:
 
 def off_all(m, n: int | None) -> list:
     """Switches Repair mould off on every frame where it is on, but for frame n (None: every frame). Returns their numbers. A frame with the
-    strength it began with is as one never touched again, so that `for_all` can switch it on once more; a strength that was set is kept."""
-    done = []
+    strength it began with is as one never touched again, so that `for_all` can switch it on once more; a strength that was set is kept.
+    The records that wait for a cut to come back ("aside") too: a frame would take the switch from them (`Marks.follow`)."""
+
+    def off(entry) -> bool:
+        if not isinstance(entry, dict) or not isinstance(entry.get("mould"), dict) or entry["mould"].get("on") is not True:
+            return False
+        if entry["mould"].get("strength", 100) == 100:
+            del entry["mould"]
+        else:
+            entry["mould"] = {**entry["mould"], "on": False}
+        return True
     with m.lock:
-        for k in range(1, m.count + 1):
-            entry = m.data["frames"].get(str(k))
-            if k != n and isinstance(entry, dict) and isinstance(entry.get("mould"), dict) and entry["mould"].get("on") is True:
-                if setting(m, k)["strength"] == 100:
-                    del entry["mould"]
-                else:
-                    entry["mould"] = {**entry["mould"], "on": False}
-                done.append(k)
-        if done:
+        done = [k for k in range(1, m.count + 1) if k != n and off(m.data["frames"].get(str(k)))]
+        waiting = [off(e) for e in m.data.get("aside", []) if e.get("frame") != n]
+        if done or any(waiting):
             m.save()
     return done
 
