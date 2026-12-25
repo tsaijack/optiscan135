@@ -16,7 +16,8 @@ const SUN = `<circle r="3.4" fill="#fff"/><path class="rays" d="${Array.from({ l
 const MOON = '<path class="moon" d="M1.8 -5.8A6 6 0 1 0 5.8 2.2A5 5 0 0 1 1.8 -5.8Z" fill="#9db4d6"/>';
 const disc = (light, dark, edge) => `<circle r="5.4" fill="${dark}" stroke="${edge}" stroke-width="1.2"/><path class="half" d="M0 -5.4A5.4 5.4 0 0 0 0 5.4Z" fill="${light}"/>`;
 const SIGN = { more: "M9 0H15M12 -3V3", less: "M9 0H15" };
-const contrast = (up) => `${up ? disc("#fff", "#000", "#fff") : disc("#a8a8a8", "#7c7c7c", "#bbb")}<path class="sign" d="${up ? SIGN.more : SIGN.less}" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>`;
+const halves = (up) => (up ? disc("#fff", "#000", "#fff") : disc("#a8a8a8", "#7c7c7c", "#bbb"));
+const contrast = (up) => `${halves(up)}<path class="sign" d="${up ? SIGN.more : SIGN.less}" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>`;
 
 // The mark of a sector as SVG; none for a sector that changes neither.
 export function mark(sec) {
@@ -32,7 +33,7 @@ export function mark(sec) {
 // wedge, so that it is not over the middle of the photo. `w`, `h`: the size of the mark.
 export function place(g, sec, k, w, h) {
   if (g.tiles) return [g.sc[0] + g.off[k][0] - g.sw / 2 + 5, g.sc[1] + g.off[k][1] - g.sh / 2 + 5];
-  const a = (sec.angle * Math.PI) / 180, c = Math.cos(a), s = -Math.sin(a), hw = g.hw - EDGE - (w - h) / 2, hh = g.hh - EDGE;
+  const a = (sec.angle * Math.PI) / 180, c = Math.cos(a), s = -Math.sin(a), hw = Math.max(0, g.hw - EDGE - (w - h) / 2), hh = Math.max(0, g.hh - EDGE);
   const far = Math.min(Math.abs(c) > 1e-6 ? hw / Math.abs(c) : Infinity, Math.abs(s) > 1e-6 ? hh / Math.abs(s) : Infinity);
   return [g.sc[0] + c * far - w / 2, g.sc[1] + s * far - h / 2];
 }
@@ -52,11 +53,12 @@ export function dial(secs) {
   const at = (deg, r) => [r * Math.cos((deg * Math.PI) / 180), -r * Math.sin((deg * Math.PI) / 180)].map((v) => v.toFixed(1)), half = 180 / secs.length;
   const wedge = (sec) => {
     const a = sec.angle - half, b = sec.angle + half;
-    return `<path fill="hsl(0 0% ${46 + 26 * sec.brightness}%)" d="M${at(a, 16)} L${at(a, RIM)} A${RIM} ${RIM} 0 0 0 ${at(b, RIM)} L${at(b, 16)} A16 16 0 0 1 ${at(a, 16)} Z"/>`;
+    return `<path class="sector" fill="hsl(0 0% ${46 + 26 * sec.brightness}%)" d="M${at(a, 16)} L${at(a, RIM)} A${RIM} ${RIM} 0 0 0 ${at(b, RIM)} L${at(b, 16)} A16 16 0 0 1 ${at(a, 16)} Z"/>`;
   };
   const end = (x, y, body) => `<g class="end" transform="translate(${x} ${y})">${body}</g>`;
+  const sign = (d) => `<path class="sign" transform="translate(0 12)" d="${d}"/>`; // under the disc: beside it there is no room
   return secs.map(wedge).join("") + `<path class="cross" d="M${-RIM} 0H${RIM}M0 ${-RIM}V${RIM}"/>`
-    + end(0, -59, SUN) + end(0, 59, MOON) + end(55, 0, contrast(true).replace(/<path class="sign".*$/, "")) + end(-55, 0, contrast(false).replace(/<path class="sign".*$/, ""))
+    + end(0, -59, SUN) + end(0, 59, MOON) + end(55, 0, halves(true) + sign("M-2.5 0H2.5M0 -2.5V2.5")) + end(-55, 0, halves(false) + sign("M-2.5 0H2.5"))
     + '<circle class="at" r="4"/>';
 }
 
