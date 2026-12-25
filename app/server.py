@@ -1069,6 +1069,7 @@ def editor(station, port: int = 0) -> Server:
     station.on_lines_in = lines_in
     station.on_job_done = rolls.Joining(station)  # a finished scan joins its roll
     station.awake = desktop.Awake().keep
+    desktop.full_speed()  # local addition
     station.note = support.note  # every message of the station into the log file
     Handler.station = station
     return Server(("127.0.0.1", port), Handler)

@@ -126,6 +126,23 @@ class Awake:
             held.wait(5)
 
 
+def full_speed() -> bool:
+    """Tells Windows not to save power with this process, and whether it took it. The server has no window: Windows takes it for
+    something in the background and puts its work on the processor's slow cores, though the person waits for it (measured with the
+    screen off: a frame's passes joined in 18.6 s, and in 11.8 s so). Which cores then do the work stays the system's choice, so
+    nothing here knows a processor. An older Windows that has no such call, and the other systems: nothing. Local addition."""
+    if not WINDOWS:
+        return False
+    import ctypes
+
+    execution_speed, throttling = 1, 4  # PROCESS_POWER_THROTTLING_EXECUTION_SPEED, ProcessPowerThrottling
+    state = (ctypes.c_ulong * 3)(1, execution_speed, 0)  # version, what is decided here and not by the system, what is throttled: nothing
+    try:
+        return bool(ctypes.windll.kernel32.SetProcessInformation(ctypes.c_void_p(-1), throttling, ctypes.byref(state), ctypes.sizeof(state)))  # -1: this process
+    except (AttributeError, OSError):
+        return False
+
+
 def on_sleep(call) -> object | None:
     """call() before this Mac goes to sleep (the lid closed, Sleep chosen); the system waits for it, half a minute at the
     most. Called in the main thread of the application, whose window brings AppKit with it. Returns what is to be kept
