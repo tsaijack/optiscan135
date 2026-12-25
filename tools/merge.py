@@ -655,14 +655,21 @@ def report(entry: dict) -> None:
 
 # ---- one group -------------------------------------------------------------
 
-def on_lines_of(ref_rec: dict, grid: np.ndarray) -> np.ndarray:
-    """The reference laid on the lines of the pass `grid` of the same frame (uint16); what it does not have of them (lines at an
-    end, a few pixels at a side) is of `grid`, brought to its light. MergeError when it does not lie on it (lay)."""
+def on_lines_of(ref_rec: dict, grid: np.ndarray, exposure: float) -> tuple:
+    """The reference laid on the lines of the pass `grid` (of `exposure`) of the same frame (uint16), and how much of it was taken
+    (closer.share); what it does not have of the lines (at an end, a few pixels at a side), or where it does not lie on them, is
+    of `grid`, brought to its light: `grid` says where the picture lies. MergeError when it does not lie on it (lay)."""
     laid, valid, _, _ = lay(grid, raw_of(ref_rec))
+    share = closer.share(grid, laid, valid)
+    off = valid & (share < 1)
     for c in range(3):
-        a, b, _, _ = fit_scale(laid, grid, valid, c)
-        laid[:, :, c][~valid] = (grid[:, :, c][~valid] - np.float32(b)) / np.float32(a)
-    return np.clip(np.rint(laid), 0, 65535).astype(np.uint16)
+        a, b, _, clip = fit_scale(laid, grid, valid, c)
+        own = lambda at: (grid[:, :, c][at] - np.float32(b)) / np.float32(a)
+        if off.any():  # but not where `grid` is cut off
+            much = (1 - share[off]) * (1 if exposure <= ref_rec["exposure"] else weight(grid[:, :, c], np.ones_like(valid), clip)[off])
+            laid[:, :, c][off] += much * (own(off) - laid[:, :, c][off])
+        laid[:, :, c][~valid] = own(~valid)
+    return np.clip(np.rint(laid), 0, 65535).astype(np.uint16), share
 
 
 def join_group(frame, recs: list, log=print, whole: bool = False, lines_of: int | None = None) -> tuple:
@@ -673,9 +680,10 @@ def join_group(frame, recs: list, log=print, whole: bool = False, lines_of: int 
     ref_rec, others = reference_first(recs)
     grid = None
     if lines_of is not None and lines_of != ref_rec["number"]:
-        grid = raw_of(next(r for r in others if r["number"] == lines_of))
+        grid_rec = next(r for r in others if r["number"] == lines_of)
+        grid = raw_of(grid_rec)
         try:
-            ref = on_lines_of(ref_rec, grid)
+            ref, taken = on_lines_of(ref_rec, grid, grid_rec["exposure"])
         except MergeError as e:
             why = str(e)  # the exception holds the passes, and Windows removes no mapped file
         else:
@@ -690,7 +698,7 @@ def join_group(frame, recs: list, log=print, whole: bool = False, lines_of: int 
         ref = raw_of(ref_rec)
     n = ref.shape[0]
     j = Joiner(ref, ref_rec["exposure"])
-    entry = {"frame": frame, "reference": {"pass": ref_rec["number"], "exposure": ref_rec["exposure"], **({} if grid is None else {"lines_of": lines_of})},
+    entry = {"frame": frame, "reference": {"pass": ref_rec["number"], "exposure": ref_rec["exposure"], **({} if grid is None else {"lines_of": lines_of, "counts": round(float(taken.mean()), 4)})},
              "lines": int(n), "passes": [], "dropped": []}
     for r in others:
         info = {"pass": r["number"], "exposure": r["exposure"], "backward": r["backward"], "used": False}
@@ -713,7 +721,8 @@ def join_group(frame, recs: list, log=print, whole: bool = False, lines_of: int 
             entry["dropped"].append({"pass": r["number"], "reason": str(e)})
             entry["passes"].append(info)
             continue
-        share = closer.share(ref, otherr, valid) if whole else None
+        # the pass that gives the lines lies right as it is: on_lines_of has taken the reference away where the two differ
+        share = closer.share(ref, otherr, valid) if whole and not (grid is not None and r["number"] == lines_of) else None
         j.add(otherr, valid, fits, r["exposure"], share)
         if share is not None:
             info["counts"] = round(float(share.mean()), 4)

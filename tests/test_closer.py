@@ -74,14 +74,39 @@ class Closer(unittest.TestCase):
         self.assertLess(np.abs(np.diff(counts, axis=1)).max(), 0.05)
 
     def test_the_join_takes_the_first_there(self):
-        spoiled = self.other.copy()
-        spoiled[1060:1360, 1500:2500] = self.other[1064:1364, 1500:2500]
         recs = [{"number": i, "raw": a, "exposure": e, "backward": False, "frame": 1, "pass_of_frame": i - 1, "window": None}
-                for i, (a, e) in enumerate(((self.ref, 1.0), (spoiled, 1.4)), 1)]
+                for i, (a, e) in enumerate(((self.ref, 1.0), (self.spoiled(), 1.4)), 1)]
         made, entry, _ = merge.join_group(1, recs, log=lambda text: None, whole=True)
         self.assertEqual(entry["dropped"], [])
         self.assertLess(entry["passes"][0]["counts"], 1)
         np.testing.assert_array_equal(made[1060:1240, 1560:2440], self.ref[1060:1240, 1560:2440])
+
+    def spoiled(self):
+        """The other pass, four lines off in one place."""
+        a = self.other.copy()
+        a[1060:1360, 1500:2500] = self.other[1064:1364, 1500:2500]
+        return a
+
+    def test_the_join_takes_the_pass_that_gives_the_lines_there(self):
+        # the first is the one that was moved (lines_of): it is that one that lies wrong
+        recs = [{"number": i, "raw": a, "exposure": e, "backward": False, "frame": 1, "pass_of_frame": i - 1, "window": None}
+                for i, (a, e) in enumerate(((self.spoiled(), 1.0), (self.ref, 1.4)), 1)]
+        made, entry, _ = merge.join_group(1, recs, log=lambda text: None, whole=True, lines_of=2)
+        self.assertEqual((entry["dropped"], entry["reference"]["pass"], entry["reference"]["lines_of"]), ([], 1, 2))
+        there = np.s_[1060:1240, 1560:2440, 1]
+        ratio = made[there] / self.ref[there]
+        self.assertAlmostEqual(float(np.median(ratio)), 1.4, delta=0.02)
+        self.assertLess(np.percentile(np.abs(ratio / np.median(ratio) - 1), 99), 0.01)
+        self.assertLess(entry["reference"]["counts"], 1)
+
+    def test_but_not_where_that_one_is_cut_off(self):
+        grid = np.clip(self.ref.astype(np.uint32) * 4, 0, 65535).astype("<u2")
+        rec = {"number": 1, "raw": self.spoiled(), "exposure": 1.0, "backward": False}
+        got, share = merge.on_lines_of(rec, grid, 5.6)
+        laid, _, _, _ = merge.lay(grid, rec["raw"])
+        cut = (share == 0) & (grid[..., 1] == 65535)
+        self.assertGreater(cut.sum(), 1000)
+        np.testing.assert_array_equal(got[cut][:, 1], np.rint(laid[cut][:, 1]))
 
     def test_a_picture_with_nothing_in_it_is_left_where_it_lies(self):
         rng = np.random.default_rng(8)
