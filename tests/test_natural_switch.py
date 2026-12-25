@@ -9,15 +9,23 @@ import numpy as np
 
 import test_roll_start as bed  # it sets the path to app/
 import newscan
+import openscan
 import rolls
 import rollstart
 import server
 import sheets
 import strips
 from optiscan.picture import chain, chroma, colour, natural
+from test_colour_noise import lab, words
 
 A, B, C = bed.A, bed.B, bed.C
+STRONG = ({}, {"contrast": 2.8, "saturation": 1.6}, {"contrast": 2.6, "cmy": [30, 0, 15], "brightness": 15}, {"contrast": 1.0, "cmy": [0, 25, 10], "brightness": -15, "auto_neutral": 100})
 CLASSIC, NATURAL, OWN = rollstart.CLASSIC, rollstart.NATURAL, rollstart.OWN
+
+
+def far(p, q):
+    """How far two pictures of 16-bit words lie apart (Delta E, the mean)."""
+    return float(np.sqrt(sum(np.square(x - y) for x, y in zip(lab(p), lab(q)))).mean())
 
 
 def start(key, twin=True):
@@ -218,6 +226,26 @@ class Shown(bed.Shown):
         self.assertEqual(code, 200)
         self.assertEqual(pixel["rgb"], chain.to_bytes(scan.render(1, scan.density[1][10:11, 10:11], {"auto_neutral": 0}))[0, 0].tolist())
 
+    def test_the_close_view_and_the_export_agree_with_the_colour_noise_taken_out(self):
+        with mock.patch.object(chroma, "RADIUS", chroma.RADIUS * 12):  # the made-up pass has 300 dpi, where there is nothing to do
+            self.turn(A, NATURAL)
+            scan = self.held(A)
+            lo, hi = natural.SENT
+            shift = scan.numbers_of(1)["frames"][0]["shift"]
+            for s in STRONG:
+                s = chain.clean({**s, "colour_noise": 60})
+                plain = scan.with_pass(lambda _, data: openscan.develop.developed(data, scan.windows[0], scan.dpi, scan.mirror, scan.gains, scan.numbers_of(1), 1, s))  # noqa: B023
+                file = chroma.smooth(plain.copy(), 60, openscan.develop.pitch_dpi(scan.dpi, scan.width))  # as Exports._last does it
+                code, body = self.ask("GET", f"/api/frame/1/density?scan={A}&crop=0,0,1,1&noise=60")
+                self.assertEqual(code, 200)
+                sent = (lo + np.frombuffer(body, "<u2").reshape(plain.shape) / 65535 * (hi - lo) - shift).astype(np.float32)
+                page = words(scan.render(1, sent, s))
+                self.assertLess(far(page, file), 0.75 * far(plain, file), s)
+            whole, quiet = scan.density[1], scan._quiet(1, 60.0)  # the picture that fits the window
+            self.assertGreater(np.abs(whole - quiet).max(), 1e-3)
+            light = [lab(words(scan.render(1, d, {})))[0] for d in (whole, quiet)]
+            self.assertLess(np.abs(light[0] - light[1]).mean(), 0.1)
+
     def test_keys_know_of_auto_neutral_with_natural_alone(self):
         for to, same in ((CLASSIC, True), (NATURAL, False)):
             self.turn(A, to)
@@ -319,14 +347,12 @@ class Plot(unittest.TestCase):
 class Noise(unittest.TestCase):
     def test_the_density_for_the_page_shows_what_the_file_has(self):
         """As tests/test_colour_noise.py has it for Classic."""
-        from test_colour_noise import lab, words
         rng = np.random.default_rng(4)
         g = np.empty((180, 240, 3), np.float32)
         g[:] = np.linspace(0.1, 1.0, 240)[None, :, None] + np.array([0.02, 0.0, -0.03])
         g[60:120, 100:160] += np.array([0.10, -0.04, -0.06], np.float32)
         g += rng.normal(0, 0.02, g.shape).astype(np.float32)
         roll = {"cast": {"red": [0.01, 0.03, 0.0], "blue": [-0.02, 0.05, 0.0], "from": 0.0, "to": 1.0}}
-        far = lambda p, q: float(np.sqrt(sum(np.square(x - y) for x, y in zip(lab(p), lab(q)))).mean())  # noqa: E731
         for frame in ({"shift": -0.5, "slope": 1.0}, {"shift": -0.5, "slope": 1.8}):
             for s in ({}, {"contrast": 1.4, "brightness": -10, "cmy": [0, 8, 4], "auto_neutral": 0}):
                 shown = lambda v: words(colour.to_srgb(natural.print_of(v, roll, frame, s)))  # noqa: B023,E731
@@ -334,6 +360,24 @@ class Noise(unittest.TestCase):
                 file = chroma.smooth(plain.copy(), 60, 3600)
                 self.assertLess(far(page, file), 0.3 * far(plain, file))
         self.assertIs(chroma.film(g, 0, 3600, roll, frame), g)
+
+    def test_the_lights_are_not_cut_off_and_strong_settings_agree_too(self):
+        """The density of Natural goes well above 1, where that of Classic ends (chroma.density)."""
+        rng = np.random.default_rng(4)
+        g = np.empty((180, 240, 3), np.float32)
+        g[:] = np.linspace(0.1, 2.0, 240)[None, :, None] + np.array([0.02, 0.0, -0.03])
+        g[60:120, 100:160] += np.array([0.10, -0.04, -0.06], np.float32)
+        g += rng.normal(0, 0.02, g.shape).astype(np.float32)
+        roll = {"cast": {"red": [0.01, 0.03, 0.0], "blue": [-0.02, 0.05, 0.0], "from": 0.0, "to": 1.0}}
+        for frame in ({"shift": -1.0, "slope": 1.0}, {"shift": -1.0, "slope": 1.8}):
+            q = chroma.film(g, 60, 3600, roll, frame)
+            self.assertGreater(q.max(), 1.9)
+            for s in STRONG:
+                shown = lambda v: words(colour.to_srgb(natural.print_of(v, roll, frame, s)))  # noqa: B023,E731
+                plain, page = shown(g), shown(q)
+                file = chroma.smooth(plain.copy(), 60, 3600)
+                self.assertLess(far(page, file), 0.4 * far(plain, file), (frame, s))
+                self.assertLess(far(page[:, 180:], file[:, 180:]), 1.5, (frame, s))  # the lights by themselves
 
 
 if __name__ == "__main__":
