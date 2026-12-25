@@ -270,8 +270,56 @@ class InTheRepair(unittest.TestCase):
         with mock.patch.object(mouldwork, "look", return_value=few), mock.patch.object(mouldwork, "kept", return_value=few):
             self.assertTrue(mouldwork.about(self.m, 1)["few"])
             got = self.patch()
+            self.assertFalse(got["mould"])
         for k, v in want.items():
             np.testing.assert_array_equal(got[k], v)
+
+    def test_too_few_threads_records_grow_not_mould_in_repaired(self):
+        ir_mark = {"kind": "dust", "r": 5.0, "points": [[700.0, 700.0]], "ir": True, "d": 12.0}
+        few = {**self.found, "strength": None, "lift": None, "paint": None}
+        self.put(marks=[ir_mark])
+        with mock.patch.object(mouldwork, "look", return_value=few), mock.patch.object(mouldwork, "kept", return_value=few):
+            self.m.repair(1)
+            repaired = self.m.entry(1)["repaired"]
+            self.assertNotIn("mould", repaired)
+            self.assertIn("grow", repaired)
+            self.m.repair(1)  # cache hit path
+            repaired_again = self.m.entry(1)["repaired"]
+            self.assertNotIn("mould", repaired_again)
+            self.assertIn("grow", repaired_again)
+
+    def test_infrared_mask_skips_npz_when_no_ir_marks(self):
+        self.put(marks=[HAND])
+        with mock.patch.object(self.m, "infrared_look", side_effect=AssertionError("should not read infrared")):
+            self.assertIsNone(self.m.infrared_mask(1))
+
+    def test_corrupt_infrared_npz_returns_none_and_regenerates(self):
+        path = self.m.out / "infrared-1.npz"
+        was = path.read_bytes()
+        self.addCleanup(path.write_bytes, was)
+        path.write_bytes(b"not a zip")
+        self.assertIsNone(self.m.infrared_bent(1))
+        kept = self.m.infrared_look(1)
+        self.assertIn("marks", kept)
+        with np.load(path) as good:
+            self.assertIn("depth", good)
+
+    def test_places_only_interpolates_dead_sensor_columns_like_whole(self):
+        s = self.m.settings(1)
+        lift = mouldwork._share(self.found, 100, None)
+        lifted_cols = np.flatnonzero((lift > 0.1).any(axis=0))
+        bad_col = int(lifted_cols[len(lifted_cols) // 2])
+        gains = np.ones((made.WIDTH, 3), np.float32)
+        gains[made.WINDOW[2] + bad_col, 1] = np.nan
+        old = self.scan.gains
+        self.scan.gains = gains
+        try:
+            base = mouldwork._developed(self.m, 1, s, self.scan.with_pass(lambda _, d: mouldwork._colours(self.m, 1, d)), mouldwork._gains(self.m, 1))
+            some = mouldwork._places_only(self.m, 1, s, lift, base)
+            whole = mouldwork._whole(self.m, 1, s, lift)
+        finally:
+            self.scan.gains = old
+        self.assertLess(np.abs(some.astype(int) - whole).max(), 80)
 
     def test_every_turn_and_side_lies_as_the_frame_does(self):
         rng = np.random.default_rng(0)
@@ -360,6 +408,16 @@ class InTheRepair(unittest.TestCase):
             with mock.patch.object(type(self.scan), name, True):
                 self.assertFalse(ask("GET", "marks", "1")[1]["mould_can"])
                 self.assertEqual(ask("GET", "mould", "1")[0], 404)
+        # unread count reported when turning on; force off switches off active frames
+        with mock.patch.object(self.m, "count", 3), mock.patch.object(self.m, "infrared_read", lambda n, s=None: n != 3):
+            self.m.data["frames"].update({"1": {"marks": []}, "2": {"mould": {"on": True, "strength": 80}}, "3": {"marks": []}})
+            h = bed.Handler({"on": True, "every": False})
+            dust.route(h, "POST", ["mould-all", "1"], self.scan)
+            self.assertEqual(h.sent, (200, {"frames": [], "unread": 1}))
+            h = bed.Handler({"on": False, "every": True, "force": True})
+            dust.route(h, "POST", ["mould-all", "1"], self.scan)
+            self.assertEqual(h.sent, (200, {"frames": [2]}))
+            self.assertFalse(self.m.data["frames"]["2"]["mould"]["on"])
 
     def test_an_infrared_read_before_its_bend_was_kept_still_counts(self):
         path = self.m.out / "infrared-1.npz"
@@ -390,13 +448,89 @@ class InTheRepair(unittest.TestCase):
 class Page(unittest.TestCase):
     def test_the_switch_is_there_and_off_the_page_is_as_before(self):
         page, part = ((ROOT / "app" / "static" / name).read_text(encoding="utf-8") for name in ("dust.html", "mould.js"))
-        for name in ("mould", "mould-on", "mould-all", "mould-all-row", "mould-row", "mould-strength", "mould-share", "mould-auto", "mould-note"):
+        for name in ("mould", "mould-on", "mould-all", "mould-off-all", "mould-all-row", "mould-row", "mould-strength", "mould-share", "mould-auto", "mould-note", "mould-stop-row", "mould-stop"):
             self.assertEqual(page.count(f'id="{name}"'), 1, name)
-            if name != "mould-all-row":
+            if name not in ("mould-all-row", "mould-stop-row", "mould-stop"):
                 self.assertIn(f"$('{name}')", part)
         self.assertIn('<div id="mould" hidden>', page)
+        self.assertIn('<div class="row" id="mould-stop-row" hidden>', page)
+        self.assertIn("Finding the mould threads…", page)
+        self.assertIn(": repairedInfo.mould != null ?", page)
+        self.assertNotIn("mould.on() || repairedInfo.mould != null", page)
+        self.assertIn("Erase once (dashed white): lift only; erase again (dark): leave film as it is.", part)
         self.assertIn('min="0" max="150"', page)
         self.assertEqual(mouldwork.MOST, 150)
+
+    def test_ui_polish_hooks_in_rollstart_and_finish(self):
+        rs = (ROOT / "app" / "static" / "rollstart.js").read_text(encoding="utf-8")
+        css = (ROOT / "app" / "static" / "strip.css").read_text(encoding="utf-8")
+        fin = (ROOT / "app" / "static" / "finish.js").read_text(encoding="utf-8")
+        self.assertIn("roll-start-banner", rs)
+        self.assertIn("banner.hidden = !out;", rs)
+        self.assertIn("#roll-start-banner", css)
+        self.assertIn('look = ["Open folder", () => reveal(p.folder), "primary"]', fin)
+        self.assertIn('["Move to Recycle Bin", () => step("remove", `Archiving ${p.name}`, { confirm: p.strips }, false)], look, ["Keep the scans", () => ask.close()]', fin)
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_mould_all_waits_skips_missing_and_404_and_stops_on_reload(self):
+        import test_dust_check as page
+        before = """const plain_ = fetch, hits_ = []; let released_ = false;
+          window.optiscanMany = { active: true, row: n => n, missed: () => false, ready: new Promise(r => setTimeout(() => { released_ = true; r(); }, 40)),
+            list: { strips: [{ id: 'A', missing: false }, { id: 'M', missing: true }, { id: 'B', missing: false }] }, strips: () => ['A', 'M', 'B'] };
+          optiscanStrip.url = (u, s) => `${u}?scan=${s}`;
+          globalThis.fetch = async (u, o) => {
+            if (u.includes('mould-all')) { hits_.push([u, released_]); return u.includes('scan=B') ? { ok: false, status: 404, json: async () => ({ error: 'no' }) } : { ok: true, status: 200, json: async () => ({ frames: [2], unread: 1 }) }; }
+            return plain_(u, o); }; """
+        does = """$('mould-all').onclick(); await rest_(120);
+          told_.push(hits_.map(h => [h[0].includes('scan=B') ? 'B' : h[0].includes('scan=M') ? 'M' : 'A', h[1]]), note);
+          job = { running: true, what: 'mould', frame: 1, stopping: false }; tick(); draw();
+          told_.push($('mould-stop-row').hidden, $('repair-note').textContent);"""
+        got = page.Repaired().run_page(does, before)
+        self.assertEqual(got[0], [["A", True], ["B", True]])
+        self.assertIn("Skipped 1 unread frame", got[1])
+        self.assertIn("Skipped 1 unsupported strip", got[1])
+        self.assertEqual(got[2], False)
+        self.assertEqual(got[3], "Finding the mould threads…")
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_repaired_js_retries_only_failing_strip_with_cap(self):
+        import subprocess
+        script = r"""
+          const counts = {};
+          const mk = (extra = {}) => ({ style: {}, dataset: {}, className: '', textContent: '', title: '', hidden: false,
+            classList: { contains: c => c === 'tab-edit', add() {}, remove() {}, toggle() {} },
+            querySelector: () => null, querySelectorAll: () => [], append() {}, ...extra });
+          const app = mk();
+          const row = mk({ querySelectorAll: () => [{ dataset: { strip: 'A', own: '1', n: '1' }, querySelector: () => null, append() {} }, { dataset: { strip: 'B', own: '1', n: '2' }, querySelector: () => null, append() {} }] });
+          const ex = mk({ querySelectorAll: () => [] });
+          globalThis.document = { getElementById: id => ({ app, filmstrip: row, 'ex-frames': ex, 'ex-unread': mk() })[id] || mk() };
+          globalThis.window = globalThis;
+          globalThis.optiscanShows = () => 'A';
+          globalThis.optiscanStrip = { id: 'A', url: (u, s) => `${u}?scan=${s}` };
+          globalThis.MutationObserver = class { observe() {} };
+          globalThis.addEventListener = () => {};
+          let seq = 0; const timers = [];
+          globalThis.setTimeout = (f) => { timers.push(f); return ++seq; };
+          globalThis.clearTimeout = () => {};
+          globalThis.fetch = async (u) => {
+            const s = /scan=(.*)/.exec(u)[1]; counts[s] = (counts[s] || 0) + 1;
+            return s === 'B' ? { ok: false, status: 500 } : { ok: true, status: 200, json: async () => ({ states: {}, infrared_read: {}, running: false }) };
+          };
+          const code = require('fs').readFileSync(process.argv[1], 'utf8');
+          eval(code);
+          (async () => {
+            for (let i = 0; i < 10 && timers.length; i++) {
+              const fn = timers.shift();
+              await fn();
+              await new Promise(r => setImmediate(r));
+            }
+            console.log(JSON.stringify(counts));
+          })();
+        """
+        r = subprocess.run(["node", "-e", script, str(ROOT / "app" / "static" / "repaired.js")], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        counts = json.loads(r.stdout)
+        self.assertEqual(counts, {"A": 1, "B": 4})
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
     def test_on_the_page_shows_it_and_erase_spares_a_place_first_from_the_model_then_altogether(self):

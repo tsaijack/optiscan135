@@ -31,7 +31,7 @@
   #redo-ir, #hide, #ir-read, #ir-read-all, #ir-stop { flex: 1; }
   #ir-read-row[hidden], #ir-stop-row[hidden], #redo-row[hidden], #ir-read-note:empty { display: none; }
   #ir-tools[hidden], #ir-tools .row[hidden], #mould[hidden], #ir-about[hidden], #mould-note:empty { display: none; }
-  #mould-on { flex: 1; } #mould-on.on { box-shadow: inset 0 -2px 0 #35b7ff; } #mould-all { flex: 1; } #mould-strength { flex: 1; min-width: 0; } #mould-share { width: 52px; text-align: right; align-self: center; font-variant-numeric: tabular-nums; }
+  #mould-on { flex: 1; } #mould-on.on { box-shadow: inset 0 -2px 0 #35b7ff; } #mould-all-row { flex-wrap: wrap; } #mould-all, #mould-off-all, #mould-stop { flex: 1; } #mould-stop-row[hidden] { display: none; } #mould-strength { flex: 1; min-width: 0; } #mould-share { width: 52px; text-align: right; align-self: center; font-variant-numeric: tabular-nums; }
   #ir-level, #ir-grow { flex: 1; min-width: 0; } #ir-tools label { flex: 0 0 64px; align-self: center; } #ir-percent, #ir-pixels { width: 52px; text-align: right; align-self: center; font-variant-numeric: tabular-nums; }
   #ir-auto { flex: 0 0 auto; }
   #repair, #repair-all, #stop { flex: 1; }
@@ -121,11 +121,12 @@
         <div id="ir-about" class="text note"></div>
         <div id="mould" hidden>
           <div class="row"><button id="mould-on" title="Give back the light that thin mould threads hold back, instead of painting over them: what lies under them comes back. Repair then paints only the thick places and the specks">Repair mould</button></div>
-          <div class="row" id="mould-all-row"><button id="mould-all" title="The same for every other frame of this strip, or of the roll that is chosen, whose infrared was read and where you have not set it yourself. Each frame has its own strength">Use for all frames</button></div>
+          <div class="row" id="mould-all-row"><button id="mould-all" title="The same for every other frame of this strip, or of the roll that is chosen, whose infrared was read and where you have not set it yourself. Each frame has its own strength">Use for all frames</button><button id="mould-off-all" title="Turn Repair mould off on every frame of this strip, or of the roll that is chosen">Turn off all</button></div>
           <div class="row" id="mould-row" title="How much light is given back. 100 %: what was measured in this frame. More, and dark threads come up">
             <label for="mould-strength">Strength</label><input id="mould-strength" type="range" min="0" max="150" step="5" aria-label="Strength of the light given back"><span id="mould-share"></span>
             <button id="mould-auto" title="100 %: the strength measured in this frame">Auto</button></div>
           <div id="mould-note" class="text note"></div>
+          <div class="row" id="mould-stop-row" hidden><button id="mould-stop" title="Stop looking for mould threads in this frame">Stop</button></div>
         </div>
       </div>
       <div class="row" id="redo-row"><button id="redo-ir" title="Look for dust in the infrared picture of this frame again and put it in the place of the infrared marks that are left; the marks you made yourself stay. Undo takes it back">Redo from infrared</button></div>
@@ -294,7 +295,7 @@ function draw() {
   if (mode != 'check' && !look && !hDown && !trial) mould.marks(g, d);
   shownMarks().concat(stroke && stroke.points ? [stroke] : []).forEach((m, i) => {
     if (m.ir && mould.works()) return;  // not used then: what is lifted and painted is shown instead
-    if (m.spare) { path(m); g.lineWidth = 2 * m.r; g.strokeStyle = m.all ? 'rgba(20,20,20,.45)' : 'rgba(255,255,255,.35)'; g.stroke(); return; }
+    if (m.spare) { path(m); const z = Math.max(zoom || 1, .05); if (m.all) { g.setLineDash([]); g.lineWidth = 2 * m.r + 3 / z; g.strokeStyle = 'rgba(255,214,10,.8)'; g.stroke(); g.lineWidth = 2 * m.r; g.strokeStyle = 'rgba(15,15,15,.65)'; g.stroke(); } else { g.setLineDash([]); g.lineWidth = 2 * m.r; g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke(); g.setLineDash([6 / z, 4 / z]); g.lineWidth = 1.6 / z; g.strokeStyle = 'rgba(255,255,255,.95)'; g.stroke(); g.setLineDash([]); } return; }
     if (look && !lined && !hDown) return;  // one switch for all that is drawn over the picture
     if (mode == 'check' || look ? (i < old) != hDown : hDown) return;
     if (!inIr && pieced.length && done(m)) return;  // repaired a moment ago: the place is shown, not the mark over it
@@ -325,9 +326,9 @@ function draw() {
   if (!(running() && job.what == 'read')) $('ir-read-note').textContent = aboutRead();
   $('ir-note').textContent = job && job.running && job.what == 'infrared' ? 'Reading the infrared picture…' : irRead === false ? 'The infrared of this frame has not been read: no dust was looked for in it yet.' : ir ? `${ir} of the marks are from the infrared picture${mould.works() ? ', not used while Repair mould is on' : ''}.` : 'No marks from the infrared picture in this frame.';
   $('repair').disabled = $('repair-all').disabled = running(); $('redo-ir').disabled = busyHere(); $('all-note').textContent = aboutAll(); window.optiscanRollWork?.buttons();
-  $('repair-note').textContent = job && job.running && job.what != 'repair' ? 'Waiting for the infrared picture…' : job && job.running ? going()[1]
+  $('repair-note').textContent = job && job.running && job.what == 'mould' ? 'Finding the mould threads…' : job && job.running && job.what != 'repair' ? 'Waiting for the infrared picture…' : job && job.running ? going()[1]
     : !something() ? 'Nothing is marked in this frame yet.' + (irRead === false ? ' Read its infrared first, or mark the dust by hand.' : '') : !repairedInfo ? (mould.on() ? 'Repair mould is on, not repaired yet.' : `${some(marks.length)}, not repaired yet.`)
-    : mould.on() || repairedInfo.mould != null ? (again ? 'Repaired, and changed since: press Repair this frame to have it repaired as it is set now.' : `Repaired, with Repair mould at ${repairedInfo.mould} %.`)
+    : repairedInfo.mould != null ? (again ? 'Repaired, and changed since: press Repair this frame to have it repaired as it is set now.' : `Repaired, with Repair mould at ${repairedInfo.mould} %.`)
     : repairedInfo.grow != null && grow != null && repairedInfo.grow != grow ? `Repaired with a width of ${repairedInfo.grow} px: press Repair for ${grow} px.`
     : fresh > 0 ? `Repaired with ${some(repairedInfo.marks)}; ${fresh} newer ${fresh == 1 ? 'one waits' : 'ones wait'} for another Repair.` : again ? `Repaired with ${some(repairedInfo.marks)}, and changed since: press Repair this frame to have it repaired as it is marked now.` : `Repaired with ${some(repairedInfo.marks)}.`;
   clearTimeout(keeping); keeping = setTimeout(remember, 250);
@@ -364,6 +365,7 @@ function reading() { const b = job.batch, t = Math.min(.95, ((job.since || 0) + 
   return [at, job.stopping ? 'Stopping after this frame…' : (b && b.at ? `Frame ${b.at} of ${b.of} · ${Math.round(100 * at)} %. ` : '') + (job.frame ? `Frame ${lab(job.frame)}: reading the infrared…` : 'Reading the infrared…')]; }
 function tick() { const read = running() && job.what == 'read'; $('ir-bar').hidden = !read; $('ir-stop-row').hidden = !(read && job.batch);
   if (read) { const [at, words] = reading(); $('ir-bar').firstChild.style.width = 100 * at + '%'; $('ir-read-note').textContent = words; $('ir-stop').disabled = job.stopping === true; }
+  $('mould-stop-row').hidden = !(running() && job.what == 'mould'); $('mould-stop').disabled = job?.stopping === true;
   const on = !!job && job.running && job.what == 'repair'; $('bar').hidden = $('stop-row').hidden = !on; if (!on) return; $('stop').disabled = job.stopping === true;
   const [at, words] = going(); $('bar').firstChild.style.width = 100 * at + '%'; $('repair-note').textContent = words; }
 
@@ -543,6 +545,7 @@ async function follow(check) { if (following) return; following = true;
     await wait(400); }
   clearInterval(clock); following = false; const end = job, n = end.frame;  // another may be started while this one is shown
   if (end.what == 'read' && !end.batch) { await told(); if (end.error) note = 'The infrared picture could not be read: ' + end.error; else if (frame == n) await showRead().catch(() => {}); }
+  if (end.what == 'mould') { await told(); if (!end.error && !end.stopped && frame == n) mould.find(); draw(); return; }
   if (end.what != 'repair') { draw(); return; }
   if (end.error || end.stopped) { mended = []; mendedOf = 0; if (end.error) note = 'The repair failed: ' + end.error; else if (!end.batch) note = `Stopped: frame ${lab(n)} is as it was before. Repair goes on from the pieces already made.`; draw(); return; }
   if (end.batch) { mended = []; mendedOf = 0; draw(); return; }
@@ -597,7 +600,7 @@ document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(
 const setErase = () => { if (mode == 'repaired') setMode('whole'); erase = !erase; show(); };
 $('erase').onclick = setErase;
 $('smaller').onclick = () => size(1 / 1.25); $('larger').onclick = () => size(1.25);
-$('undo').onclick = undo; $('repair').onclick = () => repair(false); $('repair-all').onclick = () => repair(true); $('stop').onclick = stop; $('redo-ir').onclick = redoInfrared; $('ir-read').onclick = () => read(false); $('ir-read-all').onclick = () => read(true); $('ir-stop').onclick = stop;
+$('undo').onclick = undo; $('repair').onclick = () => repair(false); $('repair-all').onclick = () => repair(true); $('stop').onclick = stop; $('mould-stop').onclick = stop; $('redo-ir').onclick = redoInfrared; $('ir-read').onclick = () => read(false); $('ir-read-all').onclick = () => read(true); $('ir-stop').onclick = stop;
 document.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => setView(b.dataset.ir == '1'));
 $('ir-level').oninput = () => { if (!irFound || !picture || busyHere()) return; const to = +toLevel(+$('ir-level').value).toFixed(1); trial = { level: to, marks: atLevel(to) }; soon(); };
 $('ir-level').onchange = () => { if (irFound) setLevel(+toLevel(+$('ir-level').value).toFixed(1), true); };

@@ -10,6 +10,10 @@ seg.append(roll);
 const box = make("div", { hidden: true });
 box.id = "roll-start";
 $("film-line").after(box);
+const banner = make("div", { hidden: true });
+banner.id = "roll-start-banner";
+banner.setAttribute("role", "status");
+$("filmstrip").before(banner);
 
 let now = null, asked = 0;  // what the server says of the roll of the strip shown (rollstart.about)
 let out = null;             // while frames are chosen: those without a tick, "strip/frame"
@@ -193,6 +197,14 @@ function paint() {
   roll.classList.toggle("asked", !!out);
   roll.disabled = working;
   box.hidden = $("film-line").hidden || roll.hidden;
+  banner.hidden = !out;
+  if (out) {
+    const row = frames(), chosen = ticked();
+    banner.replaceChildren(
+      make("span", { textContent: working ? "Applying new roll start colours…" : `Picking frames for roll start colours — click thumbnails to include or leave out (${chosen.length} of ${row.length} ticked)` }),
+      button("Cancel", "Leave everything as it is", () => { out = null; paint(); }),
+    );
+  }
   plotted();
   box.replaceChildren(...(box.hidden || !s ? [] : lines()).map(([text, ...buttons]) => make("div", {}, ...(text ? [make("span", { textContent: text })] : []), ...buttons)));
   ticks();

@@ -56,3 +56,6 @@ body.roll-works :is(#stop-row, #ir-stop-row) { display: none; }
 #filmstrip.ticking .card::after, #filmstrip.ticking .mate::after { content: "\2713"; position: absolute; top: 3px; right: 3px; width: 16px; height: 16px; border-radius: 3px; background: var(--accent); color: #000; font-size: 12px; font-weight: 700; line-height: 16px; text-align: center; }
 #filmstrip.ticking .unticked::after { content: ""; background: rgba(0, 0, 0, .55); box-shadow: inset 0 0 0 1px #fff; }
 #filmstrip.ticking .unticked img { opacity: .35; }
+#roll-start-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 6px; padding: 5px 10px; border-left: 3px solid var(--accent); border-radius: 4px; background: rgba(255, 255, 255, .07); color: var(--text-hi); font-size: 12px; }
+#roll-start-banner[hidden] { display: none; }
+#roll-start-banner button { flex: none; padding: 2px 10px; font-size: 11px; }
