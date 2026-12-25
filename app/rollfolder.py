@@ -156,7 +156,7 @@ def roll_of(scans: Path, strip: str) -> dict | None:
     return next((r for r in rolls.listed(scans) if strip in r["strips"]), None)
 
 
-def number_of(roll: dict, strip: str, n: int, scan=None, desk=None) -> int | None:
+def number_of(roll: dict, strip: str, n: int, desk=None) -> int | None:
     """The number of frame `n` of `strip` in the roll, as the windows show it; None when a strip before it is not known yet."""
     before = 0
     for name in roll["strips"]:
@@ -260,7 +260,7 @@ class Files:
         if roll is None:
             return None
         by_roll = chosen(scans)["numbers"] == "roll"
-        numbers = {n: number_of(roll, scan.dir.name, n, scan, desk) for n in wanted} if by_roll else {}
+        numbers = {n: number_of(roll, scan.dir.name, n, desk) for n in wanted} if by_roll else {}
         if by_roll and None in numbers.values():
             raise No("The frames cannot be numbered through the roll: a strip before this one was never opened. Open it once, or have the files named by strip.")
         free = [t for t in targets if t.get("into") is None]

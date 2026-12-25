@@ -59,9 +59,9 @@ def listed(scans: Path, entries: list) -> list:
     return out
 
 
-def straightened(folder: Path, numbers=None) -> str:
+def straightened(folder: Path) -> str:
     """After a scan: its swung frames straightened, and the words for the person ("" when there was nothing to do)."""
-    done = drift.straighten(folder, numbers)
+    done = drift.straighten(folder)
     return "" if not done else "Straightened: frame " + ", ".join(str(f["number"]) for f in done) + "."
 
 

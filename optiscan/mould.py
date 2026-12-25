@@ -55,9 +55,9 @@ def usable() -> bool:
     return _cv2() is not None
 
 
-def seen(data, ir, window, dpi: int, shift, where, smooths=(SHARP, EVEN)) -> list:
-    """The infrared of a frame window as irmarks.look lays it on the colours, evened out by each of `smooths` pixels: 1.0 clean film, lines x
-    pixels of the window. `where`: the "place" look found, so that it is not looked for again; with SMOOTH of irmarks it is look's "picture"."""
+def seen(data, ir, window, dpi: int, shift, where) -> list:
+    """The infrared of a frame window as irmarks.look lays it on the colours, evened out by SHARP and by EVEN pixels: 1.0 clean film, lines x
+    pixels of the window. `where`: the "place" look found, so that it is not looked for again; the one by EVEN is look's "picture"."""
     cv2 = _cv2()
     l0, l1, p0, p1 = (int(v) for v in window)
     la, lb = max(0, l0 - irmarks.MARGIN), min(len(data) - max(shift), len(ir), l1 + irmarks.MARGIN)
@@ -89,7 +89,7 @@ def seen(data, ir, window, dpi: int, shift, where, smooths=(SHARP, EVEN)) -> lis
             v = np.maximum(first if by == irmarks.SMOOTH else smoothed(by), np.float32(1e-4)) * dyes
             v[~area] = 1.0
             return irmarks._even(cv2, v, area)[l0 - la:l0 - la + max(0, l1 - l0), p0 - pa:p0 - pa + max(0, p1 - p0)]
-        return list(pool.map(one, smooths))
+        return list(pool.map(one, (SHARP, EVEN)))
 
 
 def _lie(cv2, raw, grey, where, size) -> tuple:
@@ -264,7 +264,7 @@ def _piece_strength(cv2, colour, t) -> tuple | None:
     return (float(lost[0] / lost[1]), len(ys)) if lost[1] < 0 else None
 
 
-def strength(colour, t, threads: int = WORKERS) -> float | None:
+def strength(colour, t) -> float | None:
     """How much more of the colours' light the threads of this frame hold back than of the infrared (a power). None: too few threads
     to say, and then there is nothing for this module to do."""
     cv2 = _cv2()
@@ -272,7 +272,7 @@ def strength(colour, t, threads: int = WORKERS) -> float | None:
     side = min(700, h, w)
     at = [(int(y), int(x)) for y in np.linspace(min(60, h - side), max(0, h - side - 60), max(1, round(h / 1000)))
           for x in np.linspace(min(60, w - side), max(0, w - side - 60), max(1, round(w / 830)))]
-    with ThreadPoolExecutor(threads) as pool:
+    with ThreadPoolExecutor(WORKERS) as pool:
         got = [g for g in pool.map(lambda p: _piece_strength(cv2, colour[p[0]:p[0] + side, p[1]:p[1] + side], t[p[0]:p[0] + side, p[1]:p[1] + side]), at) if g]
     if len(got) < min(PIECES, len(at)):
         return None
@@ -280,7 +280,7 @@ def strength(colour, t, threads: int = WORKERS) -> float | None:
     return float(np.clip(k, *BOUNDS)) if k > 0.5 else None
 
 
-def find(colour, t, even, k: float, threads: int = WORKERS, halt=None) -> tuple:
+def find(colour, t, even, k: float, halt=None) -> tuple:
     """(the light to give back at 100 %: log, lines x pixels, for the three colours alike; what the model paints: bool) of a frame. `colour`: its samples,
     `t` and `even`: the light the infrared lets through, evened out by SHARP and by EVEN pixels, 1.0 clean film."""
     cv2 = _cv2()
@@ -314,7 +314,7 @@ def find(colour, t, even, k: float, threads: int = WORKERS, halt=None) -> tuple:
         a, b = min(SIDE, h - y), min(SIDE, w - x)
         got = _tile(cv2, of(colour, y, x), of(t, y, x), of(even, y, x), k, grain)
         lift[y:y + a, x:x + b], paint[y:y + a, x:x + b] = (v[EDGE:EDGE + a, EDGE:EDGE + b] for v in got)
-    with ThreadPoolExecutor(threads) as pool:  # cv2 lets go of the interpreter
+    with ThreadPoolExecutor(WORKERS) as pool:  # cv2 lets go of the interpreter
         sample = np.array(list(pool.map(noise, places[len(places) // 16::max(1, len(places) // 8)])), np.float64)
         sound = sample[np.isfinite(sample[:, 0])]
         grain = tuple(np.median(sound, 0)) if len(sound) else (0.02, 0.02)
