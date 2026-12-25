@@ -12,9 +12,11 @@ const app = document.getElementById("app"), rows = ["filmstrip", "ex-frames"].ma
 const cards = () => rows.flatMap((r) => [...r.querySelectorAll("[data-n], .mate:has(img[src])")]);
 const seen = () => app.style.display !== "none" && (app.classList.contains("tab-edit") || app.classList.contains("tab-export"));
 const here = () => window.optiscanShows?.() || optiscanStrip.id, stripOf = (card) => card.dataset.strip || here();  // cards of other strips too (manystrips.js)
-const known = {};  // strip -> what the server said of it
+const known = {}, fails = {};  // strip -> what the server said of it; consecutive failed polls per strip
 const said = (what, card) => known[stripOf(card)]?.[what]?.[card.dataset.own || card.dataset.n];
-let timer = 0, asked = 0, wanted = 1, had = 0;  // wanted, had: how often every strip was to be asked for, not only the one shown, and up to which of these it was
+let timer = 0, asked = 0, wanted = 1, had = 0;  // wanted, had: how often every strip was to be asked for, and up to which of these it was
+const due = new Set();  // else only these are asked for: what is still opening, running or failing, and the strip shown after a correction
+let asking = null;  // the strip whose answer is on its way
 
 function paint() {
   for (const card of cards()) {
@@ -34,27 +36,43 @@ function tell() {
   line.hidden = !text;
 }
 async function ask() {
+  timer = 0;
   if (!seen() || !cards().length) return;
-  const turn = ++asked, whole = wanted;
+  const turn = ++asked, whole = wanted, every = whole > had;
+  if (asking !== null) due.add(asking);  // overtaken: that answer will not be looked at
   // One after another, the one shown first: all at once took every connection the browser has to the program, and the picture waited behind them.
-  const strips = [...new Set([here(), ...(whole > had ? cards().map(stripOf) : [])])];
-  let again = false;
+  const strips = [...new Set([...(every || due.has(here()) ? [here()] : []), ...(every ? cards().map(stripOf) : due)])];
+  if (every) due.clear();  // of a row that may be gone; one of these that is still to be waited for comes in again below
   for (const id of strips) {
-    const got = await fetch(optiscanStrip.url("/api/dust/states", id)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    let status = 0;
+    due.delete(id);  // before it is asked for: a correction saved while the answer is on its way puts it in again
+    asking = id;
+    const got = await fetch(optiscanStrip.url("/api/dust/states", id)).then((r) => { status = r.status; return r.ok ? r.json() : null; }).catch(() => null);
     if (turn !== asked) return;
+    asking = null;
     known[id] = got;
-    again ||= !got || got.running;
+    if (got) {
+      fails[id] = 0;
+      if (got.running) due.add(id);
+    } else {
+      const n = (fails[id] = (fails[id] || 0) + 1);
+      if (n <= (status === 409 ? 150 : 3)) due.add(id);  // 409: not open yet, and a long roll is opened one strip after another
+    }
     paint();
     tell();
   }
-  had = whole;
-  if (again) later(2000);  // the scan is still being opened, or a repair goes on: looked at again
+  if (every) had = whole;
+  if (due.size && !timer) later(2000, false);
 }
-function later(ms = 300, all = true) { if (all) wanted++; clearTimeout(timer); timer = setTimeout(ask, ms); }
+function later(ms = 300, all = true) {
+  if (all) wanted++;
+  clearTimeout(timer);
+  timer = setTimeout(ask, ms);
+}
 
 for (const r of rows) new MutationObserver((changes) => { if (changes.some((c) => c.target === r)) { paint(); later(); } }).observe(r, { childList: true });  // cards made anew
 new MutationObserver(tell).observe(rows[1], { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });  // ticked or not
-new MutationObserver(() => later(0)).observe(app, { attributes: true, attributeFilter: ["class", "style"] });  // another window is shown
-window.addEventListener("optiscan:opened", () => later());  // another scan
-window.addEventListener("optiscan:frame", () => later(300, false));  // a correction was saved: of the strip shown
+new MutationObserver(() => { for (const k of Object.keys(fails)) delete fails[k]; later(0); }).observe(app, { attributes: true, attributeFilter: ["class", "style"] });  // another window is shown
+window.addEventListener("optiscan:opened", () => { for (const k of Object.keys(fails)) delete fails[k]; later(); });  // another scan
+window.addEventListener("optiscan:frame", () => { due.add(here()); later(300, false); });  // a correction was saved: of the strip shown
 later();
