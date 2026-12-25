@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "app"), str(ROOT / "tests")]
 import dust  # noqa: E402
 import joins  # noqa: E402
-import openscan  # noqa: E402
 import server  # noqa: E402
 import strips  # noqa: E402
 import test_read_infrared as bed  # noqa: E402

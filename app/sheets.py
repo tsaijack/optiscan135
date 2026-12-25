@@ -13,12 +13,11 @@ import json
 import sys
 import threading
 import time
-from pathlib import Path
 
 from optiscan import atomic
 from optiscan.picture import develop
 
-SIZE = 640
+SIZE = 640  # pixels across of a picture of the contact sheet
 FOLDER = "sheet"  # below app-cache: a file there does not change the date of app-cache, which rolls.pictured looks at
 REST = 1.5  # seconds without another change after which the pictures of a strip are written
 

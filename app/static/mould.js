@@ -80,5 +80,5 @@ export function mouldPart(page) {
       if (a.frames) n += a.frames.length; else wrong.push(`Strip ${i + 1}: ${a.error}.`); }
     page.note([n ? `Switched on for ${n} more frame${n > 1 ? 's' : ''}, each with its own strength: Repair takes them.` : 'Nothing more to switch: the other frames were not read yet, or you set them yourself.', ...wrong].join(' '));
     page.told(); window.optiscanRollWork?.signs(); page.draw(); };
-  return { take, back, now: () => [set, spared], body: () => ({ mould: set, spared }), on, works, find, saved, picture, marks, lifted, stroke, spare, show };
+  return { take, back, now: () => [set, spared], body: () => ({ mould: set, spared }), on, works, find, saved, picture, marks, lifted, stroke, spare };
 }

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "app"), str(ROOT / "tests")]
 import framesjob  # noqa: E402
 import livepicture  # noqa: E402
-from optiscan import framescan, models, session  # noqa: E402
+from optiscan import framescan, models  # noqa: E402
 from test_forward_last import CUTS, END, frame  # noqa: E402
 
 FIVE = {"frame": 5, "pass_of_frame": 0, "first_line": 30591, "lines": 5520, "at_line": 25071, "exposure": 3.7, "reverse": True}

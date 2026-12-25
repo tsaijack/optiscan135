@@ -23,7 +23,6 @@ import dust  # noqa: E402
 import joins  # noqa: E402
 import openscan  # noqa: E402
 import scanner  # noqa: E402
-import server  # noqa: E402
 import test_dustexport as bed  # noqa: E402
 
 STATIC = ROOT / "app" / "static"

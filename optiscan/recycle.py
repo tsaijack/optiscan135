@@ -23,7 +23,7 @@ RECYCLE_IF_POSSIBLE = 0x80                         # TSF_DELETE_RECYCLE_IF_POSSI
 FLAGS = (0x4 | 0x10 | 0x200 | 0x400                # FOF_SILENT, NOCONFIRMATION, NOCONFIRMMKDIR, NOERRORUI: no window of its own
          | 0x40 | 0x2000                           # FOF_ALLOWUNDO, NO_CONNECTED_ELEMENTS
          | 0x00080000 | 0x00100000)                # FOFX_RECYCLEONDELETE, EARLYFAILURE
-E_ABORT, E_NOINTERFACE, E_NOTIMPL = -2147467260, -2147467262, -2147467263
+E_ABORT, E_NOINTERFACE = -2147467260, -2147467262
 GONE = {0x80070002, 0x80070003}                    # no such file, no such path
 IN_USE = {0x80070005, 0x80070020, 0x80070021, *range(0x80270021, 0x80270029)}  # access denied and sharing violations, the shell's own among them
 BINS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume"

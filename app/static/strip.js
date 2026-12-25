@@ -36,8 +36,7 @@
 
   // ---------- the requests ----------
   const plain = window.fetch.bind(window);
-  const folder = (id) => (/[\\/]/.test(id) ? { path: id } : { name: id });
-  const openIt = (id) => plain("/api/open", { method: "POST", body: JSON.stringify(folder(id)) });
+  const openIt = (id, more = {}) => plain("/api/open", { method: "POST", body: JSON.stringify({ ...(/[\\/]/.test(id) ? { path: id } : { name: id }), ...more }) });
   const opening = new Map();  // strips being opened again: one time for all the requests that found them closed
   function again(id) {  // the program was started anew, or let the strip go: it is read from its folder again
     if (!opening.has(id)) opening.set(id, openIt(id).then((r) => r.ok, () => false).finally(() => setTimeout(() => opening.delete(id), 1000)));
@@ -235,7 +234,7 @@
 
   // A strip held open beside the one shown, and ready: its pictures can be asked for.
   async function hold(id) {
-    const r = await plain("/api/open", { method: "POST", body: JSON.stringify({ ...folder(id), beside: true }) }).catch(() => null);
+    const r = await openIt(id, { beside: true }).catch(() => null);
     if (r?.ok) await loaded(id);
     if (r?.ok) window.dispatchEvent(new CustomEvent("optiscan:held", { detail: id }));  // its pictures can be asked for (rolls.js)
     return !!r?.ok;

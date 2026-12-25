@@ -6,7 +6,6 @@ import re
 import shutil
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
