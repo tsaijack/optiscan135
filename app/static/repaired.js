@@ -14,7 +14,8 @@ const seen = () => app.style.display !== "none" && (app.classList.contains("tab-
 const here = () => window.optiscanShows?.() || optiscanStrip.id, stripOf = (card) => card.dataset.strip || here();  // cards of other strips too (manystrips.js)
 const known = {}, fails = {};  // strip -> what the server said of it; consecutive failed polls per strip
 const said = (what, card) => known[stripOf(card)]?.[what]?.[card.dataset.own || card.dataset.n];
-let timer = 0, asked = 0, wanted = 1, had = 0, pendingOnly = null;  // wanted, had: how often every strip was to be asked for, not only the one shown, and up to which of these it was
+let timer = 0, asked = 0, wanted = 1, had = 0;  // wanted, had: how often every strip was to be asked for, and up to which of these it was
+const due = new Set();  // else only these are asked for: what is still opening, running or failing, and the strip shown after a correction
 
 function paint() {
   for (const card of cards()) {
@@ -35,31 +36,31 @@ function tell() {
 }
 async function ask() {
   if (!seen() || !cards().length) return;
-  const turn = ++asked, whole = wanted, only = pendingOnly;
-  pendingOnly = null;
+  const turn = ++asked, whole = wanted, every = whole > had;
   // One after another, the one shown first: all at once took every connection the browser has to the program, and the picture waited behind them.
-  const strips = only ? [...new Set(only)] : [...new Set([here(), ...(whole > had ? cards().map(stripOf) : [])])];
-  const retry = [];
+  const strips = [...new Set([...(every || due.has(here()) ? [here()] : []), ...(every ? cards().map(stripOf) : due)])];
+  if (every) due.clear();  // of a row that may be gone; one of these that is still to be waited for comes in again below
   for (const id of strips) {
     let status = 0;
     const got = await fetch(optiscanStrip.url("/api/dust/states", id)).then((r) => { status = r.status; return r.ok ? r.json() : null; }).catch(() => null);
     if (turn !== asked) return;
     known[id] = got;
+    due.delete(id);
     if (got) {
       fails[id] = 0;
-      if (got.running) retry.push(id);
+      if (got.running) due.add(id);
     } else {
       const n = (fails[id] = (fails[id] || 0) + 1);
-      if (n <= (status === 409 ? 15 : 3)) retry.push(id);
+      if (n <= (status === 409 ? 150 : 3)) due.add(id);  // 409: not open yet, and a long roll is opened one strip after another
     }
     paint();
     tell();
   }
-  if (!only) had = whole;
-  if (retry.length) later(2000, false, retry);  // only the strips still opening, running, or transiently failing (with a retry cap)
+  if (every) had = whole;
+  if (due.size) later(2000, false);
 }
-function later(ms = 300, all = true, only = null) {
-  if (all) { wanted++; pendingOnly = null; } else if (only) pendingOnly = only;
+function later(ms = 300, all = true) {
+  if (all) wanted++;
   clearTimeout(timer);
   timer = setTimeout(ask, ms);
 }
@@ -68,5 +69,5 @@ for (const r of rows) new MutationObserver((changes) => { if (changes.some((c) =
 new MutationObserver(tell).observe(rows[1], { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });  // ticked or not
 new MutationObserver(() => { for (const k of Object.keys(fails)) delete fails[k]; later(0); }).observe(app, { attributes: true, attributeFilter: ["class", "style"] });  // another window is shown
 window.addEventListener("optiscan:opened", () => { for (const k of Object.keys(fails)) delete fails[k]; later(); });  // another scan
-window.addEventListener("optiscan:frame", () => later(300, false));  // a correction was saved: of the strip shown
+window.addEventListener("optiscan:frame", () => { due.add(here()); later(300, false); });  // a correction was saved: of the strip shown
 later();

@@ -29,8 +29,9 @@ export function mouldPart(page) {
       const a = await fetch(API + 'mould/' + n + page.ofScan(), { method: 'POST' }).then(r => r.json()).catch(() => ({ error: 'The editor did not answer.' }));
       let job = null;
       if (!a.error) while (true) { job = await page.get('repair').catch(() => null); if (job) { page.job(job); page.draw(); if (!job.running) break; } await wait(400); }
-      finding = false; const wrong = a.error || job?.error;
+      finding = false; const wrong = a.error || job?.error, stopped = !wrong && !!job?.stopped;
       if (!here()) { show(); if (on() && !about) find(); return; }  // another frame was opened meanwhile, and it waited for this
+      if (stopped) { about = null; set = { ...set, on: false }; page.note('Stopped: the threads of this frame were not found, and Repair mould is off in it again.'); page.save(); show(); page.draw(); return; }
       about = wrong ? null : await page.get('mould/' + n).catch(() => null); if (!here()) return;
       if (wrong) page.note('The threads were not found: ' + wrong); }
     if (about?.few) { page.note(FEW); if (set.on) { set = { ...set, on: false }; page.save(); } }
@@ -76,27 +77,26 @@ export function mouldPart(page) {
   $('mould-strength').onchange = () => { const to = +$('mould-strength').value; if (to != set.strength) change({ ...set, strength: to }); else { trial = null; show(); } };
   $('mould-auto').onclick = () => { if (set.strength != 100) change({ ...set, strength: 100 }); };
   // The other frames of the strip, and with a roll chosen those of its other non-missing strips.
-  const strips = () => window.optiscanMany?.active ? window.optiscanMany.list.strips.filter(s => !s.missing).map(s => s.id) : [optiscanStrip.id];
+  const strips = () => window.optiscanMany?.active ? window.optiscanMany.list.strips.map((s, i) => [i + 1, s]).filter(([, s]) => !s.missing).map(([at, s]) => [at, s.id]) : [[1, optiscanStrip.id]];
   const postAll = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(async r => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, status: 0, data: { error: 'The editor did not answer' } }));
   $('mould-all').onclick = async () => { if (applying) return; applying = true; show();
     try { await page.settled(); await window.optiscanMany?.ready; let n = 0, unread = 0, skipped = 0; const wrong = [];
-      for (const [i, strip] of strips().entries()) { const own = strip == optiscanStrip.id;
+      for (const [at, strip] of strips()) { const own = strip == optiscanStrip.id;
         const r = await postAll(own ? API + 'mould-all/' + page.frame() + page.ofScan() : optiscanStrip.url(API + 'mould-all/1', strip), { on: true, every: !own });
         if (r.ok && r.data.frames) { n += r.data.frames.length; unread += r.data.unread || 0; }
         else if (r.status === 404) skipped++;
-        else wrong.push(`Strip ${i + 1}: ${r.data.error || 'failed'}.`); }
+        else wrong.push(`Strip ${at}: ${r.data.error || 'failed'}.`); }
       const extra = [unread && `Skipped ${unread} unread frame${unread > 1 ? 's' : ''} (read infrared first).`, skipped && `Skipped ${skipped} unsupported strip${skipped > 1 ? 's' : ''}.`].filter(Boolean);
       page.note([n ? `Switched on for ${n} more frame${n > 1 ? 's' : ''}, each with its own strength: Repair takes them.` : 'Nothing more to switch: the other frames were not read yet, or you set them yourself.', ...extra, ...wrong].join(' '));
       page.told(); window.optiscanRollWork?.signs(); page.draw(); }
     finally { applying = false; show(); } };
   $('mould-off-all').onclick = async () => { if (applying) return; applying = true; show();
     try { await page.settled(); await window.optiscanMany?.ready; let n = 0, skipped = 0; const wrong = [];
-      if (set.on) { change({ ...set, on: false }); about = view = places = null; n++; await page.settled(); }
-      for (const [i, strip] of strips().entries()) { const own = strip == optiscanStrip.id;
-        const r = await postAll(own ? API + 'mould-all/' + page.frame() + page.ofScan() : optiscanStrip.url(API + 'mould-all/1', strip), { on: false, every: !own, force: true });
-        if (r.ok && r.data.frames) n += r.data.frames.length;
+      for (const [at, strip] of strips()) { const own = strip == optiscanStrip.id;
+        const r = await postAll(own ? API + 'mould-all/' + page.frame() + page.ofScan() : optiscanStrip.url(API + 'mould-all/1', strip), { on: false, every: true, force: true });
+        if (r.ok && r.data.frames) { n += r.data.frames.length; if (own && set.on) { change({ ...set, on: false }); about = view = places = null; await page.settled(); } }  // the page shows what the program has
         else if (r.status === 404) skipped++;
-        else wrong.push(`Strip ${i + 1}: ${r.data.error || 'failed'}.`); }
+        else wrong.push(`Strip ${at}: ${r.data.error || 'failed'}.`); }
       const extra = skipped ? [`Skipped ${skipped} unsupported strip${skipped > 1 ? 's' : ''}.`] : [];
       page.note([n ? `Turned Repair mould off for ${n} frame${n > 1 ? 's' : ''}.` : 'Repair mould was already off on all frames.', ...extra, ...wrong].join(' '));
       page.told(); window.optiscanRollWork?.signs(); page.draw(); }

@@ -337,13 +337,17 @@ def for_all(m, n: int | None, state: bool) -> list:
 
 
 def off_all(m, n: int | None) -> list:
-    """Switches Repair mould off on every frame where it is on (all frames when n is None). Returns their numbers."""
+    """Switches Repair mould off on every frame where it is on, but for frame n (None: every frame). Returns their numbers. A frame with the
+    strength it began with is as one never touched again, so that `for_all` can switch it on once more; a strength that was set is kept."""
     done = []
     with m.lock:
         for k in range(1, m.count + 1):
             entry = m.data["frames"].get(str(k))
             if k != n and isinstance(entry, dict) and isinstance(entry.get("mould"), dict) and entry["mould"].get("on") is True:
-                entry["mould"] = {**entry["mould"], "on": False}
+                if setting(m, k)["strength"] == 100:
+                    del entry["mould"]
+                else:
+                    entry["mould"] = {**entry["mould"], "on": False}
                 done.append(k)
         if done:
             m.save()

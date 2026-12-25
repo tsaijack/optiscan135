@@ -417,7 +417,17 @@ class InTheRepair(unittest.TestCase):
             h = bed.Handler({"on": False, "every": True, "force": True})
             dust.route(h, "POST", ["mould-all", "1"], self.scan)
             self.assertEqual(h.sent, (200, {"frames": [2]}))
-            self.assertFalse(self.m.data["frames"]["2"]["mould"]["on"])
+            self.assertEqual(self.m.data["frames"]["2"]["mould"], {"on": False, "strength": 80})
+
+    def test_switched_off_for_all_it_can_be_switched_on_for_all_again(self):
+        self.put(on=False)
+        with mock.patch.object(self.m, "count", 3), mock.patch.object(self.m, "infrared_read", lambda n, s=None: True):
+            self.m.data["frames"].update({"1": {"marks": []}, "2": {"marks": []}, "3": {"mould": {"on": True, "strength": 70}}})
+            self.assertEqual(mouldwork.for_all(self.m, None, True), [1, 2])
+            self.assertEqual(mouldwork.off_all(self.m, None), [1, 2, 3])
+            self.assertEqual([mouldwork.on(self.m, n) for n in (1, 2, 3)], [False] * 3)
+            self.assertEqual(self.m.data["frames"]["3"]["mould"], {"on": False, "strength": 70})
+            self.assertEqual(mouldwork.for_all(self.m, None, True), [1, 2])
 
     def test_an_infrared_read_before_its_bend_was_kept_still_counts(self):
         path = self.m.out / "infrared-1.npz"
@@ -531,6 +541,27 @@ class Page(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         counts = json.loads(r.stdout)
         self.assertEqual(counts, {"A": 1, "B": 4})
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_a_strip_that_is_waited_for_does_not_keep_a_correction_of_the_strip_shown_from_being_seen(self):
+        import subprocess
+        script = r"""
+          const mk = (extra = {}) => ({ style: {}, dataset: {}, className: '', textContent: '', title: '', hidden: false,
+            classList: { contains: c => c === 'tab-edit', add() {}, remove() {}, toggle() {} }, querySelector: () => null, querySelectorAll: () => [], append() {}, ...extra });
+          const app = mk(), row = mk({ querySelectorAll: () => ['A', 'B', 'C'].map((s, i) => ({ dataset: { strip: s, own: '1', n: String(i + 1) }, querySelector: () => null, append() {} })) });
+          globalThis.document = { getElementById: id => ({ app, filmstrip: row })[id] || mk() }; globalThis.window = globalThis;
+          globalThis.optiscanShows = () => 'A'; globalThis.optiscanStrip = { id: 'A', url: (u, s) => `${u}?scan=${s}` };
+          globalThis.MutationObserver = class { observe() {} };
+          const on = {}; globalThis.addEventListener = (k, f) => { on[k] = f; };
+          let timer = null, hits = ''; globalThis.setTimeout = f => { timer = f; return 1; }; globalThis.clearTimeout = () => { timer = null; };
+          globalThis.fetch = async u => { const s = /scan=(.*)/.exec(u)[1]; hits += s; return { ok: true, status: 200, json: async () => ({ states: {}, infrared_read: {}, running: s === 'B' }) }; };
+          eval(require('fs').readFileSync(process.argv[1], 'utf8'));
+          const next = async () => { const f = timer; timer = null; hits = ''; if (f) await f(); return hits; };
+          (async () => { const got = [await next(), await next()]; on['optiscan:frame'](); got.push(await next(), await next()); on['optiscan:opened'](); got.push(await next(), await next()); console.log(JSON.stringify(got)); })();
+        """
+        r = subprocess.run(["node", "-e", script, str(ROOT / "app" / "static" / "repaired.js")], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["ABC", "B", "AB", "B", "ABC", "B"])
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
     def test_on_the_page_shows_it_and_erase_spares_a_place_first_from_the_model_then_altogether(self):
