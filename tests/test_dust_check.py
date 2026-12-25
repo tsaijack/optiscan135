@@ -129,7 +129,7 @@ class Repaired(unittest.TestCase):
                 "  const r = await old_(u), d = await r.json(); return { ok: true, json: async () => (u.includes('marks/1') ? { ...d, marks: MARKS, repaired: { frame: 'k', marks: MARKS.length, pixels: 9 } } : u.endsWith('info') ? { ...d, states: { 1: state_ } } : d) }; };\n")
         got = self.run_page("press_('w'); told_.push($('repair').on.has('primary'));" + rub
                             + "told_.push(marks.length, sent_.length, $('repair').on.has('primary'), $('repair').disabled, $('repair-note').textContent); await repair(false); told_.push(calls_.filter(u => u.startsWith('POST')).length);", kept.replace("MARKS", "two_"))
-        self.assertEqual(got, [False, "whole", 1, 1, True, False, "Repaired with 2 marks, and changed since: press Repair this frame to have it repaired as it is marked now.", 1])
+        self.assertEqual(got, [False, "whole", 1, 1, True, False, "Repaired with 2 marks; since then 1 rubbed out: press Repair again.", 1])
         got = self.run_page("press_('w');" + rub + "press_('w'); told_.push(marks.length, ...redraw_(), $('badge').textContent);", kept.replace("MARKS", "two_.slice(0, 1)"))
         self.assertEqual(got, ["whole", 0, "developed", False, "Frame 1 · nothing is marked any more: not repaired"])
 

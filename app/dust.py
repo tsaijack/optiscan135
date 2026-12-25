@@ -1678,7 +1678,7 @@ class Marks:
     def patch_key(self, n: int, s: dict) -> tuple[list, str]:
         """The marks of frame n and the key a patch of them is kept under (patch-N.npz)."""
         marks = self.to_repair(n)
-        return marks, self.signed(self.scan.frame_key(n, s), marks)
+        return marks, self.signed(n, self.scan.frame_key(n, s), marks)
 
     def to_repair(self, n: int) -> list:
         """The marks of frame n as the repair takes them: the half width, the points, and "ir" of one from the infrared ("paint" of one whose

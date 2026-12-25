@@ -501,7 +501,7 @@ class CutAnew(Bed):
         marks.remember, real = True, marks.fill
 
         def repair():
-            marks.job.update({"what": "repair", "frame": 1, "running": True, "stop": False, "stopped": False, "error": None})
+            marks.job.update({"what": "repair", "frame": 1, "running": True, "stopping": False, "stopped": False, "error": None})
             marks._run("repair", 1)
 
         with mock.patch.object(dust, "MODEL", Path(__file__)):
@@ -520,7 +520,7 @@ class CutAnew(Bed):
         marks = self.marks
         marks.put(1, {"marks": [MARK]})
         marks.words(1)
-        marks.job.update({"what": "repair", "frame": 1, "running": True, "stop": False, "stopped": False, "error": None})
+        marks.job.update({"what": "repair", "frame": 1, "running": True, "stopping": False, "stopped": False, "error": None})
         with marks.mending:  # the export repairs another frame
             t = threading.Thread(target=marks._run, args=("repair", 1))
             t.start()

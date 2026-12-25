@@ -402,7 +402,8 @@ async function send() { while (waiting.size) { const [n, w] = waiting.entries().
   sending = null; saving = 0; draw(); }
 window.optiscanSettled = async () => { while (saving) await wait(50); return !unsaved; };  // asked before another strip takes this one's place (strip.js)
 function goTo(from, to) { rubEnd(); trial = null; if (!from.length) return; to.push(asNow()); let was; [marks, checked, review, level, grow, was] = from.pop(); mould.back(was); showLevel(); save(); draw(); }
-const undo = () => goTo(history, undone), redo = () => goTo(undone, history);
+function undo() { goTo(history, undone); }
+function redo() { goTo(undone, history); }
 
 const lab = (n) => window.optiscanMany?.row(n) ?? info?.labels?.[n - 1] ?? n;  // the number on the film of frame n of the scan
 // Under the picture of a frame, whether it is repaired. The editor says it (dust.Marks.repair_state), by what "Repair all" goes by.
@@ -433,8 +434,8 @@ async function load(src) { if (src.startsWith(API + 'frame/') || src.includes('&
 // An opening that another has overtaken changes nothing: every await of open() is followed by `turn != opening`. Without
 // it the marks of one frame could arrive under another and be saved there by the next stroke (the first opening of a
 // frame with an infrared picture takes seconds on the server).
-async function open(n) { rubEnd(); stroke = null;  // a stroke under way belongs to the frame that is left
-  const turn = ++opening; openedAt = performance.now(); setTimeout(draw, 450); frame = n; picture = rough = repaired = repairedInfo = repairedOf = null; marks = []; checked = []; review = []; history = []; undone = []; mode = (mode == 'repaired' || looked()) && (looked() == 'step' || info.repaired?.includes(n)) ? 'repaired' : 'whole'; looked(mode == 'repaired' ? 'on' : ''); app.className = 'v-' + mode; ti = 0; note = ''; unsaved = ''; irRead = null;
+async function open(n) { const turn = ++opening; rubEnd(); stroke = null;  // a stroke under way belongs to the frame that is left
+  openedAt = performance.now(); setTimeout(draw, 450); frame = n; picture = rough = repaired = repairedInfo = repairedOf = null; marks = []; checked = []; review = []; history = []; undone = []; mode = (mode == 'repaired' || looked()) && (looked() == 'step' || info.repaired?.includes(n)) ? 'repaired' : 'whole'; looked(mode == 'repaired' ? 'on' : ''); app.className = 'v-' + mode; ti = 0; note = ''; unsaved = ''; irRead = null;
   irFound = irPicture = irPixels = level = trial = grow = irMask = null; masking++; $('ir-tools').hidden = true;
   frameSize = info.sizes?.[n] || null; placed = failed = false; mended = []; mendedOf = 0; back = null;
   try { const v = JSON.parse(sessionStorage.getItem(VIEW)); if (v && v.name == info.name && v.frame == n && v.key && v.key == info.keys?.[n]) back = v; } catch { /* the view starts over */ }
@@ -477,7 +478,7 @@ async function read(all) { if (running() || asking || (!all && irRead !== false)
 // The infrared of the frame that is open was read: its marks come onto the page, beside those the person made.
 async function showRead() { const turn = opening, n = frame; while (saving) await wait(50); if (turn != opening) return;
   const kept = await get('marks/' + n); if (turn != opening) return;
-  take(kept); history = []; trial = null; const k = marks.filter(m => m.ir).length;
+  take(kept); history = []; undone = []; trial = null; const k = marks.filter(m => m.ir).length;
   note = k ? `${k} marks were put in from the infrared picture: rub out what is not dust, add what is missing, then Repair.` : 'No dust was found in the infrared picture of this frame.';
   openInfrared(n, turn); draw(); }
 async function openInfrared(n, turn) {

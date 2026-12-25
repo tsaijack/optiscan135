@@ -109,6 +109,7 @@ class TheCloudsFolder(unittest.TestCase):
                 mock.patch.object(desktop.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=optimise + "\n")):
             return desktop.cloud_of(Path(folder))
 
+    @unittest.skipIf(sys.platform == "win32", "the paths of a Mac")
     def test_a_folder_below_a_marked_one(self):
         marks = {"/Users/x/Documents": b"com.apple.CloudDocs.iCloudDriveFileProvider/1"}
         self.assertEqual(self.cloud("/Users/x/Documents/OptiScan", marks), "iCloud Drive")

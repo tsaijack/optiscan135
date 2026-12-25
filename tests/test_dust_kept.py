@@ -122,7 +122,7 @@ class WhatWasRepaired(bed.Bed):
         self.assertTrue(marks.mending.acquire(timeout=1))  # as while another frame is repaired
         try:
             waited = []
-            p = marks.patch(1, s, lambda: self.fail("developed again"), waiting=lambda: waited.append(1))
+            p = marks.patch(1, s, lambda: self.fail("developed again"), step=waited.append)
         finally:
             marks.mending.release()
         self.assertFalse(p["made"])
@@ -234,8 +234,8 @@ class Page(unittest.TestCase):
         self.assertIn("waiting.set(frame,", save)
         self.assertIn("return sending ??= send();", save)
         self.assertIn("while (waiting.size)", save)
-        repair = page[page.index("async function repair()"):page.index("async function follow(")]
-        self.assertLess(repair.index("await sending;"), repair.index("fetch(API + 'repair/' + n"))
+        repair = page[page.index("async function repair(all)"):page.index("async function follow(")]
+        self.assertLess(repair.index("await sending;"), repair.index("fetch(API + (all ? 'repair' : 'repair/' + n)"))
 
     def test_dust_opens_on_the_frame_of_the_scan_not_on_its_number_on_the_film(self):
         tabs = (STATIC / "tabs.js").read_text()

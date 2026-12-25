@@ -19,7 +19,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, frames, framescan, meter, models, scan, session, stored  # noqa: E402
 from optiscan.driver import develop_whole  # noqa: E402
-from optiscan.picture import drift, fill, infrared, negative  # noqa: E402
+from optiscan.picture import drift, fill, infrared, irmarks, negative  # noqa: E402
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -450,7 +450,7 @@ def infrared_by_dust(out: Path, count: int, width: int, dpi: int = frames.DPI, n
                 place["late"] = (place["late"][0] + near, place["late"][1])
         if place is None or place["sure"] > TOO_SURE:
             continue
-        path = place["path"]
+        path = place.get("path") if followed(place.get("path"), dpi, width) else None
         laid = infrared.moved_across(infrared.moved_along(one, place["late"], path), place["shifts"])
         if place["sure"] < DOUBTFUL and any(abs(d) > BARS_OFF for _, d, _ in _bars_say(laid, part, n, width, dpi, chosen, seen)):
             continue
@@ -461,6 +461,18 @@ def infrared_by_dust(out: Path, count: int, width: int, dpi: int = frames.DPI, n
     return found
 
 
+def followed(path: dict | None, dpi: int, width: int) -> bool:
+    """Whether the infrared is laid along `path` (infrared.dust_place), which takes whole lines, or by its straight place alone. Local
+    addition: what a frame wanders by itself (0.9 to 7.6 lines on 35 frames of our 135i) is found finer when the infrared is read
+    (irmarks.look): 90 % of the dust within 1.7 lines so, within 2.8 after both. Where the holder has swung (35 to 40 lines and
+    47 pixels aside, the frame after it turned round) that finds too little: 64 % of the dust within 3 lines, 99 % after both
+    (2026-12-26). Where irmarks cannot read the scan, always along the path."""
+    if path is None or not irmarks.usable(dpi, width):
+        return path is not None
+    return max(float(np.abs(v).max()) for v in path["late"]) >= SWUNG or bool(np.any(path["aside"]))
+
+
+SWUNG = 12.0  # lines
 NEIGHBOUR = 40  # lines: how far the bars may put a frame from where the dust put the other frames of the run
 # Local addition: "sure" of infrared.dust_place was 13 and more on 50 frames of our 135i, and 3.9 to 5.6 on five of a film with some
 # 20 specks a frame, whose drift along the frame it told 15 lines wrong; the edges of the bars lay within 7.4 lines of the sure ones

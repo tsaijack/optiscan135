@@ -340,8 +340,8 @@ class Page(unittest.TestCase):
         self.assertIn("frameSize = info.sizes?.[n] || null", o)
         # asked for at once, waited for last: nothing is drawn later because of it, and the marks do not wait for it
         self.assertLess(o.index("thumb.jpg?v=${key}${q}"), o.index("const full = load(API + 'frame/' + n + '.jpg?v=' + key)"))
-        self.assertLess(o.index("const full = load("), o.index("await get('marks/' + n)"))
-        self.assertLess(o.index("await get('marks/' + n)"), o.index("const img = await full; if (turn != opening) return;"))
+        self.assertLess(o.index("const full = load("), o.index("get('marks/' + n)"))
+        self.assertLess(o.index("get('marks/' + n)"), o.index("const img = await full; if (turn != opening) return;"))
         self.assertIn("picture = img; rough = null; place();", o)
         self.assertNotIn("fit()", o)  # the full picture comes into the view the quick one was looked at in
         self.assertIn("function place() { if (placed) { draw(); return; }", self.page)

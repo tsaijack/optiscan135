@@ -426,6 +426,13 @@ class InfraredByTheBars(unittest.TestCase):
 @unittest.skipIf(cv2 is None, "cv2 is not installed")
 class DustAndBars(unittest.TestCase):
     """joins.infrared_place: upstream's place by the dust, and what our edges of the bars say beside it."""
+    def test_only_a_frame_the_holder_swung_in_is_followed_line_by_line(self):
+        path = lambda most, aside=0.0: {"late": (np.array([0.0, -most]), np.array([0.0, 1.0])), "aside": np.array([0.0, aside])}  # noqa: E731
+        with mock.patch.object(joins.irmarks, "usable", return_value=True):
+            self.assertEqual([joins.followed(p, 3600, WIDTH) for p in (None, path(7.6), path(34.6), path(3, 47.0))], [False, False, True, True])
+        with mock.patch.object(joins.irmarks, "usable", return_value=False):  # nothing finds it finer afterwards
+            self.assertEqual([joins.followed(p, 3600, WIDTH) for p in (None, path(7.6))], [False, True])
+
 
     def test_the_bars_stand_against_dust_that_is_not_sure_and_against_the_other_frames(self):
         part = InfraredByTheBars().part

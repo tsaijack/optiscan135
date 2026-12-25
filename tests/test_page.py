@@ -179,11 +179,11 @@ class ScannerPanelTests(unittest.TestCase):
         self.scanner = need(self, "scanner")
 
     def test_panel_is_an_aside_with_side_tabs(self):
-        """Scanner, Scans and Calibration are the side tabs of the left panel, in this order (Scans is back since 2026-12-24)."""
+        """Scanner and Calibration are the side tabs of the left panel, in this order (here the Rolls page opens the scans made before)."""
         self.assertEqual(self.panel.tag, "aside")
         tabs = under(need(self, "side-tabs"), "button")
-        self.assertEqual([b.attrs.get("data-v") for b in tabs], ["scanner", "scans", "calibration"])
-        self.assertEqual([b.text for b in tabs], ["Scanner", "Scans", "Calibration"])
+        self.assertEqual([b.attrs.get("data-v") for b in tabs], ["scanner", "calibration"])
+        self.assertEqual([b.text for b in tabs], ["Scanner", "Calibration"])
         self.assertTrue(need(self, "side-tabs").inside(self.panel))
 
     def test_step_headings_in_order(self):
@@ -300,7 +300,7 @@ class WordsTests(unittest.TestCase):
                 self.assertTrue(n.text, f"#{panel}: a button without words: {n.attrs.get('id')}")
 
     def test_scans_made_before_can_be_opened(self):
-        """The Scans side tab has the list of scans; the corrections of the scan on screen are kept before another is opened."""
+        """The list of scans (upstream's Scans side tab, which has no button here); the corrections of the scan on screen are kept before another is opened."""
         self.assertNotIn("hidden", need(self, "scans").attrs)
         js = (STATIC / "scanner.js").read_text()
         self.assertIn("openOnServer({ name: v, earlier: true })", js)

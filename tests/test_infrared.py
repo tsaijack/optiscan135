@@ -467,11 +467,11 @@ class ByTheDust(unittest.TestCase):
                 ir, colour = self.film(late=104, dust=0 if n == 3 else 60, seed=n)
                 ir.tofile(out / (joins.INFRARED_PART % n))
                 colour.tofile(out / f"part-{n}.raw")
-            with mock.patch.object(infrared, "along_shift", return_value=0):  # what the bars said of frame 3, and it is right
+            with mock.patch.object(infrared, "along_shift", new=lambda *a, **k: 0):  # (a Mock would hold the files open) what the bars said of frame 3, and it is right
                 self.assertEqual(joins.infrared_place(out, 3, 512, ways=ways)[3], 0)
             for n in (1, 2):
                 self.film(late=104, seed=n)[0].tofile(out / (joins.INFRARED_PART % n))
-            with mock.patch.object(infrared, "along_shift", return_value=0):
+            with mock.patch.object(infrared, "along_shift", new=lambda *a, **k: 0):
                 self.assertAlmostEqual(joins.infrared_place(out, 3, 512)[3], 104, delta=2)
 
     def test_the_editor_lays_every_frame_and_a_clean_one_as_its_neighbours(self):

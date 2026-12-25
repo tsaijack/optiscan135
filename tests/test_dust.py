@@ -692,11 +692,11 @@ class InfraredMarks(unittest.TestCase):
             scan = self.Scan(self.folder(t))
             line = lambda a, b: [{"kind": "scratch", "r": 3.0, "points": [[float(a), 50.0], [float(b), 50.0]], "ir": True}]  # noqa: E731
             with mock.patch.object(dust.Marks, "infrared_found", return_value=line(0, 299)):
-                self.assertEqual(len(dust.Marks(scan).kept(1)["marks"]), 1)
+                self.assertEqual(len(read(dust.Marks(scan))["marks"]), 1)
             scan.windows = [(20, 400, 100, 300)]
             with mock.patch.object(dust.Marks, "infrared_found", return_value=line(0, 379)):
                 marks = dust.Marks(scan)
-                got = marks.kept(1)["marks"]
+                got = read(marks)["marks"]
             along = sorted((m["points"][0][0], m["points"][-1][0]) for m in got)
             self.assertEqual((along[0][0], along[-1][1], len(along)), (0.0, 379.0, 3))
             self.assertTrue(all(b[0] - a[1] <= 8 for a, b in zip(along, along[1:])), along)  # nothing left out, nothing twice
@@ -704,7 +704,7 @@ class InfraredMarks(unittest.TestCase):
             marks.put(1, {"marks": []})  # rubbed out: only what is new comes
             scan.windows = [(0, 400, 100, 300)]
             with mock.patch.object(dust.Marks, "infrared_found", return_value=line(0, 399)):
-                got = dust.Marks(scan).kept(1)["marks"]
+                got = read(dust.Marks(scan))["marks"]
             self.assertEqual(len(got), 1)
             self.assertLess(got[0]["points"][-1][0], 20.1)
 
@@ -713,17 +713,17 @@ class InfraredMarks(unittest.TestCase):
             with tempfile.TemporaryDirectory() as t:
                 scan = self.Scan(self.folder(t))
                 marks = dust.Marks(scan)
-                hair = next(m for m in marks.kept(1)["marks"] if m["kind"] == "scratch")  # lines 220 to 280 of the pass
+                hair = next(m for m in read(marks)["marks"] if m["kind"] == "scratch")  # lines 220 to 280 of the pass
                 marks.put(1, {"marks": [hair] if some else []})  # the speck at line 150 rubbed out, or both
                 scan.windows = [(40, 120, 100, 300)]
                 for end in (120, 110, 100):  # cut smaller and smaller: the record of the places searched does not grow
                     scan.windows = [(40, end, 100, 300)]
                     marks = dust.Marks(scan)
-                    marks.kept(1)
+                    read(marks)
                 self.assertLessEqual(len(marks.data.get("aside", [])), 2)
                 scan.windows = [(40, 100, 100, 300), (120, 340, 100, 300)]
                 with mock.patch.object(dust.Marks, "infrared_found", side_effect=AssertionError("looked again")):
-                    got = dust.Marks(scan).kept(2)["marks"]
+                    got = read(dust.Marks(scan), 2)["marks"]
                 self.assertEqual([m["kind"] for m in got], ["scratch"] if some else [])
 
     def test_a_frame_scanned_again_takes_no_marks_of_the_pass_before(self):
@@ -731,7 +731,7 @@ class InfraredMarks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             scan = self.Scan(self.folder(t))
             old = dust.Marks(scan)
-            self.assertEqual(len(old.kept(1)["marks"]), 2)
+            self.assertEqual(len(read(old)["marks"]), 2)
             one, two = [40, 200, 100, 300], [200, 340, 100, 300]  # the speck in one, the hair in two
             new = Path(t) / "new"
             new.mkdir()
@@ -746,16 +746,16 @@ class InfraredMarks(unittest.TestCase):
             self.assertFalse(marks.entry(2).get("marks"))
             found = [{"kind": "dust", "r": 3.0, "points": [[30.0, 50.0]], "ir": True}]
             with mock.patch.object(dust.Marks, "infrared_found", return_value=found):
-                self.assertEqual(marks.kept(2)["marks"], found)  # its own infrared was looked through
-                self.assertNotIn("infrared", marks.kept(1))
+                self.assertEqual(read(marks, 2)["marks"], found)  # its own infrared was looked through
+                self.assertNotIn("infrared", read(marks))
 
     def test_marks_that_wait_go_along_when_a_frame_is_added(self):
         with tempfile.TemporaryDirectory() as t:
             scan = self.Scan(self.folder(t))
             marks = dust.Marks(scan)
-            marks.kept(1)
+            read(marks)
             scan.windows = [(40, 200, 100, 300)]
-            self.assertEqual(len(dust.Marks(scan).kept(1)["marks"]), 1)
+            self.assertEqual(len(read(dust.Marks(scan))["marks"]), 1)
             new = Path(t) / "new"
             new.mkdir()
             (new / "cut.json").write_text(json.dumps({"windows": [[40, 200, 100, 300], [350, 390, 100, 300]]}))
@@ -784,7 +784,7 @@ class InfraredMarks(unittest.TestCase):
         return [{"kind": "dust", "r": 3.0, "points": [[line - w[0], p - w[2]]], "ir": True} for line, p in self.SPECKS if w[0] <= line < w[1]]
 
     def lines(self, marks, n):
-        return sorted(round(m["points"][0][0]) + marks.scan.windows[n - 1][0] for m in marks.kept(n)["marks"])
+        return sorted(round(m["points"][0][0]) + marks.scan.windows[n - 1][0] for m in read(marks, n)["marks"])
 
     def test_every_speck_is_marked_once_whatever_was_cut_and_scanned_again(self):
         whole, part, rest = (40, 340, 100, 300), (40, 100, 100, 300), (100, 340, 100, 300)
@@ -799,10 +799,10 @@ class InfraredMarks(unittest.TestCase):
                 self.assertEqual(self.lines(dust.Marks(marks.scan), 1), [60, 150, 260])
             with self.subTest("cut in two, one scanned again, made one"), tempfile.TemporaryDirectory() as t:
                 marks = dust.Marks(self.Scan(self.folder(t)))
-                marks.kept(1)
+                read(marks)
                 marks.scan.windows = [part, rest]
                 marks = dust.Marks(marks.scan)
-                marks.kept(1)
+                read(marks)
                 marks = self.scanned_again(marks, t, [part, rest], [1, 2], [1, 2], {2})
                 marks.scan.windows = [whole]
                 self.assertEqual(self.lines(dust.Marks(marks.scan), 1), [60, 150, 260])
@@ -828,7 +828,7 @@ class InfraredMarks(unittest.TestCase):
             marks.put(1, {"marks": [{"kind": "dust", "r": 4.0, "points": [[20.0, 50.0]]}, {"kind": "dust", "r": 4.0, "points": [[170.0, 50.0]]}]})
             marks = self.scanned_again(marks, t, [one, two], [1, 2], [1, 2], {2})
             self.assertEqual(self.lines(marks, 1), [60])         # the one at 210 was of the pass before
-            marks.put(1, {"marks": marks.kept(1)["marks"] + [{"kind": "dust", "r": 4.0, "points": [[170.0, 50.0]]}]})
+            marks.put(1, {"marks": read(marks)["marks"] + [{"kind": "dust", "r": 4.0, "points": [[170.0, 50.0]]}]})
             marks.scan.windows = [(40, 219, 100, 300), two]
             self.assertEqual(self.lines(dust.Marks(marks.scan), 1), [60, 210])
 
@@ -838,7 +838,7 @@ class InfraredMarks(unittest.TestCase):
             scan = self.Scan(self.folder(t))
             scan.windows = [one, two]
             marks = dust.Marks(scan)
-            marks.kept(1), marks.kept(2)
+            read(marks), read(marks, 2)
             marks.put(1, {"marks": []})
             for windows in ([two], [one, two]):
                 scan.windows = windows
