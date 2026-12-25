@@ -61,7 +61,7 @@ document.addEventListener("click", (e) => { if (e.detail > 0) e.target.closest?.
 // ["scans", "Scans"] is left out since 2026-12-11: opening other scans is put away.
 const PANELS = [["scanner", "Scanner"], ["quality", "Scan quality"], ["sc-frames", "Frames"], ["calibration", "Calibration"], ["frames-cut", "Cut"], ["frame-section", "Frame"],
   ["detail-section", "Detail"], ["steps-section", "Curves"], ["tools", "Cell tools"], ["strip", "Pass strip"], ["filmstrip", "Frame strip"],
-  ["navigator", "Navigator"], ["compass", "Colour wheel"], ["cell-tags", "Dots on the cells"], ["viewbar", "View buttons"], ["status", "Status line"]];
+  ["navigator", "Navigator"], ["compass", "Colour wheel, tone dial"], ["cell-tags", "Marks on the cells"], ["viewbar", "View buttons"], ["status", "Status line"]];
 function applyPanels() {
   const hidden = pref("hidden", []);
   for (const [id] of PANELS) $(id)?.classList.toggle("off", hidden.includes(id));

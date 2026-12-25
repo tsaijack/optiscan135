@@ -35,7 +35,10 @@ class FakeScan:
     def thumb(self, n, size):
         return b""
 
-    def level(self, n, level):
+    def quiet_of(self, n, said=None):
+        return 0.0
+
+    def level(self, n, level, quiet=0.0):
         raise RuntimeError("boom")
 
 
