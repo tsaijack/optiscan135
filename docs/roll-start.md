@@ -15,7 +15,7 @@ roll is chosen: one start for all its strips, measured from the frames ticked in
 - Filters (CMY) belong to the start they were set on. They are put by when the frame gets another one and come back with the old one.
 - Measured takes the whole strip off the start of the roll. Roll brings back what was (`back`, with `own`). Filters set meanwhile on Measured stay with that.
 - **Standard is not in the page any more** (upstream has it; its calculation, `Scan.own` and `set_own_line`, is untouched). A strip that was on it (`film-line.json`
-  with `own: false`; without that file it is Measured) opens as it was, with nothing lit in Start colours. Measured moves it, and there is no button back; the
+  with `own: false`; or without that file and with a filter set on a frame) opens as it was, with nothing lit in Start colours. Measured moves it, and there is no button back; the
   filters set on Standard stay in `film-line.json`. The row is not shown when Measured is the only choice and the strip is on it.
 - A strip that joins the roll takes its start when it joins, but for the corrected frames.
 - Without `roll-start.json` nothing is different, to the byte.
@@ -42,8 +42,15 @@ setting of its own: **the method of a frame's start says it** (`METHOD_OF`), so 
 is what `develop` looks at.
 - `""` is the strip's own start in Classic, `own-natural` its own in Natural. The numbers of the second are measured when the strip is opened (`Start.settle`) and again when its
   cut or `natural.VERSION` changed. A start of a roll has a `twin`, the other develop measured from the same frames; a roll from before gets one when it is first needed.
-- `turn` changes a strip, or every strip of the roll. Each frame goes to the counterpart of its start (`_turned`). Filters are put by for each start as before, **brightness
-  and contrast for each develop** (`tone`), and `left` has the labels to go back to, so there and back is exactly what it was. Saturation, ranges, curves and Detail belong to both.
+- `turn` changes a strip, or every strip of the roll. Filters are put by for each start as before, **brightness and contrast for each develop** (`tone`). Saturation, ranges,
+  curves and Detail belong to both.
+- **A strip has two sides, and every act is done to both.** `left` holds what `roll`, `stay`, `back` and `undo` are in the other develop. The first turn makes it: for each start
+  its twin, or the strip's own where it has none (`_new_view`). After that a turn only changes the two over, so there and back is exactly what it was; and Measured, Roll, the
+  frames chosen again and Undo are worked out a second time for the other side (`_act`). A frame corrected in Classic alone keeps its start there and not in Natural.
+- **No act on a start changes the develop of a strip**: of a roll whose strips are not all in one develop each takes the twin of its own. One the start could not be measured
+  for stays as it is. A strip that joins the roll and was not worked on yet takes the develop of the roll; any other keeps its own.
+- The filters of Measured and Standard (`film-line.json`) are Classic's. When Roll or Undo changes which of the two it is while the strip is on Natural, `on_own` changes over what
+  is put by for Classic and leaves the filters in use alone.
 - Nothing is written for a strip nobody has turned: Classic without `roll-start.json` is the same to the byte, and so are the names of what is kept (`frame_key`, `Scan.read_by`).
 - `Auto neutral` (0 to 100, 50) is a setting of the frame like the others, for Natural only.
 - **What a new scan starts with is one constant, `rollstart.NEW_DEVELOP`** (Classic). With Natural there, `scan.json` of a new scan says so (`newscan.py`); older scans stay.

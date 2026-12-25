@@ -532,8 +532,11 @@ class Shown(bed.Shown):
         self.assertEqual((len(line["green"]), len(line["red"]), len(line["plain"]["blue"])), (33, 33, 33))
         for a in line["anchors"]:
             self.assertGreater(a["sure"], 0)
+        self.turn(A, NATURAL)
         said = self.post(frames=self.frames(), method=NATURAL)
-        self.assertEqual((said["start"]["called"], {s["develop"] for s in said["strips"].values()}), ("Natural", {NATURAL}))
+        self.assertEqual((said["start"]["called"], said["strips"][A]["develop"], said["strips"][B]["develop"]), ("Natural", NATURAL, CLASSIC))  # B keeps its own
+        self.ready(A)
+        self.turn(B, NATURAL)
         doc = json.loads((self.scans / "rolls" / f"{self.roll}.json").read_text())["start"]
         self.assertEqual((doc["method"], doc["twin"]["method"]), (NATURAL, "measured"))
         self.assertEqual(self.ready(A)["start"]["on"], doc["key"])

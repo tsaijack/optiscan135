@@ -22,4 +22,8 @@ SAME = {
     # the names things are kept under), and 30 whole frames (as saved; corrected; with the detail controls; as black and white; as a slide)
     # the same bit for bit
     "6cd604b0b065": "637f10b13f01",
+    # 2026-12-26, natural.py: "from" of the neutral axis never above "to", and the place of an anchor without any grey. Classic against the
+    # sources before Natural and Natural against those of the entry above, each every frame of three strips and 30 whole frames as there: the same bit
+    # for bit. (A crop with "colour_noise" on Natural is another: chroma.film of the same day, which is no part of the stamp)
+    "73f6e6fb09c4": "637f10b13f01",
 }
