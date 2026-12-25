@@ -89,6 +89,44 @@ class AwakeTests(unittest.TestCase):
         self.assertEqual([c[0][0].value for c in kernel.SetThreadExecutionState.call_args_list], [0x80000001, 0x80000000])
 
 
+class FullSpeedTests(unittest.TestCase):
+    """The server asks Windows not to save power with it, and asks nothing elsewhere. Local addition."""
+
+    def test_windows_is_told_for_this_process_only(self):
+        import ctypes
+        kernel = mock.Mock()
+        kernel.SetProcessInformation.return_value = 1
+        with mock.patch.object(desktop, "WINDOWS", True), mock.patch.object(ctypes, "windll", mock.Mock(kernel32=kernel), create=True), \
+                mock.patch.object(ctypes, "byref", lambda v: v):
+            self.assertTrue(desktop.full_speed())
+        process, what, state, size = kernel.SetProcessInformation.call_args[0]
+        self.assertEqual((process.value, what, list(state), size), (ctypes.c_void_p(-1).value, 4, [1, 1, 0], ctypes.sizeof(ctypes.c_ulong) * 3))
+
+    def test_an_older_windows_and_a_refusal_are_no_error(self):
+        import ctypes
+        for kernel in (mock.Mock(spec=[]), mock.Mock(SetProcessInformation=mock.Mock(return_value=0)), mock.Mock(SetProcessInformation=mock.Mock(side_effect=OSError))):
+            with mock.patch.object(desktop, "WINDOWS", True), mock.patch.object(ctypes, "windll", mock.Mock(kernel32=kernel), create=True):
+                self.assertFalse(desktop.full_speed())
+
+    def test_nothing_on_other_systems(self):
+        import ctypes
+        kernel = mock.Mock()
+        with mock.patch.object(desktop, "WINDOWS", False), mock.patch.object(ctypes, "windll", mock.Mock(kernel32=kernel), create=True):
+            self.assertFalse(desktop.full_speed())
+        self.assertEqual(kernel.mock_calls, [])
+
+    @unittest.skipUnless(sys.platform == "win32", "asks Windows")
+    def test_the_real_windows_takes_it(self):
+        import ctypes
+        kernel, here, state = ctypes.windll.kernel32, ctypes.c_void_p(-1), (ctypes.c_ulong * 3)(1, 0, 0)
+        try:
+            self.assertTrue(desktop.full_speed())
+            self.assertTrue(kernel.GetProcessInformation(here, 4, ctypes.byref(state), ctypes.sizeof(state)))
+            self.assertEqual(list(state), [1, 1, 0])
+        finally:  # as it was: the system decides
+            kernel.SetProcessInformation(here, 4, ctypes.byref((ctypes.c_ulong * 3)(1, 0, 0)), 12)
+
+
 class SleepTests(unittest.TestCase):
     def test_a_mac_calls_before_it_sleeps(self):
         appkit, called = mock.MagicMock(), []
