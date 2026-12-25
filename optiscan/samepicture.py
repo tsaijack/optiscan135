@@ -1,11 +1,11 @@
-"""Changes of optiscan/picture that changed no picture: {the stamp of the sources after it: the stamp before it}, as develop.code()
+"""Changes of what develops a frame that changed no picture: {the stamp of the sources after it: the stamp before it}, as develop.code()
 makes them. What was kept of a developed frame (the dust repairs, the pictures of the Rolls page) is then still right, and is not
-made again. Outside optiscan/picture, since a file in there is part of the stamp. A stamp is of the very bytes of the sources, so
+made again. Outside optiscan/picture, since the files in there that develop are part of the stamp. A stamp is of the very bytes of the sources, so
 any later change has one of its own and is not in here. An entry only after a comparison bit for bit. Local addition (Film-scanner)."""
 
 SAME = {
-    # 2026-12-25, the quicker ways of threads.by_parts, negative.binned and develop.sampled: numbers, small pictures, crops, whole
-    # frames (sRGB, ProPhoto RGB; plain, with curves, with detail) and JPEG, TIFF and DNG files of the strips 20261223-141205,
-    # 20261224-211429, 20261224-222259 and 20261224-235724 compared with those of the sources before; tests/test_parts.py
-    "e19a07bd80b1": "637f10b13f01",
+    # 2026-12-25, only the files that develop count from here on (develop._sources); none of them but develop.code itself is another. The
+    # stamp before is the one kept through the quicker ways of threads.by_parts, negative.binned and develop.sampled of the same day, whose
+    # numbers, small pictures, crops, whole frames and JPEG, TIFF and DNG files of four strips were the same bit for bit; tests/test_parts.py
+    "8cd0bac3338e": "637f10b13f01",
 }

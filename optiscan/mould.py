@@ -16,8 +16,8 @@ and the repair model then has to invent most of what lies under the web (a pearl
 Measured on eight pieces of four frames of family negatives and on real mould laid over clean film: docs/mould.md. In log light
 throughout. Works on lines x pixels of the frame's window as the pass has them. Needs cv2.
 
-Not in optiscan/picture: what lies there is part of the key every developed frame and every repair is kept under (develop.code), and with
-the switch off nothing of a frame is other than before."""
+Not in optiscan/picture: what develops a frame lies there and is part of the key every developed frame and every repair is kept under
+(develop.code), and with the switch off nothing of a frame is other than before."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ import numpy as np
 from .picture import infrared, irmarks
 
 VERSION = 1
-SHARP, EVEN = 0.7, 1.5   # how far the infrared is evened out: for the threads, and for the places of the model (as irmarks.SMOOTH)
+SHARP, EVEN = 0.7, irmarks.SMOOTH  # how far the infrared is evened out: for the threads, and for the places of the model
 REACH, LEAST, ROUGH = 2, 0.012, 0.0012  # px around a thread; the faintest thread of the infrared (log); the bend from which one is looked for
 PASSES = 2               # a thread looks flatter than it is: what the first look leaves the second one takes
 RAMP = (0.02, 0.05)      # below this share the infrared is its own noise: nothing by it alone, then little by little
@@ -55,61 +55,42 @@ def usable() -> bool:
     return _cv2() is not None
 
 
-def seen(data, ir, window, dpi: int, shift, where) -> list:
+def seen(data, ir, window, dpi: int, shift, where, bent=None) -> list:
     """The infrared of a frame window as irmarks.look lays it on the colours, evened out by SHARP and by EVEN pixels: 1.0 clean film, lines x
-    pixels of the window. `where`: the "place" look found, so that it is not looked for again; the one by EVEN is look's "picture"."""
+    pixels of the window. `where`, `bent`: the "place" and the "bent" look found, so that they are not looked for again; `bent` None: it was not
+    kept, and is looked for; empty: there is none. The one by EVEN is look's "picture"."""
     cv2 = _cv2()
     l0, l1, p0, p1 = (int(v) for v in window)
     la, lb = max(0, l0 - irmarks.MARGIN), min(len(data) - max(shift), len(ir), l1 + irmarks.MARGIN)
     pa, pb = max(0, p0 - irmarks.MARGIN), min(data.shape[1], p1 + irmarks.MARGIN)
     size, (ry, rx) = (lb - la, pb - pa), irmarks.REACH
-    with ThreadPoolExecutor(4) as pool:
-        logs = pool.map(lambda c: np.log(np.maximum(np.asarray(data[la + shift[c]:lb + shift[c], pa:pb, c]).astype(np.float32), np.float32(infrared.FLOOR))), range(3))
-        ys, xs = np.clip(np.arange(la - ry, lb + ry), 0, len(ir) - 1), np.clip(np.arange(pa - rx, pb + rx), 0, ir.shape[1] - 1)
-        raw = np.asarray(ir[ys[0]:ys[-1] + 1], np.float32)[ys - ys[0]][:, xs]
-        area = irmarks._film_area(cv2, raw)
-        raw /= np.maximum(infrared.clear_level(raw, area=area), np.float32(1e-6))
-        raw[~area] = 1.0
-        logs = list(logs)
-        t, bent = _lie(cv2, raw, np.exp(sum(logs) / 3) if where else None, where, size)
-        area = irmarks._laid(cv2, area.astype(np.uint8), where, size, irmarks.REACH, nearest=True, bent=bent).astype(bool)
-        del raw
-        stride, ones = infrared._fit_stride(size), np.ones(size[1], np.float32)
-        thin = np.s_[::stride, ::stride]
+    raw, area, _ = irmarks._levelled(cv2, ir, la - ry, lb + ry, pa - rx, pb + rx)
+    colours = [np.asarray(data[la + d:lb + d, pa:pb, c]) for c, d in enumerate(shift)]
+    if bent is None and where:
+        t, bent = irmarks.bent_of(cv2, raw, irmarks._darker(cv2, irmarks._grey(colours)), where, size)
+    else:
+        bent = None if bent is None or not len(bent) else bent
+        t = irmarks._laid(cv2, raw, where, size, irmarks.REACH, bent=bent)
+    area = irmarks._laid(cv2, area.astype(np.uint8), where, size, irmarks.REACH, nearest=True, bent=bent).astype(bool)
+    del raw
+    stride, ones = infrared._fit_stride(size), np.ones(size[1], np.float32)
+    thin = np.s_[::stride, ::stride]
 
-        def smoothed(by):
-            return cv2.GaussianBlur(t, (0, 0), sigmaX=by, sigmaY=max(0.6, by * dpi / 3600))
-        first = smoothed(irmarks.SMOOTH)
-        colours = np.stack([np.asarray(data[la + d:lb + d, pa:pb, c])[thin] for c, d in enumerate(shift)], axis=-1).reshape(-1, 3)
-        coef = infrared._picture_fit(infrared._ratio(first[thin], ones[::stride], area[thin]), colours, area[thin])
-        dyes = np.exp(-sum(v * np.float32(k) for v, k in zip(logs, coef)) - np.float32(coef[3]))  # the light the dyes hold back, once for all
-        del logs
+    def smoothed(by):
+        return cv2.GaussianBlur(t, (0, 0), sigmaX=by, sigmaY=max(0.6, by * dpi / 3600))
+    even = smoothed(EVEN)
+    coef = infrared._picture_fit(infrared._ratio(even[thin], ones[::stride], area[thin]), np.stack([c[thin] for c in colours], axis=-1).reshape(-1, 3), area[thin])
+    out = [smoothed(SHARP), even]
 
-        def one(by):
-            v = np.maximum(first if by == irmarks.SMOOTH else smoothed(by), np.float32(1e-4)) * dyes
-            v[~area] = 1.0
-            return irmarks._even(cv2, v, area)[l0 - la:l0 - la + max(0, l1 - l0), p0 - pa:p0 - pa + max(0, p1 - p0)]
-        return list(pool.map(one, (SHARP, EVEN)))
-
-
-def _lie(cv2, raw, grey, where, size) -> tuple:
-    """(the infrared `raw` on the colours, how it is bent): the steps of irmarks.look from its "place" on."""
-    def laid(bent=None):
-        return irmarks._laid(cv2, raw, where, size, irmarks.REACH, bent=bent)
-    t = laid()
-    bent = irmarks.bend(irmarks.specks(t, grey), size) if where else None
-    if bent is None:
-        return t, None
-    t = laid(bent)
-    for _ in range(irmarks.AGAIN):
-        if np.abs(bent).max() < irmarks.NEAR / 2:
-            break
-        more = irmarks.bend(irmarks.specks(t, grey), size)
-        if more is None or np.abs(more).max() < 0.5:
-            break
-        bent = bent + more
-        t = laid(bent)
-    return t, bent
+    def cleared(r):  # of what the dyes hold back, which is the same for both
+        logs = [np.log(np.maximum(c[r].astype(np.float32), np.float32(infrared.FLOOR))) for c in colours]
+        dyes = np.exp(-sum(v * np.float32(k) for v, k in zip(logs, coef)) - np.float32(coef[3]))
+        for v in out:
+            np.multiply(np.maximum(v[r], np.float32(1e-4)), dyes, out=v[r])
+            v[r][~area[r]] = 1.0
+    irmarks._by_rows(cleared, len(t))
+    del t
+    return [irmarks._even(cv2, v, area)[l0 - la:l0 - la + max(0, l1 - l0), p0 - pa:p0 - pa + max(0, p1 - p0)] for v in out]
 
 
 def _ways(cv2, x) -> tuple:

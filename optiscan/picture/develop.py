@@ -8,6 +8,7 @@ what was seen is what is written, only larger."""
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import sys
@@ -26,10 +27,35 @@ DEVELOPED = 1  # of what `developed` gives: raised by hand where code() cannot r
 _code = None
 
 
+def _sources() -> list:
+    """The sources a developed frame comes from: this file, crop.py and defects.py (where the picture ends and which columns
+    are bad, which the key of the small pictures of the Rolls page does not name), and every file of this package one of them
+    imports, and so on; then optiscan/frames.py. Not the finding of dust (irmarks.py has a VERSION of its own), the straightening
+    of a pass and the joining: what they change is in the marks or in the pass, which are named beside the code. Read from the
+    imports as they are, so that a file that is new counts by itself. Local addition (Film-scanner, 2026-12-25)."""
+    package, found, todo = Path(__file__).parent, set(), ["develop", "crop", "defects"]
+    while todo:
+        name = todo.pop()
+        path = package / f"{name}.py"
+        if name in found or not path.is_file():
+            continue
+        found.add(name)
+        for node in ast.walk(ast.parse(path.read_bytes())):
+            if isinstance(node, ast.Import):
+                named = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = ".".join(v for v in (("", "optiscan.picture", "optiscan")[node.level], node.module) if v)
+                named = [base] + [f"{base}.{a.name}" for a in node.names]
+            else:
+                continue
+            todo += [v.split(".")[2] for v in named if v.startswith("optiscan.picture.")]
+    return [package / f"{name}.py" for name in sorted(found)] + [Path(frames.__file__)]
+
+
 def code() -> str:
     """What stands for the code a frame is developed with, as a short text: another text, and whatever was kept of a
-    developed frame (the editor's dust repair) is made again. DEVELOPED and the sources of this package and of
-    optiscan/frames.py as they are now; in a built app, which has no sources, the program file's size and time."""
+    developed frame (the editor's dust repair) is made again. DEVELOPED and the sources a developed frame comes from
+    (`_sources`) as they are now; in a built app, which has no sources, the program file's size and time."""
     global _code
     if _code is None:
         h = hashlib.sha1(str(DEVELOPED).encode())
@@ -38,7 +64,7 @@ def code() -> str:
                 about = Path(sys.executable).stat()
                 h.update(f"{about.st_size} {about.st_mtime_ns}".encode())
             else:
-                for path in sorted(Path(__file__).parent.glob("*.py")) + [Path(frames.__file__)]:
+                for path in _sources():
                     h.update(path.read_bytes())
         except OSError:
             pass

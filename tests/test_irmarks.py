@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
 import dust  # noqa: E402
 from optiscan import frames  # noqa: E402
-from optiscan.picture import irmarks  # noqa: E402
+from optiscan.picture import infrared, irmarks  # noqa: E402
 
 WIDTH = 5184
 WINDOW = (150, 1550, 800, 2300)
@@ -255,6 +255,114 @@ class Uneven(unittest.TestCase):
         self.assertLess(np.abs(got[lines, 0] + 4 * np.sin(2 * np.pi * lines / 800)).mean(), 0.7)
         self.assertLess(np.abs(got[lines, 1]).max(), 0.3)
         self.assertIsNone(irmarks.bend(found[:5], size))
+
+
+@unittest.skipUnless(irmarks.usable(3600, WIDTH), "needs cv2")
+class TheSameBits(unittest.TestCase):
+    """The quicker ways of 2026-12-25 against the plain ones, which are written out here or are those of infrared.py."""
+
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(11)
+        t = rng.normal(1, 0.02, (1009, 1203)).astype(np.float32)
+        for y, x, r, share in zip(rng.integers(0, 1009, 300), rng.integers(0, 1203, 300), rng.integers(1, 7, 300), rng.uniform(0.2, 0.95, 300)):
+            t[max(0, y - r):y + r, max(0, x - r):x + r // 2 + 1] *= np.float32(share)
+        for k in range(900):  # a hair
+            t[60 + k, 300 + int(80 * np.sin(k / 90)):][:3] *= np.float32(0.7)
+        t[500:760, 700:900] *= np.float32(0.3)  # wider than the boxes
+        inside = np.ones(t.shape, bool)
+        inside[:, :41] = inside[:30] = inside[-7:, 500:] = inside[560:600, 760:800] = False
+        cls.t, cls.inside = np.where(inside, t, np.float32(1)), inside
+        cls.cv2 = irmarks._cv2()
+
+    def same(self, a, b):
+        self.assertEqual((a.dtype, a.shape), (b.dtype, b.shape))
+        np.testing.assert_array_equal(a, b)
+
+    def test_the_levels(self):
+        for n in (31, 127):
+            for a in (self.t, self.inside):
+                self.same(irmarks._boxed(self.cv2, a, n), infrared._box(infrared._box(a, n, 0), n, 1))
+        nowhere = np.zeros_like(self.inside)
+        nowhere[:200] = True  # and film so dark that nothing beside it is clean
+        for t, inside in ((self.t, self.inside), (np.where(nowhere, self.t, np.float32(1)), nowhere), (np.ones_like(self.t), ~nowhere)):
+            self.same(irmarks._local_level(self.cv2, t, inside, 31, 127), infrared._local_level(t, inside))
+        level = infrared._local_level(self.t, self.inside)
+        self.same(irmarks._even(self.cv2, self.t, self.inside), np.where(self.inside, self.t / np.maximum(level, np.float32(1e-6)), np.float32(1)))
+
+    def test_the_film(self):
+        raw = np.where(self.inside, self.t * 40000, np.float32(800))
+        area = irmarks._film_area(self.cv2, raw)
+        self.same(area, infrared.film_area(raw))
+        self.assertTrue(area[580, 780] and not area[580, 20])  # a hole is film
+        for on in (area, self.inside, np.ones_like(area), np.zeros_like(area), np.zeros_like(area) | (np.arange(area.shape[1]) > 300)):
+            self.same(irmarks._clear_level(raw, on), infrared.clear_level(raw, area=on))
+        self.same(irmarks._around(self.cv2, raw, -300, 900, 700, 1300), raw[np.clip(np.arange(-300, 900), 0, 1008)][:, np.clip(np.arange(700, 1300), 0, 1202)])
+
+    def test_what_is_darker_than_its_surroundings(self):
+        a = np.log(np.maximum(self.t, 1e-3))
+        a = self.cv2.GaussianBlur(a, (0, 0), 1.0) - self.cv2.GaussianBlur(a, (0, 0), 7.0)
+        self.same(irmarks._spots(irmarks._darker(self.cv2, self.t), 0.06), np.clip(-a, 0.06, 0.6) - np.float32(0.06))
+
+    def test_the_specks_and_the_bend(self):
+        cv2, near, half = self.cv2, irmarks.NEAR, irmarks.HALF
+        other = np.roll(self.t, (3, -2), (0, 1))
+        a, b = (irmarks._spots(irmarks._darker(cv2, v), least) for v, least in ((other, 0.06), (self.t, 0.03)))
+        _, _, about, middle = cv2.connectedComponentsWithStats((b > 0.02).astype(np.uint8), connectivity=8)
+        big = np.flatnonzero((about[:, 4] >= 6) & (about[:, 2] < 60) & (about[:, 3] < 60))
+        big = big[big > 0]
+        found = []
+        for x, y in middle[big[np.argsort(-about[big, 4], kind="stable")]]:
+            x, y, r = int(round(x)), int(round(y)), half + near
+            if not (r + 1 <= y < b.shape[0] - r - 1 and r + 1 <= x < b.shape[1] - r - 1):
+                continue
+            m = cv2.matchTemplate(a[y - r:y + r + 1, x - r:x + r + 1], b[y - half:y + half + 1, x - half:x + half + 1], cv2.TM_CCOEFF_NORMED)
+            i, j = np.unravel_index(int(m.argmax()), m.shape)
+            if not np.isfinite(m[i, j]) or m[i, j] < 0.7 or not (0 < i < 2 * near and 0 < j < 2 * near):
+                continue
+
+            def top(p, q, n):
+                return 0.5 * (p - n) / (p - 2 * q + n) if p - 2 * q + n else 0.0
+            found.append((y, x, i - near + top(m[i - 1, j], m[i, j], m[i + 1, j]), j - near + top(m[i, j - 1], m[i, j], m[i, j + 1]), m[i, j]))
+        found = np.array(found, np.float64)
+        self.assertGreater(len(found), 60)
+        self.same(irmarks.specks(self.t, irmarks._darker(cv2, other)), found)
+
+        h, w = self.t.shape
+        y, u, off = found[:, 0], found[:, 1] / (w / 2) - 1, -found[:, 2:4]
+        plane, at, trust = np.column_stack([np.ones(len(y)), u]), np.arange(0, h + 15, 15.0), np.ones(len(y))
+        for _ in range(4):
+            slow, fast = np.zeros((len(at), 2, 2)), np.zeros((len(at), 2))
+            for k, l in enumerate(at):
+                v = trust * np.exp(-0.5 * ((y - l) / irmarks.WIDE) ** 2)
+                slow[k] = np.linalg.solve((plane * v[:, None]).T @ plane + np.diag([0.3, 2.0]), (plane * v[:, None]).T @ off)
+            here = np.stack([np.interp(y, at, slow[:, 0, c]) + u * np.interp(y, at, slow[:, 1, c]) for c in range(2)], 1)
+            for k, l in enumerate(at):
+                v = trust * np.exp(-0.5 * ((y - l) / irmarks.FINE) ** 2)
+                fast[k] = (v[:, None] * (off - here)).sum(0) / (v.sum() + 0.3)
+            here += np.stack([np.interp(y, at, fast[:, c]) for c in range(2)], 1)
+            trust = 1 / (1 + (np.abs(off - here).max(1) / 1.5) ** 2)
+        slow[:, 0] += fast
+        self.same(irmarks.bend(found, (h, w)), np.stack([np.interp(np.arange(h), at, slow[:, p, c]) for p in range(2) for c in range(2)], 1).astype(np.float32))
+
+    def test_the_places(self):
+        places, depth = irmarks._places(self.cv2, self.t, 7.0, 3.0)
+        held = 100 * (1 - self.t)
+        lab = self.cv2.connectedComponents((held > 3.0).astype(np.uint8), connectivity=8)[1]
+        inner = np.isin(lab, np.setdiff1d(lab[held >= 7.0], 0))
+        count, lab = self.cv2.connectedComponents(self.cv2.dilate(inner.astype(np.uint8), np.ones((3, 3), np.uint8)), connectivity=8)
+        plain, deep = [], np.zeros(self.t.shape, np.uint16)
+        for number in range(1, count):
+            (y, x), had = np.nonzero(lab == number), len(plain)
+            infrared._brush(x.astype(np.float64), y.astype(np.float64), 3.0, 3, plain)
+            d = round(float(held[y, x].max()), 1)
+            deep[(lab == number) & inner] = round(10 * d)
+            for s in plain[had:]:
+                s["d"] = d
+        self.assertGreater(len({len(s["points"]) for s in places}), 1)  # specks and hairs
+        self.assertEqual(repr(places), repr(plain))
+        self.same(depth, deep)
+        self.assertEqual(irmarks._places(self.cv2, np.ones((40, 50), np.float32), 7.0, 3.0)[0], [])
 
 
 if __name__ == "__main__":
