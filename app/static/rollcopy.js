@@ -13,7 +13,7 @@ const button = make("button", { hidden: true, innerHTML: icon("copyroll") });
 button.id = "copy-roll";
 $("copy").after(button);
 const title = make("h3", {}), about = make("div", {}), wrong = make("div", { className: "note err" }), go = make("button", {}), leave = make("button", { textContent: "Cancel" });
-const ask = make("dialog", { id: "copy-roll-ask", className: "strips-ask" }, title, about, make("div", { className: "row" }, go, leave), wrong);
+const ask = make("dialog", { className: "strips-ask" }, title, about, make("div", { className: "row" }, go, leave), wrong);
 document.body.append(ask);
 
 let undo = null, working = false;  // undo: {row: the strips it was of, frames: [{strip, number, before, after}]}
