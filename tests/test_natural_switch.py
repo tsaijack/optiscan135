@@ -4,11 +4,13 @@ page and the export show the same, and a strip nobody has put on Natural is what
 import json
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
 
 import test_roll_start as bed  # it sets the path to app/
+import jsonfile
 import newscan
 import openscan
 import rolls
@@ -186,10 +188,19 @@ class Mixed(Files):
         return rollstart.read(self.scans / name)
 
     def measured(self, name, own=True):
-        """The button Measured, as server.film_line does it; `own` False: Standard, which the page has no more."""
-        rollstart.leave(self.scans / name)
-        if rollstart.develops(self.doc(name), self.doc(name).get("roll")) == CLASSIC:
-            openscan.Scan(self.scans / name, False).set_own_line(own)
+        """The button Measured: server.film_line itself, on a strip that is as good as open; `own` False: Standard, which the page has no more."""
+        def now(_=None):
+            scan = openscan.Scan(self.scans / name, False)
+            scan.ready = True
+            return scan
+        said = []
+        page = SimpleNamespace(scan=now(), body=lambda: {"own": own}, recut=lambda scan: None, json=lambda *a: said.append(a))
+        with mock.patch.object(server.Handler, "now", now), mock.patch.object(openscan.Scan, "settled", lambda scan: None), mock.patch.object(strips, "in_use", lambda scan: False):
+            server.Handler.film_line(page, {})
+        self.assertEqual((len(said), list(said[0][0])), (1, ["anew"]), said)
+
+    def film(self, name, film):
+        jsonfile.change(self.scans / name / "scan.json", film=film)
 
     def use(self, name):
         rollstart.use(self.scans, self.now(), name)
@@ -294,6 +305,75 @@ class Mixed(Files):
         self.turn("a", NATURAL)
         self.assertEqual((self.labels("a"), self.cmy("a", 2)), (["NK1"] * 4, [0, 7, 0]))
 
+
+    # ---- the second look of agy: a black and white film, and what the other side is told ----
+    def test_a_black_and_white_strip_of_the_roll_stays_as_it_is(self):
+        self.edit("b", {})
+        self.set("b", 1, brightness=18, contrast=2.4, cmy=[4, 0, 0])
+        for film in ("bw", "positive"):
+            self.film("b", film)
+            before = self.state("b")
+            rollstart.turn(self.scans, rollstart._folders(self.scans, self.now()), NATURAL, self.now(), every=True)
+            self.assertEqual((self.labels("a"), self.state("b"), self.doc("b")), ([OWN] * 4, before, {}))
+        self.assertFalse(self.turn("b", NATURAL))
+
+    def test_a_black_and_white_strip_that_joins_a_roll_on_natural_stays_classic(self):
+        self.give("K1", every=True, to=NATURAL)
+        self.film("c", "bw")
+        self.edit("c", {})
+        rolls.move(self.scans, ["c"], self.roll)
+        self.assertEqual(self.labels("c"), ["K1"] * 4)
+
+    def test_a_film_called_black_and_white_for_a_while_keeps_every_filter(self):
+        self.edit("a", {})
+        (self.scans / "a" / rollstart.LINE).write_text(json.dumps({"own": False, "cmy": {"1": [5, 0, 0]}}))
+        self.set("a", 1, cmy=[9, 0, 0], brightness=3)
+        self.turn("a", NATURAL)
+        self.set("a", 1, cmy=[25, 0, 0], brightness=-8)
+        natural_, line = self.state("a"), self.line("a")
+        self.film("a", "bw")
+        self.measured("a")
+        self.assertEqual((self.state("a"), self.line("a")), (natural_, line))
+        self.set("a", 2, brightness=12, contrast=2.4)  # corrected as black and white
+        self.film("a", "colour")
+        self.assertEqual(self.state("a")[0], natural_[0])
+        self.assertEqual(self.state("a")[1][2:4], (12, 2.4))  # it is what Natural has now: the two films share it, as with Classic
+        self.turn("a", CLASSIC)
+        self.assertEqual((self.state("a")[0][1:4], self.state("a")[1][2:4], self.line("a")), (([9, 0, 0], 3, chain.CONTRAST), (0, chain.CONTRAST), line))
+
+    def test_the_filters_of_standard_come_back_when_roll_is_pressed_on_natural(self):
+        self.edit("a", {"1": {"cmy": [7, 0, 0]}})
+        (self.scans / "a" / rollstart.LINE).unlink()  # an old strip: a filter and no such file is Standard
+        rollstart.give(self.scans, self.now(), start("Rold", twin=False), False, "measure")
+        self.turn("a", NATURAL)
+        self.turn("a", CLASSIC)
+        self.measured("a")
+        self.assertEqual((self.cmy("a", 1), self.line("a")), ([0, 0, 0], {"own": True, "cmy": {"1": [7, 0, 0]}}))
+        self.turn("a", NATURAL)
+        self.set("a", 2, cmy=[0, 3, 0])
+        rolls._write(self.scans, self.now(), start={**start("Rold"), "twin": start("Rold")["twin"]})  # as `both` measures it
+        self.use("a")
+        self.assertEqual(self.cmy("a", 2), [0, 3, 0])
+        self.turn("a", CLASSIC)
+        self.assertEqual((self.labels("a"), self.cmy("a", 1), self.line("a")["own"]), (["", "Rold", "Rold", "Rold"], [7, 0, 0], False))
+
+    def test_an_untouched_strip_that_joins_has_the_start_in_both_develops(self):
+        self.edit("c", {})
+        self.give("K1", every=True, to=NATURAL)
+        rolls.move(self.scans, ["c"], self.roll)
+        self.assertEqual((self.labels("c"), self.doc("c")["left"]["roll"]), (["NK1"] * 4, "K1"))
+        self.turn("c", CLASSIC)
+        self.assertEqual(self.labels("c"), ["K1"] * 4)
+
+    def test_follows_knows_the_start_by_both_its_keys_and_from_either_develop(self):
+        self.edit("a", {})
+        self.assertFalse(rollstart.follows(self.scans / "a", {"start": start("K1")}))
+        self.give("K1", every=True)
+        for to in (NATURAL, CLASSIC):
+            self.turn("a", to)
+            for which in (CLASSIC, NATURAL):
+                self.assertTrue(rollstart.follows(self.scans / "a", {"start": rollstart._facing(start("K1"), which)}))
+        self.assertFalse(rollstart.follows(self.scans / "a", {"start": start("K2")}))
 
     # ---- anything, in any order ----
     def all_of(self, name):

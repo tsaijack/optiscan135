@@ -386,7 +386,8 @@ class Handler(BaseHTTPRequestHandler):
             left = rollstart.leave(scan.dir)  # the start of its roll, which opens the strip anew
             if left:
                 scan = Handler.now(scan)
-            anew = not scan.start.is_natural(scan) and scan.set_own_line(own)  # the two grey lines are Classic's
+            # the two grey lines are Classic's; what edit.json holds counts, not what is shown: the film may be called black and white for now
+            anew = rollstart.developed(scan.start.doc or rollstart.first(scan.dir)) != rollstart.NATURAL and scan.set_own_line(own)
             if anew:
                 self.recut(scan)
             anew = anew or left
