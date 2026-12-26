@@ -498,7 +498,7 @@ class Page(unittest.TestCase):
         self.assertIn("roll-start-banner", rs)
         self.assertIn("banner.hidden = !out;", rs)
         self.assertIn("#roll-start-banner", css)
-        self.assertIn('look = ["Open folder", () => reveal(p.folder), "primary"]', fin)
+        self.assertIn('look = ["Open folder", () => reveal(p.archive), "primary"]', fin)
         self.assertIn('["Move to Recycle Bin", () => step("remove", `Archiving ${p.name}`, { confirm: p.strips }, false)], look, ["Keep the scans", () => ask.close()]', fin)
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")

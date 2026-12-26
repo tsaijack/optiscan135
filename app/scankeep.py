@@ -139,6 +139,7 @@ class Copy:
         self.bad: set = set()  # files that were there and are not what they pass for
         self.mine: set = set()  # files this run wrote
         self.stamps: dict = {}  # {path: size and time} of the source files that were copied, but the loose ones
+        self.before: dict = {}  # file of the source -> its stamp when this round began
         self.known: dict = {}  # file of the source -> (its stamp, its checksum)
 
     def folder(self, k: int) -> Path:
@@ -191,6 +192,7 @@ class Copy:
         for _ in range(ROUNDS):
             wanted = self.wanted()
             before = {rel: None if isinstance(v, bytes) else stamp(v) for rel, v in wanted.items()}
+            self.before = {v: before[rel] for rel, v in wanted.items() if isinstance(v, Path)}
             try:
                 done = self._round(wanted)
                 now = self.wanted()
@@ -249,7 +251,7 @@ class Copy:
                 found = rollfolder.digest(path, self.go_on)
                 want = found if value is None else hashlib.sha256(value).hexdigest()
             if found != want:
-                if isinstance(value, Path) and stamp(value) != at:  # the source is another one by now
+                if isinstance(value, Path) and self.known[value][0] != self.before.get(value):  # the source is another one by now
                     raise Changed()
                 return None
             self.sound[path] = at, found
