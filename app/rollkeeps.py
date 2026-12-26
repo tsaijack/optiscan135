@@ -37,12 +37,23 @@ def mould(roll: dict) -> bool | None:
     return said if isinstance(said, bool) else None
 
 
-def mould_for(folder: Path) -> bool:
-    """Whether the roll of the strip in `folder` uses Repair mould. Asked with the lock of its marks held, so that no press comes between: `use_mould` writes
-    the roll first and then takes that lock."""
+def mould_for(folder: Path) -> bool | None:
+    """What was said of Repair mould for the roll of the strip in `folder`. Asked with the lock of its marks held, so that no press comes between: `use_mould`
+    writes the roll first and then takes that lock."""
     folder = Path(folder)
     with rolls._changing:
-        return any(mould(r) is True for r in rolls.listed(folder.parent) if folder.name in r["strips"])
+        return next((mould(r) for r in rolls.listed(folder.parent) if folder.name in r["strips"]), None)
+
+
+def joined(scans: Path, roll: str, names: list) -> None:
+    """Strips that came into a roll have what it keeps: the start and the develop (rollstart.joined), and Repair mould in the frames nobody set it in, of an
+    open strip now, of another as soon as it is opened (dust.Marks). Never an error."""
+    rollstart.joined(scans, roll, names)
+    for name in names:
+        there = (dust._open or {}).get((scans / name).resolve())
+        if there is not None:
+            with there.lock:
+                there.shared["latest"].follow_roll()
 
 
 def begins(scans: Path, roll: dict) -> str:

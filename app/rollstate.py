@@ -112,6 +112,7 @@ class Look(dust.Marks):
         self._infrared = super().has_infrared()
         if not known:
             self.rehome()
+            mouldwork.follow(self)  # as its opening does
 
     def _read(self) -> dict:
         try:
@@ -282,7 +283,7 @@ def _of_marks(folder: Path, scan, part: str) -> list:
     """The words of `part` that hang on the marks of the strip: "mould", "repair" or "export"."""
     files = rollfolder.there(folder) if part == "export" else None
     with _working:
-        stamp = (_stamp(folder, scan), None if files is None else [(f["path"], f["key"]) for f in files])  # before anything is read: a change meanwhile gives another
+        stamp = (_stamp(folder, scan), rollkeeps.mould_for(folder), None if files is None else [(f["path"], f["key"]) for f in files])  # before anything is read: a change meanwhile gives another
         if _kept.get((folder, part), (None,))[0] != stamp:
             m = Look(scan if scan is not None else at_rest(folder))
             try:

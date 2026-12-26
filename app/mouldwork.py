@@ -61,7 +61,7 @@ def way(m, n: int) -> list:
 
 def put(entry: dict, body: dict) -> None:
     """"mould" and "spared" of what the page sends into the record. A switch nobody touched is not written: `for_all` goes by that. "mould_set": false says
-    that the page only sends along what it had: the roll may have switched it since (`follow`)."""
+    that the page only sends along what it had: the roll may have switched it since (`follow`); true that the person set it, also back to off."""
     out = {}
     if isinstance(body.get("mould"), dict) and body.get("mould_set") is not False:
         s = body["mould"].get("strength")
@@ -70,7 +70,7 @@ def put(entry: dict, body: dict) -> None:
         out["spared"] = [{"r": round(float(s["r"]), 1), "points": [[round(float(x), 1), round(float(y), 1)] for x, y in s["points"]], **({"all": True} if s.get("all") is True else {})}
                          for s in body["spared"] if s.get("points")]
     for k, untouched in (("mould", {"on": False, "strength": 100}), ("spared", [])):
-        if k in out and (k in entry or out[k] != untouched):
+        if k in out and (k in entry or out[k] != untouched or k == "mould" and body.get("mould_set") is True):
             if k == "mould" and of_roll(entry) and "mould" in entry and entry["mould"].get("on") is out[k]["on"]:
                 out[k]["roll"] = True  # the strength alone was set
             entry[k] = out[k]
@@ -91,13 +91,15 @@ def _switch(entry: dict, state: bool) -> bool:
 
 
 def follow(m, n: int | None = None) -> bool:
-    """Frame n whose infrared was read just now, or (None) every frame that was read and has not heard of it, as when its strip joined the roll: Repair mould is
-    switched on when the roll uses it (rollkeeps.py) and nobody set it in the frame. With m.lock held; it saves nothing. Whether anything changed."""
+    """Frame n whose infrared was read just now, or (None) every frame that was read and has not heard of it, as when its strip joined the roll: Repair mould as
+    the person said it for the whole roll (rollkeeps.py), where nobody set it in the frame; as it is when nothing was said. With m.lock held; it saves nothing.
+    Whether anything changed."""
     import rollkeeps
     entries = [m.data["frames"].get(str(k)) for k in ([n] if n else range(1, m.count + 1)) if n or m.infrared_read(k)]
-    if not any(isinstance(e, dict) and of_roll(e) and not (e.get("mould") or {}).get("on") for e in entries) or not able(m) or not rollkeeps.mould_for(m.dir):
+    entries = [e for e in entries if isinstance(e, dict) and of_roll(e)]
+    if not entries or not able(m) or (state := rollkeeps.mould_for(m.dir)) is None:
         return False
-    return any([_switch(e, True) for e in entries if isinstance(e, dict)])
+    return any([_switch(e, state) for e in entries if state or "mould" in e])
 
 
 # ---- what is found in a frame ----

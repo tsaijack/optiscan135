@@ -139,7 +139,12 @@ def move(scans: Path, names: list, roll=None, before=None) -> None:
                 _write(scans, r, strips=after[r["id"]])
         came = [n for n in names if to is not None and n not in to["strips"]]
     if came:
-        rollstart.joined(scans, to["id"], came)
+        _joined(scans, to["id"], came)
+
+
+def _joined(scans: Path, roll: str, names: list) -> None:
+    import rollkeeps
+    rollkeeps.joined(scans, roll, names)
 
 
 def order(scans: Path, roll, before=None) -> None:
@@ -197,7 +202,7 @@ def join(scans: Path, name: str) -> str | None:
         if into is None:
             return None
         _write(scans, into, strips=[*into["strips"], name])
-    rollstart.joined(scans, into["id"], [name])
+    _joined(scans, into["id"], [name])
     return into["id"]
 
 
