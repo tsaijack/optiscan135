@@ -893,7 +893,7 @@ def about(scans: Path, roll: dict) -> dict:
     folders = _folders(scans, roll)
     for folder in folders:
         scan = opened(folder)
-        doc, edits = (scan.start.doc, scan.edits) if scan is not None else (read(folder), _edits(folder))
+        doc, edits = (scan.start.doc, scan.edits) if scan is not None else (read(folder) or first(folder), _edits(folder))
         mine = [n for n in edits if corrected(edits[n])]
         strips_[folder.name] = {"on": label({**doc, "stay": {}}, 0), "corrected": len(mine), "other": sorted(int(n) for n in mine if start and label(doc, n) not in keys),
                                 "develop": develops(doc, label({**doc, "stay": {}}, 0)), "apart": sorted(int(n) for n in doc.get("stay") or {} if develops(doc, label(doc, n)) != develops(doc, label({**doc, "stay": {}}, 0)))}
