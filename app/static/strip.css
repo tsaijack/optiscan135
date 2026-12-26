@@ -60,3 +60,11 @@ body.roll-works :is(#stop-row, #ir-stop-row) { display: none; }
 #roll-start-banner { display: none; }
 #app.tab-edit #roll-start-banner:not([hidden]) { display: flex; grid-column: 3; grid-row: 1; align-self: end; z-index: 5; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 10px; border-left: 3px solid var(--accent); background: var(--panel); color: var(--text-hi); font-size: 12px; }
 #roll-start-banner button { flex: none; padding: 2px 10px; font-size: 11px; }
+/* What the scanner does, in the same line: a dot, yellow while it works and green when a strip is done (nextstrip.js) */
+#strip-line:is(.run, .done, .bad)::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+#strip-line.done::before { background: #4cd964; }
+#strip-line.bad::before { background: #ff6b5e; }
+#next-strip { align-items: center; justify-content: space-between; }
+#next-strip[hidden], #next-strip button[hidden] { display: none; }
+#next-strip span { flex: 1; }
+#next-strip button { flex: none; }

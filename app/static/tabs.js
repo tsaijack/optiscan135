@@ -55,12 +55,14 @@ function show(tab) {
 }
 
 // The strip chosen on the Rolls page (rolls.js) is opened before a window that works on it is shown; the last window asked for is.
-// Then the window may bring a strip of its own: Scan the one in the scanner, and from there back the one being edited (strip.js).
+// Then the window may bring a strip of its own, in place: Scan the one in the scanner, and from there back the one being edited (strip.js).
 let asked = 0;
 async function go(tab) {
   const mine = ++asked;
   await window.optiscanEnter?.(tab);
-  if (mine === asked && !optiscanStrip.turn(tab, now)) show(tab);
+  if (mine !== asked || !(await optiscanStrip.turn(tab, now)) || mine !== asked) return;
+  show(tab);
+  if (tab === "scan") optiscanStrip.come();
 }
 for (const b of tabs.querySelectorAll("button")) b.onclick = () => go(b.dataset.tab);
 // A double click on a frame of the cut table opens it in the Edit window.

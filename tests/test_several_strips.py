@@ -477,28 +477,37 @@ class Page(unittest.TestCase):
             self.assertEqual(("optiscan-strip-ready" in got["kept"], json.loads(got["kept"]["optiscan-strip-seen"])), (told, NEW), seen)
 
     def test_the_windows_bring_their_strip(self):
-        opened = [["POST", "/api/open", 200, self.A]]
-        # from the preview of the next strip to Edit: the strip being edited; the preview is kept for the way back
-        got = self.run_page('said.push(optiscanStrip.turn("edit", "scan"));', {"": self.P, "-edit": self.A, "optiscan-tab": "scan"}, opened)
-        self.assertEqual((got["said"], got["reloads"], got["kept"]["optiscan-tab"]), ([True], 1, "edit"))
-        self.assertEqual([json.loads(got["kept"][k])["id"] for k in ("optiscan-strip", "optiscan-strip-scanner")], [OLD, "p"])
-        # and back; a scan made meanwhile comes first
+        """In place: the page is not loaded anew, and the frame that was looked at is the one shown again."""
+        ids = lambda got, *keys: [(json.loads(got["kept"].get(f"optiscan-strip{k}", "null")) or {}).get("id") for k in keys]  # noqa: E731
+        # from the preview of the next strip to Edit: the strip being edited, where it was left; the preview is kept for the way back
+        for place, frame in (({"id": OLD, "frame": 5}, 5), ({"id": "other", "frame": 5}, 1)):
+            got = self.run_page(self.LISTEN + 'said.push(await optiscanStrip.turn("edit", "scan"), told.at(-1));', {"": self.P, "-edit": self.A, "-place": place, "optiscan-tab": "scan"}, [["POST", "/api/open", 200, self.A]])
+            self.assertEqual((got["said"], got["reloads"], ids(got, "", "-scanner")), ([True, ["optiscan:opened", {"frame": frame}]], 0, [OLD, "p"]))
+        # and back; a scan made meanwhile comes first, and is not one of those made before
         for ready, to in ((None, "p"), (self.B, NEW)):
-            got = self.run_page('said.push(optiscanStrip.turn("scan", "edit"));', {"": self.A, "-edit": self.A, "-scanner": self.P, **({"-ready": ready} if ready else {}), "optiscan-tab": "edit"},
-                                [["POST", "/api/open", 200, ready or self.P]])
-            self.assertEqual((got["said"], got["calls"][0][2]), ([True], json.dumps({"name": to}, separators=(",", ":"))))
+            got = self.run_page(self.LISTEN + 'said.push(await optiscanStrip.turn("scan", "edit")); sessionStorage.setItem("optiscan-tab", "scan"); await optiscanStrip.come(); said.push(told.at(-1)[0]);',
+                                {"": self.A, "-edit": self.A, "-scanner": self.P, **({"-ready": ready} if ready else {}), "optiscan-tab": "edit"}, [["POST", "/api/open", 200, ready or self.P]])
+            self.assertEqual((got["said"], got["calls"][0][2], got["reloads"]), ([True, "optiscan:strip"], json.dumps({"name": to}, separators=(",", ":")), 0))
+            self.assertEqual((ids(got, "", "-edit", "-ready"), json.loads(got["kept"]["optiscan-strip-place"])), ([to, OLD, None], {"id": OLD, "frame": 4}))
+        # a scan shown there before comes back only while its strip is in the scanner
+        for inside, now in (("true", NEW), ("false", OLD)):
+            got = self.run_page(self.LISTEN + f'optiscanStrip.scanner = {{ inside: () => {inside}, says: () => null }}; await optiscanStrip.come();', {"": self.A, "-scanner": self.B, "optiscan-tab": "scan"}, [["POST", "/api/open", 200, self.B]])
+            self.assertEqual(ids(got, "")[0], now)
         # a strip just scanned is edited, not the one before it; with one strip nothing changes
         for mine, edit in ((self.B, self.A), (self.P, None), (self.A, self.A)):
-            got = self.run_page('said.push(optiscanStrip.turn("edit", "scan"));', {"": mine, **({"-edit": edit} if edit else {}), "optiscan-tab": "scan"})
-            self.assertEqual((got["said"], got["calls"]), ([False], []))
+            got = self.run_page('said.push(await optiscanStrip.turn("edit", "scan"));', {"": mine, **({"-edit": edit} if edit else {}), "optiscan-tab": "scan"})
+            self.assertEqual((got["said"], got["calls"]), ([True], []))
+        # after New strip nothing is open: the page is loaded anew with the strip
+        got = self.run_page('said.push(await optiscanStrip.turn("edit", "scan"));', {"": {"id": "-"}, "-edit": self.A, "optiscan-tab": "scan"}, [["POST", "/api/open", 200, self.A]])
+        self.assertEqual((got["said"], got["reloads"], ids(got, "")), ([False], 1, [OLD]))
 
     def test_new_strip_keeps_the_strip_just_scanned_for_editing(self):
         got = self.run_page('await fetch("/api/scanner/new-strip", { method: "POST", body: "{}" });', {"": self.A, "optiscan-tab": "scan"})
         self.assertEqual((json.loads(got["kept"]["optiscan-strip"])["id"], json.loads(got["kept"]["optiscan-strip-edit"])["id"]), ("-", OLD))
 
     def test_another_strip_is_not_opened_over_a_change_that_was_not_saved(self):
-        got = self.run_page('globalThis.optiscanSave = async () => false; optiscanStrip.turn("scan", "edit");', {"": self.A, "-ready": self.B, "optiscan-tab": "edit"})
-        self.assertEqual((got["calls"], got["reloads"]), ([], 0))
+        got = self.run_page(self.LISTEN + 'globalThis.optiscanSave = async () => false; await optiscanStrip.come(); said.push(optiscanStrip.id);', {"": self.A, "-ready": self.B, "optiscan-tab": "scan"})
+        self.assertEqual((got["calls"], got["reloads"], got["said"]), ([], 0, [OLD]))
 
 
     def test_another_strip_comes_in_place_only_after_everything_is_saved(self):
