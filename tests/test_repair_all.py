@@ -127,11 +127,11 @@ class All(Bed):
     def test_without_the_model_it_is_said_once_and_nothing_is_developed(self):
         self.marks.put(1, MARKS)
         self.marks.fill = None
-        self.lama.side_effect = dust.NotRepaired("no model at all")
+        self.lama.side_effect = dust.NotRepaired(r"no model at all, C:\some where\local\lama.onnx (of huggingface.co/Carve/LaMa)")
         with mock.patch("traceback.print_exc"):
             self.marks.start_all()
             job = self.ended()
-        self.assertIn("no model at all", job["error"])
+        self.assertEqual(job["error"], "no model at all, lama.onnx (of huggingface.co/Carve/LaMa)")  # as the line of state has it
         self.assertFalse((self.marks.out / "frame-1.npy").exists())
 
     def test_one_job_at_a_time(self):

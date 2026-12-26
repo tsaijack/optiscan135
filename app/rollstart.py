@@ -730,7 +730,8 @@ def joined(scans: Path, roll_id: str, names: list, again: dict | None = None) ->
     """Strips that came into a roll take its start, but for frames corrected already, and one that nobody worked on yet takes the develop said for the whole
     roll (rollkeeps.develop). Of a roll for which nothing was said a strip keeps the one it has: a new scan the one all of them begin with, an older one goes to
     Natural only when the start of the roll is of that. Never an error: the strip is in the roll, and both can be chosen in Edit. One that is repaired or
-    exported just now follows when that has ended (`again`: {strip: what it was then}), unless its start or develop was changed by hand meanwhile."""
+    exported just now follows when that has ended (`again`: {strip: what it was then}), unless its start or develop was changed by hand meanwhile. The roll
+    has such strips in its file till then ("late", as in `again`), so that they follow after the program was closed too (`late`)."""
     import rollkeeps
     import rolls
     try:
@@ -763,6 +764,10 @@ def joined(scans: Path, roll_id: str, names: list, again: dict | None = None) ->
                         continue
                     colour = _takes(folder, turn=True)
                     _change(folder, lambda doc, edits: comes(doc, edits, colour))
+            waiting = roll["late"] if isinstance(roll.get("late"), dict) else {}
+            still = {**{n: of for n, of in waiting.items() if n in roll["strips"] and n not in names}, **later}
+            if still != waiting:
+                rolls.note(scans, roll_id, late=still)
         until = again["until"] if again is not None else time.time() + FOR
         if later and time.time() < until:
             timer = threading.Timer(WAITS, joined, (scans, roll_id, list(later), {"of": later, "until": until}))
@@ -770,6 +775,14 @@ def joined(scans: Path, roll_id: str, names: list, again: dict | None = None) ->
             timer.start()
     except Exception as e:
         print(f"{', '.join(names)}: does not follow its roll: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+
+
+def late(scans: Path) -> None:
+    """When the program begins: the strips that joined a roll while they were at work, and it was closed before they could follow."""
+    import rolls
+    for roll in rolls.listed(scans):
+        if isinstance(roll.get("late"), dict) and roll["late"]:
+            joined(scans, roll["id"], list(roll["late"]), {"of": roll["late"], "until": time.time() + FOR})
 
 
 # ---- measuring ----

@@ -159,9 +159,13 @@ class Misfit(NotRepaired):
 
 
 def reason(e: Exception) -> str:
-    """Why something failed, for the page: of a file that is named with its whole path the name alone. Local addition."""
+    """Why something failed, for the page: of a file that is named with its whole path the name alone, and a web address whole. Local addition."""
     said = f"{e.strerror}: {e.filename}" if isinstance(e, OSError) and e.strerror and e.filename else str(e) or type(e).__name__
-    return re.sub(r"""(?<![\w.])(?:[A-Za-z]:[\\/]+|\\\\|/)(?:[^\\/:*?"'<>|\r\n]+[\\/]+)+""", "", said)
+    return PATH.sub("", said)
+
+
+# The folders of a path. A bracket that opens in the name of a folder closes in it, as in "Program Files (x86)": what stands in brackets after a path is no part of it.
+PATH = re.compile(r"""(?:(?<![\w.])(?:[A-Za-z]:[\\/]+|\\\\)|(?<![\w.:/])/)(?:(?:[^\\/:*?"'<>|\r\n()]|\([^\\/:*?"'<>|\r\n()]*\))+[\\/]+)+""")
 
 
 class Stopped(Exception):
@@ -1696,7 +1700,7 @@ class Marks:
             self.job["stopped"] = True
         except Exception as e:  # shown by the page
             traceback.print_exc()
-            self.job["error"] = f"{type(e).__name__}: {e}"
+            self.job["error"] = reason(e) if isinstance(e, (NotRepaired, OSError)) else f"{type(e).__name__}: {reason(e)}"
         with self.lock:  # both at once: a strip that joins a roll sees that it is at work, or finds it ended
             if mouldwork.at_work(self):
                 self.shared["latest"].follow_roll(ended=True)
