@@ -178,6 +178,9 @@ class Develop(switch.Files):
         self.whole(CLASSIC)
         rolls.note(self.scans, self.roll, mould=True)
         self.assertEqual(says(), "They start with: Classic · roll colours · Repair mould")
+        jsonfile.change(self.scans / scanner.PREFS_FILE, infrared=False)  # nothing to find the threads in
+        self.assertEqual(says(), "They start with: Classic · roll colours")
+        jsonfile.change(self.scans / scanner.PREFS_FILE, infrared=True)
         rolls.note(self.scans, self.roll, start=switch.start("K2", twin=False), mould=False, develop=NATURAL)
         self.assertEqual(says(), "They start with: Natural")  # the start is of Classic alone: a new strip does not have it
         for film, said in (("bw", "They start with: roll colours"), ("positive", "")):
@@ -185,7 +188,8 @@ class Develop(switch.Files):
             self.assertEqual(says(), said)
 
     def test_the_page_asks_again_when_the_film_or_the_mould_of_the_roll_was_chosen(self):
-        text = {n: (state.STATIC / n).read_text(encoding="utf-8") for n in ("main.js", "mould.js", "rolls.js")}
+        text = {n: (state.STATIC / n).read_text(encoding="utf-8") for n in ("main.js", "mould.js", "rolls.js", "settings.js")}
+        self.assertIn('setPref("infrared", on).then(() => window.dispatchEvent(new Event("optiscan:rolls")))', text["settings.js"])
         self.assertIn('setPref("film", film).then(() => window.dispatchEvent(new Event("optiscan:rolls")))', text["main.js"])
         self.assertIn("parent.dispatchEvent(new Event('optiscan:rolls'))", text["mould.js"])
         self.assertIn('window.addEventListener("optiscan:rolls", () => load());', text["rolls.js"])

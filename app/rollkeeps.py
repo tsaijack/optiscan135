@@ -62,7 +62,8 @@ def begins(scans: Path, roll: dict) -> str:
     to = rollstart.CLASSIC if film == "bw" else develop(roll) or rollstart.NEW_DEVELOP
     start = roll.get("start")
     of_roll = isinstance(start, dict) and start.get("key") and rollstart._fits(rollstart._facing(start, to), to)
-    parts = [*([to.capitalize()] if film != "bw" else []), *(["roll colours"] if of_roll else []), *(["Repair mould"] if mould(roll) and film != "bw" else [])]
+    threads = mould(roll) and film != "bw" and scanner.infrared_choice(scans)["capture"]  # they are found in the infrared
+    parts = [*([to.capitalize()] if film != "bw" else []), *(["roll colours"] if of_roll else []), *(["Repair mould"] if threads else [])]
     return f"They start with: {' · '.join(parts)}" if parts else ""
 
 
