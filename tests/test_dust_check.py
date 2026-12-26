@@ -188,6 +188,19 @@ class Repaired(unittest.TestCase):
         self.assertEqual(got, ["Repair 1 frame", "Repair 3 frames", "This strip only (2)", [{"what": "repair", "strips": ["A"]}]])
 
 
+class Reason(unittest.TestCase):
+    """Why a repair failed, as the page says it in its narrow panel."""
+
+    def test_of_a_path_the_name_of_the_file_is_enough(self):
+        for e, said in ((OSError(13, "Permission denied", r"C:\Users\some one\scans\20260101-101010\infrared.raw"), "Permission denied: infrared.raw"),
+                        (FileNotFoundError(2, "No such file or directory", "/home/x/scans/a/pass.raw"), "No such file or directory: pass.raw"),
+                        (ValueError(r"cannot read C:\scans\a b\pass.raw: too short"), "cannot read pass.raw: too short"),
+                        (ValueError(r"\\server\share\scans\pass.raw is gone"), "pass.raw is gone"),
+                        (ValueError("dust and/or scratches at 1/2 of 3.5 px"), "dust and/or scratches at 1/2 of 3.5 px"),
+                        (dust.NotRepaired("the frame was cut anew"), "the frame was cut anew"), (KeyError(), "KeyError")):
+            self.assertEqual(dust.reason(e), said)
+
+
 class ToRepair(bed.Bed):
     """The number on the button is of the frames "Repair all" then repairs."""
 

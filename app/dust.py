@@ -106,6 +106,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import sys
 import tempfile
@@ -155,6 +156,12 @@ class NotRepaired(Exception):
 
 class Misfit(NotRepaired):
     """The marks were made on another cut of the frame."""
+
+
+def reason(e: Exception) -> str:
+    """Why something failed, for the page: of a file that is named with its whole path the name alone. Local addition."""
+    said = f"{e.strerror}: {e.filename}" if isinstance(e, OSError) and e.strerror and e.filename else str(e) or type(e).__name__
+    return re.sub(r"""(?<![\w.])(?:[A-Za-z]:[\\/]+|\\\\|/)(?:[^\\/:*?"'<>|\r\n]+[\\/]+)+""", "", said)
 
 
 class Stopped(Exception):
@@ -1904,7 +1911,7 @@ class Marks:
             of = {str(n): self.patch_key(n, self.settings(n))[1] for n in numbers if self.marked(n)}
             with self.lock:
                 for n in of:
-                    self.data["frames"][n]["repair_failed"] = {"why": str(e) or type(e).__name__, "of": of[n]}
+                    self.data["frames"][n]["repair_failed"] = {"why": reason(e), "of": of[n]}
                 if of:
                     self.save()
 
@@ -1979,7 +1986,7 @@ class Marks:
             except Exception as e:
                 import traceback
                 traceback.print_exc()
-                add("failed", {"frame": n, "why": str(e) or type(e).__name__})
+                add("failed", {"frame": n, "why": reason(e)})
 
     def repair_all(self) -> None:
         """The "Repair all" of the page: `repair` for every frame in its order, but those that are repaired as they are
@@ -2029,7 +2036,7 @@ class Marks:
             except Exception as e:
                 import traceback
                 traceback.print_exc()
-                add("failed", {"frame": n, "why": str(e) or type(e).__name__})
+                add("failed", {"frame": n, "why": reason(e)})
 
 
 _open: dict | None = None  # the folder of a scan -> the Marks of the scan the editor made of it last
