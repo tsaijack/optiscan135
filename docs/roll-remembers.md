@@ -28,7 +28,7 @@ A strip scanned after the roll was set up came with the settings of a new scan, 
   Till then the file of the roll has it under `"late"`, with what its `roll-start.json` was, and the next start of the program looks there first (`rollstart.late`): so it follows after the program was closed too.
 - Black and white and slides have no Natural and no Repair mould. A film that is called colour only after it joined does not go to the develop of the roll by itself.
 - A strip that joins while its frames are read or repaired: the frames read from then on have Repair mould as the new roll, the others follow when the work has ended, and those that were repaired the
-  other way are said to be repaired again.
+  other way are said to be repaired again. All of them the old way till the end would be no gain: then every one would have to be repaired again. The page takes the switch anew when the work has ended.
 - `Use for whole roll` and `Turn off whole roll` cannot be pressed while frames of the roll are read or repaired, and the program refuses it too (409): one half would be done one way and one half the other.
   Nor does a reading or repair begin while they are at work (`mouldwork.pressing`).
 - Order of the locks: written at `rolls._changing`, the last of them. A press writes the roll first and then takes the marks of each strip; a reading asks the roll with its marks held. So none of the two

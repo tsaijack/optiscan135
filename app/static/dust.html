@@ -572,6 +572,8 @@ async function follow(check) { if (following) return; following = true;
       draw(); if (!job.running) break; }
     await wait(400); }
   clearInterval(clock); following = false; const end = job, n = end.frame;  // another may be started while this one is shown
+  if (end.batch) await told();
+  if (end.batch || end.what == 'repair') await mould.anew();  // the strip may have come into a roll meanwhile: what waited for the end has followed it now
   if (end.what == 'read' && !end.batch) { await told(); if (end.error) note = 'The infrared picture could not be read: ' + end.error; else if (frame == n) await showRead().catch(() => {}); }
   if (end.what == 'mould') { await told(); if (!end.error && !end.stopped && frame == n) mould.find(); draw(); return; }
   if (end.what != 'repair') { draw(); return; }

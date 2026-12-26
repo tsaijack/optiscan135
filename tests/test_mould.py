@@ -678,6 +678,16 @@ class Page(unittest.TestCase):
         self.assertEqual(got, [of_roll, by_hand, by_hand, of_roll])
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_a_strip_that_came_into_a_roll_while_it_was_repaired_shows_the_switch_as_it_has_followed(self):
+        import test_dust_check as page
+        batch = "{ at: 1, of: 1, read: [], repaired: [4], already: [], unmarked: [], failed: [] }"
+        got = page.Repaired().run_page("""await rest_(900); by('bar').children = by('ir-bar').children = [node()]; job = end_ = { running: true, what: 'repair', frame: 4, batch: BATCH };
+          follow(false); await rest_(500); told_.push(mould.on()); kept_ = { on: true, strength: 100, by: 'roll' };
+          const asked = calls_.length; end_ = { ...end_, running: false }; await rest_(900); told_.push(mould.on(), calls_.slice(asked).some(u => u.endsWith('info')));""".replace("BATCH", batch),
+                                       self.ONE.replace("&& !ready_) return say(end_)", "&& (!ready_ || end_.batch)) return say(end_)"))
+        self.assertEqual(got, [False, True, True])  # and what is left to repair is asked for anew
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
     def test_the_two_buttons_for_all_cannot_be_pressed_while_frames_are_read_or_repaired(self):
         import test_dust_check as page
         got = page.Repaired().run_page("""await rest_(900); const both = () => ['mould-all', 'mould-off-all'].map(id => [$(id).disabled, $(id).title.startsWith('Not while frames are')]);
