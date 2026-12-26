@@ -365,7 +365,7 @@ async function loadPlan(same = false) {
   try { got = (await get("/api/scanner/plan")).data; film = (await get("/api/scanner")).data.film; } catch (e) { got = null; }
   if (same && plan && JSON.stringify(got) === JSON.stringify(plan)) return;
   plan = got;
-  if (!plan || plan.error || !plan.frames?.length) { plan = null; emptyTable(); return; }
+  if (!plan || plan.error || !plan.frames?.length) { plan = null; emptyTable(); paintButtons(); return; }
   const list = $("sc-frame-list"), by135 = plan.not_measured?.length ? ". Worked out with a 135's numbers: the sensor of this model was not measured" : "";
   list.replaceChildren();
   // a table: a row per frame, a column per choice, and a button that scans that frame alone

@@ -6,19 +6,19 @@ import { press } from "./scanner.js";
 
 const $ = (id) => document.getElementById(id);
 const make = (tag, props, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
-let snap = null, at_ = {};  // at_: the frame of the pass under way, told by some of its stages only
+let snap = null;
 
 // ---------- Scan: a new strip, or the same again ----------
 const says = make("span", { className: "note" }), other = make("button", {}), box = make("div", { className: "row", hidden: true }, says, other);
 box.id = "next-strip";
 box.setAttribute("role", "status");
-$("sc-eject").parentElement.after(box);
+$("sc-where").after(box);  // beside Preview, in the place of the line about the last pass
 other.onclick = () => press("same-strip", { same: snap.next_strip !== "same" });
 function choice() {
   const s = snap, same = s.next_strip === "same", shown = window.debug?.state.scan;
   // without a choice (the program was started anew) it is said all the same while a scan is shown: the next one does not add to it
   box.hidden = !(s.may_be_same || (s.next_strip === "new" && shown && shown.id === optiscanStrip.id && !shown.preview));
-  const text = same ? "Preview goes on with the same strip." : "Preview starts a new strip.", word = same ? "It is a new strip" : "Same strip again";
+  const text = same ? "Next: the same strip" : "Next: a new strip", word = same ? "It is a new strip" : "Same strip again";
   if (says.textContent !== text) says.textContent = text;
   if (other.textContent !== word) {
     other.textContent = word;
@@ -35,10 +35,11 @@ function line(tab, ready) {
   if (!s || s.by_hand || !(s.connected || s.busy)) return null;
   const name = there ? "" : "Scan", goesOn = s.next_strip === "new" ? null : s.strip, in_ = (of) => window.optiscanInRoll?.(null, of);
   if (s.busy === "scan") {
-    const at = in_(goesOn), n = s.pass?.frames_total, index = s.activity?.frame_index;
-    if (index || at_.pass !== s.pass?.id) at_ = { pass: s.pass?.id, k: index || 1 };
+    const at = in_(goesOn), n = s.pass?.frames_total;
     if (there && !at) return null;
-    const does = s.activity?.stage === "joining" ? "putting the frames together" : !n || s.pass?.dpi === 300 ? "preview" : `frame ${at_.k} of ${n}`;
+    // how far it is, by the lines read: after a preview the last frame of the strip is scanned first, and its number would count down
+    const k = n && Math.min(n, 1 + Math.floor((n * (s.pass.got || 0)) / (s.pass.total || Infinity)));
+    const does = s.activity?.stage === "joining" ? "putting the frames together" : !n || s.pass?.dpi === 300 ? "preview" : `frame ${k} of ${n}`;
     return { text: `Scanner: ${at ? `strip ${at.number}, ` : ""}${does}`, name, state: "run" };
   }
   const made = s.last_scan && lastPart(s.last_scan), preview = s.pass?.dpi === 300, at = made && !preview && window.optiscanInRoll?.(made);

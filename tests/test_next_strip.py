@@ -297,7 +297,38 @@ class Between(Strips):
         self.assertEqual(has(), [first, again])
 
 
-class Asked(several.Several):
+class Asked(several.Jobs):
+    test_a_repair_goes_on_in_its_own_strip_while_the_next_is_scanned = test_a_strip_opened_again_is_the_one_its_repair_and_export_run_on = None  # not again
+
+    def test_the_strip_being_edited_and_its_repair_know_nothing_of_it(self):
+        """Eject, and the preview that begins another strip, while a frame of the one before is being repaired and another is corrected."""
+        self.slow()
+        self.mark(several.OLD)
+        for step, body in (("connect", None), ("start", None), ("load", None), ("scan", PREVIEW)):
+            self.scanner_does(step, body)
+        with self.station._lock:  # OLD is the strip in the scanner, scanned from a preview
+            self.station._strip_root = several.OLD
+        strip = self.ask("GET", f"/api/scan?scan={several.OLD}")[1]
+        self.assertEqual(self.ask("POST", f"/api/dust/repair?scan={several.OLD}")[0], 200)
+        self.assertTrue(self.began.wait(30))
+        self.scanner_does("eject")
+        self.assertEqual(self.ask("GET", "/api/scanner")[1]["next_strip"], "new")
+        self.assertEqual(self.ask("PUT", f"/api/frame/2/settings?scan={several.OLD}", several.SETTINGS)[0], 200)
+        self.until(lambda: self.ask("GET", "/api/scanner")[1], lambda s: s["holder"] and not s["busy"])  # pushed in, loaded by itself
+        self.scanner_does("scan", PREVIEW)
+        self.assertIsNone(self.ask("GET", "/api/scanner")[1]["strip"])
+        self.assertTrue(self.job(several.OLD)["running"])
+        self.assertEqual(self.ask("GET", f"/api/scan?scan={several.OLD}")[1]["frames"], strip["frames"])
+        self.go.set()
+        self.until(lambda: self.job(several.OLD), lambda j: not j["running"])
+        self.assertEqual((self.job(several.OLD)["error"], self.job(several.OLD)["batch"]["repaired"]), (None, [1]))
+        self.assertEqual(self.kept(several.OLD)["frames"]["2"]["brightness"], 0.25)
+        self.shown()
+
+    def shown(self):
+        """The preview made ready behind the scanner is opened, so that nothing reads it when the folder goes."""
+        self.open_strip(Path(self.ask("GET", "/api/scanner")[1]["last_scan"]).name)
+
     def test_the_page_says_it_and_every_page_is_told(self):
         for step, body in (("connect", None), ("start", None), ("load", None), ("scan", PREVIEW)):
             self.scanner_does(step, body)
@@ -308,13 +339,14 @@ class Asked(several.Several):
         self.assertEqual(self.ask("GET", "/api/scanner")[1]["next_strip"], "same")
         self.assertEqual(self.ask("POST", "/api/scanner/same-strip", {"same": False})[1]["next_strip"], "new")
         self.assertEqual(self.ask("GET", f"/api/scan?scan={several.OLD}")[0], 200)  # the strip being edited is open as before
+        self.shown()
 
 
 LINE = """
 const listeners = {}, posts = [];
 class El { constructor(t) { Object.assign(this, { t, kids: [], hidden: false, textContent: "", disabled: false }); } append(...k) { this.kids.push(...k); } setAttribute() {} after(e) { globalThis.box = e; } }
-const eject = new El("button"); eject.parentElement = new El("div");
-globalThis.document = { getElementById: () => eject, createElement: (t) => new El(t) };
+const where = new El("div");
+globalThis.document = { getElementById: () => where, createElement: (t) => new El(t) };
 globalThis.window = globalThis;
 globalThis.Event = class { constructor(t) { this.type = t; } };
 globalThis.addEventListener = (n, f) => (listeners[n] ||= []).push(f);
@@ -347,7 +379,7 @@ class Words(unittest.TestCase):
             tell({}); at(); tell({ next_strip: "new", may_be_same: true }); at(); box.kids[1].onclick();
             tell({ next_strip: "same", may_be_same: true }); at(); box.kids[1].onclick(); tell({ next_strip: "same", may_be_same: true, busy: "scan" }); at();
             globalThis.debug = { state: { scan: { id: "s1", preview: false } } }; tell({ next_strip: "new" }); at(); debug.state.scan.preview = true; tell({ next_strip: "new" }); at(); said.push(posts);""")
-        new, same = "Preview starts a new strip.", "Preview goes on with the same strip."
+        new, same = "Next: a new strip", "Next: the same strip"
         self.assertTrue(said[0][0])
         self.assertEqual(said[1:5], [[False, new, "Same strip again", False], [False, same, "It is a new strip", False], [False, same, "It is a new strip", True], [False, new, None, False]])
         self.assertTrue(said[5][0])
@@ -356,8 +388,8 @@ class Words(unittest.TestCase):
     def test_what_the_scanner_does(self):
         said = self.run_line("""const pass = { id: 7, dpi: 3600, frames_total: 6, frame: 5 }, go = (s, tab) => { tell(s); said.push(line(tab)); };
             go({ busy: "scan", strip: "p1", next_strip: "new", may_be_same: true, pass: { id: 6, dpi: 300 } });
-            go({ busy: "scan", strip: null, pass, activity: { stage: "pass", frame_index: 4, frames_total: 6 } });
-            go({ busy: "scan", strip: null, pass, activity: { stage: "moving" } });
+            go({ busy: "scan", strip: null, pass, activity: { stage: "pass", frame_index: 6, frames_total: 6 } });
+            go({ busy: "scan", strip: null, pass: { ...pass, got: 350, total: 600 }, activity: { stage: "moving" } });
             go({ busy: "scan", strip: "p2", pass, activity: { stage: "joining" } });
             go({ strip: "p2", last_scan: "C:\\\\x\\\\s2", pass }); go({ strip: "p2", last_scan: "/x/s2", pass }, "scan");
             shown = false; go({ strip: "p2", last_scan: "/x/s2", pass }); shown = true;
@@ -367,7 +399,7 @@ class Words(unittest.TestCase):
             go({ error: { text: "Scanner not found." }, strip: "p2", last_scan: "/x/s2", pass });
             go({ by_hand: true }); go({ connected: false });
             roll = null; go({ strip: "p2", last_scan: "/x/s2", pass }); go({ busy: "scan", pass }, "scan"); go({ busy: "scan", pass: { ...pass, id: 8 } });""")
-        self.assertEqual(said, [["Scanner: strip 3, preview", "Scan"], ["Scanner: strip 3, frame 4 of 6", "Scan"], ["Scanner: strip 3, frame 4 of 6", "Scan"],
+        self.assertEqual(said, [["Scanner: strip 3, preview", "Scan"], ["Scanner: strip 3, frame 1 of 6", "Scan"], ["Scanner: strip 3, frame 4 of 6", "Scan"],
                                 ["Scanner: strip 2, putting the frames together", "Scan"], ["Strip 2 is in the roll. Next: Eject", "Scan"], ["Strip 2 is in the roll. Next: Eject", ""],
                                 ["Strip 2 is in R. Next: Eject", "Scan"], ["Scanner: holder out", "Scan"], ["Scanner: holder in. Next: Preview", "Scan"],
                                 ["The preview of strip 3 is ready. Next: Scan", "Choose frames"], ["Scanner: Scanner not found.", "Scan"], None, None,

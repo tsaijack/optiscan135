@@ -78,7 +78,7 @@ function shows(name) {
   if (r) chosen.of[r.id] = open;
   // the next strip of the roll is on its way through the scanner: the roll stays chosen, and is worked on meanwhile
   if (!(rollNow() && (chosen.held || !open || rows.get(open)?.preview)) && (!r || chosen.roll !== r.id)) {
-    Object.assign(chosen, { strip: open, roll: null, held: !!chosen.held && !chosen.roll && chosen.strip === open });
+    Object.assign(chosen, { strip: open, roll: null, held: !!chosen.held && !chosen.roll && chosen.strip === open });  // chosen by hand, and opened now
   }
   keep();
   follow();

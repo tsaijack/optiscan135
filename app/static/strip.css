@@ -64,7 +64,8 @@ body.roll-works :is(#stop-row, #ir-stop-row) { display: none; }
 #strip-line:is(.run, .done, .bad)::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 #strip-line.done::before { background: #4cd964; }
 #strip-line.bad::before { background: #ff6b5e; }
-#next-strip { align-items: center; justify-content: space-between; }
+#next-strip { align-items: center; margin: 4px 0 0; }
+#sc-where:has(+ #next-strip:not([hidden])) { display: none; }
 #next-strip[hidden], #next-strip button[hidden] { display: none; }
-#next-strip span { flex: 1; }
-#next-strip button { flex: none; }
+#next-strip span { flex: 1; color: var(--text-hi); }
+#next-strip button { flex: none; padding: 2px 10px; font-size: 11px; }
