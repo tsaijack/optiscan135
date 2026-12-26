@@ -656,6 +656,28 @@ class Page(unittest.TestCase):
         self.assertIn("as it was before", got[5])
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_what_was_done_while_a_search_ran_that_was_stopped_does_not_switch_it_on_again(self):
+        import test_dust_check as page
+        does = """await rest_(900); ready_ = false; end_ = { running: true, what: 'mould' }; $('mould-on').onclick(); await rest_(500);
+          told_.push(mould.on()); await strong_(130); change(marks.concat([mark_])); await rest_(80); END await rest_(700); told_.push(says_().at(-1), mould.on());
+          await undo_(); await undo_(); told_.push(says_().map(s => s[0]), mould.on(), mould.now()[0].strength); await undo_(); press_('z'); redo(); redo(); redo(); await rest_(80); told_.push(mould.on(), mould.now()[0].strength, marks.length);"""
+        got = page.Repaired().run_page(does.replace("END", "end_ = { running: false, what: 'mould', stopped: true };"), self.ONE)
+        self.assertEqual(got, [True, [False, 130, "none"], False, [False, False], False, 100, False, 130, 1])
+        few = self.ONE.replace("{ ready: ready_, few: false, measured: 1.2 }", "{ ready: ready_, few: ready_, measured: 1.2 }")
+        got = page.Repaired().run_page(does.replace("END", "ready_ = true; end_ = { running: false, what: 'mould' };"), few)  # too few of them: off as well
+        self.assertEqual((got[1][0], got[2:5], got[6]), (False, [False, [False, False], False], False))
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_redo_brings_back_what_the_person_had_set_though_the_roll_took_the_switch_meanwhile(self):
+        import test_dust_check as page
+        roll = self.ONE.replace("on: b.mould_set == 'strength' ? kept_.on : b.mould.on };", "on: b.mould_set == 'strength' ? kept_.on : b.mould.on, ...(roll_ && b.mould_set == 'none' ? { on: true, by: 'roll' } : {}) };")
+        self.assertNotEqual(roll, self.ONE)
+        got = page.Repaired().run_page("""await rest_(900); await click_('mould-on'); roll_ = true; await click_('mould-on'); await undo_(); await undo_(); await rest_(80); told_.push(mould.now()[0]);
+          redo(); await rest_(80); redo(); await rest_(80); told_.push(mould.now()[0], kept_); await undo_(); await undo_(); told_.push(mould.now()[0]);""", "let roll_ = false;" + roll)
+        of_roll, by_hand = {"on": True, "strength": 100, "by": "roll"}, {"on": False, "strength": 100, "by": "person"}
+        self.assertEqual(got, [of_roll, by_hand, by_hand, of_roll])
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
     def test_the_two_buttons_for_all_cannot_be_pressed_while_frames_are_read_or_repaired(self):
         import test_dust_check as page
         got = page.Repaired().run_page("""await rest_(900); const both = () => ['mould-all', 'mould-off-all'].map(id => [$(id).disabled, $(id).title.startsWith('Not while frames are')]);

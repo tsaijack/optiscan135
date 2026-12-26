@@ -22,8 +22,8 @@ A strip scanned after the roll was set up came with the settings of a new scan, 
 - `"roll": true` in the `mould` of a frame (`marks.json`): the switch is as the roll had it. The page always sends the switch along with the marks; `mould_set` says what the person did
   (`mouldwork.put`): `false` nothing, so a page that was opened before the press does not switch it back; `true` moved the switch; `"strength"` moved the strength alone, the switch stays as it is kept;
   `"none"`, `"roll"` an Undo gave the switch back to nobody or to the roll, which then has it as it says by now. The page is told whose it is (`"by"` in `marks/N`), and takes the switch anew whenever it
-  is shown again, the row of strips changed or the whole roll was switched; the steps before that in its Undo then have it as it is now.
-- A search for the threads that is stopped is no word of the person: only a switch they had just turned on goes back to how it was.
+  is shown again, the row of strips changed or the whole roll was switched; the steps before that in its Undo then have it as it is now. Where only an Undo gave it back, the steps in which the person had set it keep that, for Redo.
+- A search for the threads that is stopped is no word of the person: only a switch they had just turned on goes back to how it was, also in the steps of Undo made while it ran (the strength, a mark).
 - A strip that is repaired or exported at the moment it joins follows when that has ended (tried every 3 s for 20 minutes), unless it was changed by hand meanwhile.
   Till then the file of the roll has it under `"late"`, with what its `roll-start.json` was, and the next start of the program looks there first (`rollstart.late`): so it follows after the program was closed too.
 - Black and white and slides have no Natural and no Repair mould. A film that is called colour only after it joined does not go to the develop of the roll by itself.
