@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import sys
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -96,6 +97,15 @@ def follow(m, n: int | None = None) -> bool:
     Whether anything changed."""
     import rollkeeps
     entries = [m.data["frames"].get(str(k)) for k in ([n] if n else range(1, m.count + 1)) if n or m.infrared_read(k)]
+pressing = threading.Lock()  # held while the switch is pressed for all of a roll or a strip: no repair and no reading begins then (dust.Marks.start, rollwork.Work.start)
+AT_WORK = "Frames are being read or repaired just now. Repair mould can be switched for all of them when that has ended."
+
+
+def at_work(m) -> bool:
+    """Whether frames of this strip are repaired or read just now: switched meanwhile, one half would be done one way and one half the other. With m.lock held."""
+    return m.job["running"] and m.job["what"] in ("repair", "read")
+
+
     entries = [e for e in entries if isinstance(e, dict) and of_roll(e)]
     if not entries or not able(m) or (state := rollkeeps.mould_for(m.dir)) is None:
         return False
@@ -416,13 +426,18 @@ def route(h, m, n: int, method: str, what: str, rest: list) -> bool:
     elif what == "mould-all" and method == "POST":
         body = h.body()  # read once: a second time waits for ever
         every = None if body.get("every") else n
-        if body.get("on") is False and body.get("force"):
-            h.json({"frames": off_all(m, every)})
-        else:
-            on_state = body.get("on") is True
-            done = for_all(m, every, on_state)
-            unread = unread_count(m, every) if on_state else 0
-            h.json({"frames": done, **({"unread": unread} if unread else {})})
+        with pressing:
+            with m.lock:
+                busy = at_work(m)
+            if busy:
+                h.json({"error": AT_WORK}, 409)
+            elif body.get("on") is False and body.get("force"):
+                h.json({"frames": off_all(m, every)})
+            else:
+                on_state = body.get("on") is True
+                done = for_all(m, every, on_state)
+                unread = unread_count(m, every) if on_state else 0
+                h.json({"frames": done, **({"unread": unread} if unread else {})})
     elif what == "mould-places" and method == "GET":
         body = places(m, n)
         h.send(body, "image/png") if body else h.json({"error": "nothing was looked for yet"}, 404)

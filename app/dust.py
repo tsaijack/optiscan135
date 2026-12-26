@@ -927,8 +927,11 @@ class Marks:
         self.rehome()
         self.follow_roll()
 
-    def follow_roll(self) -> None:
-        """The frames of a strip that joined a roll while it was not open: `mouldwork.follow`. Local addition."""
+    def follow_roll(self, ended: bool = False) -> None:
+        """The frames of a strip that joined a roll since: `mouldwork.follow`. Not while frames of it are repaired or read: then as soon as that has
+        `ended` (`_run`), and what was repaired the other way is said to be repaired again. With the lock held, where others know this record already. Local addition."""
+        if mouldwork.at_work(self) and not ended:
+            return
         with contextlib.suppress(Exception):  # it is asked again at the next opening, and must not hold this one up
             if mouldwork.follow(self):
                 self.save()
@@ -1632,9 +1635,9 @@ class Marks:
 
     # ---- the jobs: one at a time, the page polls `job` ----
     def start(self, what: str, n: int, batch: dict | None = None, wait: bool = False) -> bool:
-        """False when one runs already. `wait`: the caller's own thread does it (app/rollwork.py)."""
+        """False when one runs already, or while Repair mould is switched for the whole roll. `wait`: the caller's own thread does it (app/rollwork.py)."""
         with self.lock:
-            if self.job["running"]:
+            if self.job["running"] or what in ("repair", "read") and mouldwork.pressing.locked():
                 return False
             self.job.update({"what": what, "frame": n, "running": True, "done": 0, "total": 0, "error": None, **IDLE, "boxes": [], "at": time.monotonic(),
                              **ENDED, "batch": batch})
@@ -1692,7 +1695,10 @@ class Marks:
         except Exception as e:  # shown by the page
             traceback.print_exc()
             self.job["error"] = f"{type(e).__name__}: {e}"
-        self.job["running"] = False
+        with self.lock:  # both at once: a strip that joins a roll sees that it is at work, or finds it ended
+            if mouldwork.at_work(self):
+                self.shared["latest"].follow_roll(ended=True)
+            self.job["running"] = False
 
     def step(self, name: str) -> None:
         """What the running job is at, for the page."""

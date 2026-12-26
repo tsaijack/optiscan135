@@ -10,7 +10,6 @@ its infrared is read (`mouldwork.follow`). What a person set in a frame is not c
 from __future__ import annotations
 
 import sys
-import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -22,8 +21,6 @@ import rollstart  # noqa: E402  (app/rollstart.py)
 import rollwork  # noqa: E402  (app/rollwork.py)
 import scanner  # noqa: E402  (app/scanner.py)
 from clearing import No  # noqa: E402
-
-_pressing = threading.Lock()  # one press on the switch of a roll at a time, to its end
 
 
 def develop(roll: dict) -> str | None:
@@ -47,7 +44,8 @@ def mould_for(folder: Path) -> bool | None:
 
 def joined(scans: Path, roll: str, names: list) -> None:
     """Strips that came into a roll have what it keeps: the start and the develop (rollstart.joined), and Repair mould in the frames nobody set it in, of an
-    open strip now, of another as soon as it is opened (dust.Marks). Never an error."""
+    open strip now, of one whose frames are repaired or read when that has ended, of another as soon as it is opened (dust.Marks.follow_roll). Never an error. Not to
+    be called with a lock held that comes after rollstart._acting (rolls._changing says their order)."""
     rollstart.joined(scans, roll, names)
     for name in names:
         there = (dust._open or {}).get((scans / name).resolve())
@@ -71,27 +69,52 @@ def begins(scans: Path, roll: dict) -> str:
 def use_mould(scans: Path, roll: str, on: bool, desk) -> dict:
     """Repair mould on or off for the whole roll, and kept for what comes: on in every frame that is read and nobody has set, and in the others when they are
     read; off in every frame. {"frames": how many it was switched in, "later": how many get it when they are read, "not": strips it is not for,
-    "wrong": [[place in the roll, why], ...] of the strips that could not be asked}."""
-    with _pressing:
-        rolls._roll(rolls.listed(scans), roll)
+    "wrong": [[place in the roll, why], ...] of the strips that could not be asked}. `No` while frames of the roll are repaired or read: one half of them would be
+    done with it and one half without."""
+    with mouldwork.pressing:  # and none begins till this is done
+        strips = rolls._roll(rolls.listed(scans), roll)["strips"]
+        with rollwork.work.lock:
+            busy = rollwork.work.state["running"] and bool(set(strips) & set(rollwork.work.state["strips"]))
+        was = {}  # as it is before the roll says it: a strip that is opened after that has followed before it can be asked
+        for name in strips if not busy else ():
+            marks, _ = _marks(scans / name, desk)
+            if marks is not None:
+                with marks.lock:
+                    busy = busy or mouldwork.at_work(marks)
+                was[name] = _on(marks)
+        if busy:
+            raise No(mouldwork.AT_WORK, 409)
         rolls.note(scans, roll, mould=on)
         said = {"frames": 0, "later": 0, "not": 0, "wrong": []}
         for at, name in enumerate(rolls._roll(rolls.listed(scans), roll)["strips"], 1):  # one that joins from here on has it from the roll
-            if not (scans / name).is_dir():
-                continue
-            try:
-                marks = dust.marks_of(rollwork.ready((scans / name).resolve(), desk))
-            except rollwork.Skipped as e:
-                said["wrong"].append([at, str(e)])
+            marks, why = _marks(scans / name, desk)
+            if marks is None:
+                said["wrong"] += [[at, why]] if why else []
                 continue
             if not mouldwork.able(marks):
                 said["not"] += 1
-            elif on:
-                said["frames"] += len(mouldwork.for_all(marks, None, True))
+                continue
+            if on:
+                mouldwork.for_all(marks, None, True)
                 said["later"] += mouldwork.unread_count(marks, None)
             else:
-                said["frames"] += len(mouldwork.off_all(marks, None))
+                mouldwork.off_all(marks, None)
+            said["frames"] += len(_on(marks) ^ was.get(name, set()))
         return said
+
+
+def _marks(folder: Path, desk) -> tuple:
+    """The marks of a strip, opened for it, and why there are none: "" for one that is gone."""
+    if not folder.is_dir():
+        return None, ""
+    try:
+        return dust.marks_of(rollwork.ready(folder.resolve(), desk)), ""
+    except rollwork.Skipped as e:
+        return None, str(e)
+
+
+def _on(marks) -> set:
+    return {n for n in range(1, marks.count + 1) if mouldwork.setting(marks, n)["on"]}
 
 
 def route(handler, method: str, scans: Path) -> None:

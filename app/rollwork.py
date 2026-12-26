@@ -35,9 +35,9 @@ class Work:
             self.state = {**self.state, **now}
 
     def start(self, what: str, strips: list, desk) -> bool:
-        """`strips`: what the pages call them (Scan.id), in the order of the roll. False while another roll is in work."""
+        """`strips`: what the pages call them (Scan.id), in the order of the roll. False while another roll is in work, or Repair mould is switched for one."""
         with self.lock:
-            if self.state["running"]:
+            if self.state["running"] or dust.mouldwork.pressing.locked():
                 return False
             self.state = {**IDLE, "running": True, "what": what, "strips": strips, "done": []}
         threading.Thread(target=self._run, args=(what, strips, desk), daemon=True).start()
@@ -143,6 +143,6 @@ def route(handler, method: str, parts: list) -> None:
         if what not in ("repair", "read") or not isinstance(strips, list) or not strips or not all(isinstance(s, str) and s for s in strips):
             return handler.json({"error": "Which strips, and what is to be done?"}, 400)
         if not work.start(what, list(dict.fromkeys(strips)), handler.desk):
-            return handler.json({"error": "A whole roll is being worked on already."}, 409)
+            return handler.json({"error": "A whole roll is being worked on already, or Repair mould is just being switched for one."}, 409)
         return handler.json({"started": what})
     return handler.json({"error": "not found"}, 404)

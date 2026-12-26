@@ -396,6 +396,75 @@ class Beside(Open):
             rolls.join(self.scans, A)
         self.assertEqual((set(held), len(held) >= 3), ({False}, True))
 
+    def closed(self):
+        """As if the program had been started anew: the marks are read from their files."""
+        for name in (A, B):
+            self.held(name).dust_marks = None
+        dust._open.clear()
+
+    def test_what_is_said_to_be_switched_was_switched(self):
+        self.read(A, 1, 2)
+        self.read(B, 1, 2, 3)
+        self.closed()
+        self.assertEqual(self.switch(True)["frames"], 5)
+        self.closed()
+        self.assertEqual(self.switch(True)["frames"], 0)
+        self.closed()
+        self.assertEqual((self.switch(False)["frames"], self.on(A) + self.on(B)), (5, []))
+        self.assertEqual(self.switch(False)["frames"], 0)
+
+    def working(self, what="read", strips=(A,)):
+        """A repair or a reading that waits in its first frame till the answer is called."""
+        there, go = threading.Event(), threading.Event()
+
+        def found(m, n, s=None):
+            there.set()
+            go.wait(30)
+            return [dict(FOUND)]
+        p = mock.patch.object(dust.Marks, "infrared_found", found)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(go.set)
+        self.post("/api/rolls/work", {"what": what, "strips": list(strips)})
+        self.assertTrue(there.wait(30))
+
+        def end():
+            go.set()
+            self.until(lambda: self.ask("GET", "/api/rolls/work")[1], lambda s: not s["running"], 90)
+        return end
+
+    def test_no_switch_for_all_while_they_are_repaired_or_read(self):
+        for what in ("read", "repair"):
+            end = self.working(what)
+            for on in (True, False):
+                status, said = self.ask("POST", "/api/rolls/mould", {"strip": B, "on": on})
+                self.assertEqual((status, said["error"]), (409, mouldwork.AT_WORK))
+                self.assertEqual(self.ask("POST", f"/api/dust/mould-all/1?scan={A}", {"on": on, "every": True, "force": True})[0], 409)
+            self.assertIsNone(self.said().get("mould"))  # nor is it written on the roll
+            self.by_hand(A, 6, True)  # one frame can be switched as ever
+            end()
+            self.assertEqual(self.ask("POST", "/api/rolls/mould", {"strip": A, "on": False})[0], 200)
+            rolls.note(self.scans, self.roll, mould=None)
+            with dust.marks_of(self.held(A)).lock:
+                dust.marks_of(self.held(A)).data["frames"].clear()
+
+    def test_nor_does_one_begin_while_it_is_switched(self):
+        with mouldwork.pressing:
+            self.assertEqual(self.ask("POST", "/api/rolls/work", {"what": "read", "strips": [A]})[0], 409)
+            m = dust.marks_of(self.held(A))
+            self.assertEqual((m.start("read", 1), m.start("repair", 1)), (False, False))
+        self.assertTrue(m.start("read", 1, wait=True))
+
+    def test_a_strip_that_joins_while_it_is_worked_on_follows_when_that_has_ended(self):
+        self.read(A, 5, 6)
+        self.post("/api/rolls/move", {"strips": [A], "roll": None})
+        rolls.note(self.scans, self.roll, mould=True)
+        end = self.working()
+        self.post("/api/rolls/move", {"strips": [A], "roll": self.roll})
+        self.assertEqual(self.on(A), [])  # not in the middle of it
+        end()
+        self.assertEqual(self.on(A), [1, 2, 3, 4, 5, 6])
+
 class Again(Open):
     def test_how_many_repaired_frames_a_press_would_cost(self):
         for name, n in ((A, 1), (A, 2), (B, 3)):
