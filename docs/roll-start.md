@@ -58,6 +58,8 @@ is what `develop` looks at.
 - **What a new scan starts with is one constant, `rollstart.NEW_DEVELOP`** (Natural since 2026-12-26). `scan.json` of a new scan says so (`newscan.py`), whatever film it is; only a colour
   negative is developed with it (`first`). A scan without that line is Classic: all those from before stay as they are.
 - Slides and black and white film take neither: the row is not shown, and what was chosen is kept for when the film is colour again.
+- On how many frames of the roll each of the two, and the start of the roll, holds is said by a line below the control (`docs/roll-state.md`). `Natural for the whole roll` stands below that line
+  and counts only the strips it can turn: black and white film and slides were counted as Classic before, and the button then did nothing.
 - The page gets the density of Natural as 16 bit over `natural.SENT` with the place of the frame in it (`Scan.packed`, header `X-Span`); `gl.js` does the rest, checked by `/?check`.
 - The plots show the three greys the line was drawn through (a hollow one had hardly any grey and was not counted), the line of the film without them (dashed), and a `!` on frames that stand apart from the others.
 

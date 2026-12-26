@@ -816,7 +816,7 @@ class HygieneTests(unittest.TestCase):
         known = self.known_ids()
         missing = []
         for name, src in SCRIPTS.items():
-            known = self.OTHER_PAGES if name == "mould.js" else self.known_ids()  # a part of dust.html (local addition)
+            known = self.OTHER_PAGES if name == "mould.js" else self.known_ids() | (self.OTHER_PAGES if name == "rollstate.js" else set())  # a part of dust.html, and one of both pages (local additions)
             for i in re.findall(r"""(?<![\w.])\$\(\s*["']([\w-]+)["']\s*\)""", src):
                 if i not in known:
                     missing.append((name, i))
