@@ -30,7 +30,7 @@ in which they are said. A strip alone, without a roll, has none of this.
 
 ## What is not a matter of course
 - **Black and white film and slides are not counted as Classic**: they have no choice (`film_of`). The button `Natural for the whole roll` counts only strips it turns (`turns` in `rollstart.about`).
-- `too few threads, the ordinary repair is used`: the page switches Repair mould off by itself in the frame it shows once that is found; both, still on and off since, say this.
+- `too few threads, the ordinary repair is used`: said of such a frame whether the switch is still on or was moved off since. The page moves it off by itself only right after the person switched it on in that frame.
 - `Repair mould changed since`, `marks changed since` and `colours or cut changed since` are told apart by what was noted with the repair. The last can also be a newer version of the develop.
 - `only what you marked`: repaired, but the infrared of the frame was not read. It is counted, and the dot is amber.
 - **A repair that failed is noted in the frame's record** (`repair_failed` in `marks.json`: why, and the key of what was to be repaired), so the reason is still there after a restart. It goes with a repair that

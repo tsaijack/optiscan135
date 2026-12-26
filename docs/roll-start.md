@@ -48,7 +48,7 @@ is what `develop` looks at.
   its twin, or the strip's own where it has none (`_new_view`). After that a turn only changes the two over, so there and back is exactly what it was; and Measured, Roll, the
   frames chosen again and Undo are worked out a second time for the other side (`_act`). A frame corrected in Classic alone keeps its start there and not in Natural.
 - **No act on a start changes the develop of a strip**: of a roll whose strips are not all in one develop each takes the twin of its own. One the start could not be measured
-  for stays as it is. A strip that joins the roll and was not worked on yet takes the develop of the roll; any other keeps its own.
+  for stays as it is. A strip that joins the roll and was not worked on yet takes the develop that was said for the whole roll; any other keeps its own (`docs/roll-remembers.md`).
 - A film that is not a colour negative is never turned. One that was on Natural and is then called black and white or a slide is shown as Classic, but `edit.json` goes on
   holding Natural's settings: what is corrected meanwhile is Natural's when it is a colour film again. So `developed(doc)`, not what is shown, says whose filters these are.
 - The filters of Measured and Standard (`film-line.json`) are Classic's. When Roll or Undo changes which of the two it is while the strip is on Natural, `on_own` changes over what
