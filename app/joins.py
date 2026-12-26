@@ -19,7 +19,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, frames, framescan, meter, models, scan, session, stored  # noqa: E402
 from optiscan.driver import develop_whole  # noqa: E402
-from optiscan.picture import drift, fill, infrared, irmarks, negative  # noqa: E402
+from optiscan.picture import drift, fill, infrared, irmarks, negative, threads  # noqa: E402
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -706,13 +706,14 @@ def late_by_preview(part, preview, at: int, reach: int = PREVIEW_REACH, per: int
     if (len(g) - scale) // scale < 4 * reach:
         return 0
     seen = np.asarray(preview[:, cols, 1], dtype=np.float64)
-    best, late = 0.5, 0
-    for sub in range(scale):
+
+    def of_sub(sub: int) -> tuple:
+        best, late = 0.5, 0
         first = (sub - at) % scale  # the first line of `part` that begins a line of the preview when the part is sub lines late
         count = (len(g) - first) // scale
         x = g[first : first + count * scale].reshape(count, scale, -1).mean(axis=1)[reach : count - reach]
         x = x - x.mean()
-        xx = (x * x).sum()
+        xx, y, product = (x * x).sum(), np.empty_like(x), np.empty_like(x)  # the same memory for every place
         row = (at + first - sub) // scale + reach  # the line of the preview the first of them would be, with no lateness
         for s in range(-reach, reach + 1):
             if s * scale + sub > reach * scale:  # the same reach either way
@@ -720,11 +721,17 @@ def late_by_preview(part, preview, at: int, reach: int = PREVIEW_REACH, per: int
             lo = row - s
             if lo < 0 or lo + len(x) > len(seen):
                 continue
-            y = seen[lo : lo + len(x)]
-            y = y - y.mean()
-            c = float((x * y).sum() / np.sqrt(xx * (y * y).sum() + 1e-12))
+            there = seen[lo : lo + len(x)]
+            np.subtract(there, there.mean(), out=y)
+            c = float(np.multiply(x, y, out=product).sum() / np.sqrt(xx * np.multiply(y, y, out=product).sum() + 1e-12))
             if c > best:
                 best, late = c, s * scale + sub
+        return best, late
+
+    best, late = 0.5, 0
+    for c, lines in threads.in_order(of_sub, range(scale)):  # local addition: the places on the threads, the first of equals taken as ever
+        if c > best:
+            best, late = c, lines
     return 0 if abs(late) == reach * scale else late
 
 
