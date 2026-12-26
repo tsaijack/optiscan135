@@ -430,7 +430,8 @@ async function run(numbers, places = null) {  // numbers: of the strip the page 
     const dust = dustText(done);  // said in the line itself, not in its tooltip: dust left in a file is to be seen
     const small = done.flatMap((d) => (d.out.optisave || []).map((o) => `${o.frame}: ${Math.round(100 * o.scale)} %`));
     const saved = done.some((d) => d.out.optisave) ? `. OptiSave: ${small.length ? `frame${plural(small.length)} ${[...new Set(small)].join(", ")} of the full size` : "every frame needed the full size"}` : "";
-    note(`${halt ? "Stopped: " : ""}${files} file${plural(files)} in ${Math.round(seconds)} s. ${failed ? `FAILED: ${failed}. ` : ""}${where}${saved}${dust ? `. ${dust}` : ""}`, title);
+    const lost = failed ? `FAILED: ${failed}. ` : "";
+    note(`${halt ? "Stopped: " : ""}${files} file${plural(files)} in ${Math.round(seconds)} s. ${lost}${where}${saved}${dust ? `. ${dust}` : ""}`, title);
     $("saved").textContent = `${halt ? "Export stopped" : "Exported"}: ${files} file${plural(files)}${failed ? `. FAILED: ${failed}` : ""}${dust ? `. ${dust}` : ""}`;
     $("saved").title = title;
     $("ex-delete").hidden = false;  // an export is done: the temporary project can go
