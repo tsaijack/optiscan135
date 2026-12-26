@@ -16,7 +16,7 @@ CONTRAST = 1.8
 # grain, sharpen and microcontrast are the detail controls (optiscan/picture/detail.py), applied to the finished picture, not by render();
 # colour_noise (optiscan/picture/chroma.py) after them and after the dust repair
 LIMITS = {"brightness": (-60.0, 60.0), "contrast": (0.5, 3.0), "saturation": (0.0, 2.0),
-          "grain": (-100.0, 100.0), "sharpen": (0.0, 100.0), "microcontrast": (0.0, 100.0), "colour_noise": (0.0, 100.0)}
+          "grain": (-100.0, 100.0), "sharpen": (0.0, 100.0), "microcontrast": (0.0, 100.0), "colour_noise": (0.0, 100.0), "auto_neutral": (0.0, 100.0)}
 PATCH_SIZE = (0.05, 1.5)
 STEPS = (2.5, 5.0, 10.0, 20.0)
 
@@ -31,6 +31,7 @@ DEFAULTS = {
     "sharpen": 0.0,
     "microcontrast": 0.0,
     "colour_noise": 0.0,  # a frame edited before there was one keeps its look; what a new scan starts with: app/colournoise.py
+    "auto_neutral": 50.0,  # how far the greys found in the roll are made grey; read by the Natural develop alone (natural.py)
     # a correction in each tonal range: cmy not normalised, brightness
     "ranges": {r: {"cmy": [0.0, 0.0, 0.0], "brightness": 0.0} for r in ("shadows", "mids", "highs")},
     # curves of the sRGB-encoded value, master after the channel's own
@@ -350,7 +351,13 @@ def render_wide(d: np.ndarray, settings: dict, exposure: float, black: float, wh
     grey = (x @ LUMA)[..., None]
     x = grey + s["saturation"] * (x - grey)
     note(x)
-    v = extend(lambda t: contrast_curve(t, pivot, s["contrast"]), srgb_encode(x), 0.0, 1.0)
+    v = toned(extend(lambda t: contrast_curve(t, pivot, s["contrast"]), srgb_encode(x), 0.0, 1.0), s, note)
+    return (v, hit) if clipped else v
+
+
+def toned(v: np.ndarray, s: dict, note=lambda v: None) -> np.ndarray:
+    """The last steps of both develops (render_wide and natural.py): the corrections of the tonal ranges, then the curves, on extended
+    sRGB-encoded values. `s`: cleaned settings."""
     if any(r["brightness"] or any(r["cmy"]) for r in s["ranges"].values()):
         w = range_weights(np.clip(v @ LUMA, 0.0, 1.0))
         for name, wr in zip(RANGES, w):
@@ -365,8 +372,7 @@ def render_wide(d: np.ndarray, settings: dict, exposure: float, black: float, wh
             return lambda u: np.interp(u * 255.0, grid, t)
         v = np.stack([extend(through(c), v[..., i], tables[c][0], tables[c][255]) for i, c in enumerate(("red", "green", "blue"))], axis=-1)
         v = np.stack([extend(through("master"), v[..., i], tables["master"][0], tables["master"][255]) for i in range(3)], axis=-1)
-    v = v.astype(np.float32)
-    return (v, hit) if clipped else v
+    return v.astype(np.float32)
 
 
 def to_bytes(v: np.ndarray) -> np.ndarray:

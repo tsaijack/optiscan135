@@ -22,6 +22,7 @@ from optiscan import samepicture
 from optiscan.picture import chain, chroma, colour, develop
 
 A, B = several.OLD, several.NEW
+FILM = ({"cast": {"red": [0.01, 0.03, 0.0], "blue": [-0.02, 0.05, 0.0], "from": 0.0, "to": 1.0}}, {"shift": -1.0, "slope": 1.4})  # the numbers of a roll and of a frame of the Natural develop
 
 
 def words(lab_like, seed=1, noise=0.0):
@@ -102,14 +103,18 @@ class Maths(unittest.TestCase):
             r = chroma.radius(amount, 7200)
             self.assertGreater(r, 6)
             file, page = chroma.smooth(picture.copy(), amount, 7200), chroma.density(d, amount, 7200, *numbers)
+            natural = chroma.film(2 * d, amount, 7200, *FILM)
+            self.assertGreater(np.abs(natural - 2 * d).max(), 0.05)
             with mock.patch.object(chroma, "BLOCK", 4096):
                 self.assertLessEqual(np.abs(chroma.smooth(picture.copy(), amount, 7200).astype(int) - file).max(), 2)
                 self.assertLess(np.abs(chroma.density(d, amount, 7200, *numbers) - page).max(), 2 / 65535)
+                self.assertLess(np.abs(chroma.film(2 * d, amount, 7200, *FILM) - natural).max(), 1e-4)
             m, top, left = chroma.margin(r), 101, 203  # and a crop that starts anywhere, as the page asks for one
             crop = np.s_[top - m : top + 90 + m, left - m : left + 90 + m]
             inner = np.s_[top : top + 90, left : left + 90]
             self.assertLessEqual(np.abs(chroma.smooth(picture[crop].copy(), amount, 7200)[m:-m, m:-m].astype(int) - file[inner]).max(), 2)
             self.assertLess(np.abs(chroma.density(d[crop], amount, 7200, *numbers)[m:-m, m:-m] - page[inner]).max(), 2 / 65535)
+            self.assertLess(np.abs(chroma.film(2 * d[crop], amount, 7200, *FILM)[m:-m, m:-m] - natural[inner]).max(), 1e-4)
 
     def test_a_picture_one_pixel_high_or_wide(self):
         for shape in ((1, 300), (300, 1), (1, 1), (2, 2)):
@@ -118,7 +123,9 @@ class Maths(unittest.TestCase):
             for pitch in (3600, 7200):
                 after = chroma.smooth(before.copy(), 100, pitch)
                 page = chroma.density(d, 100, pitch, 1.0, 0.0, 1.0, 0.4)
-                self.assertEqual((after.shape, page.shape), (before.shape, d.shape))
+                natural = chroma.film(2 * d, 100, pitch, *FILM)
+                self.assertEqual((after.shape, page.shape, natural.shape), (before.shape, d.shape, d.shape))
+                self.assertTrue(np.isfinite(natural).all())
                 self.assertLess(np.abs(lab(after)[0] - lab(before)[0]).max(), 0.02)
                 self.assertTrue(np.isfinite(page).all())
                 if max(shape) > 2:

@@ -44,7 +44,7 @@ async function levelSize(n, level) {
   return sizes.get(key);
 }
 
-export async function selfCheck(count = 260) {
+export async function selfCheck(count = 320) {
   const dbg = window.debug, state = dbg.state;
   const canvas = document.getElementById("gl");
   const saved = { layout: state.layout, mode: state.mode, view: state.view, lod: state.lod, cells: state.cells, hover: state.hover, plain: state.plain, range: state.range, preview: state.preview, settings: state.settings[state.frame] };
@@ -52,6 +52,9 @@ export async function selfCheck(count = 260) {
   const saturated = clean({ ...saved.settings, saturation: 1.6 });
   const rich = clean({ ...saved.settings, ranges: { shadows: { cmy: [10, -5, 0], brightness: 8 }, mids: { cmy: [-6, 0, 12], brightness: 0 }, highs: { cmy: [0, 0, -10], brightness: -6 } },
     curves: { master: [[0, 0], [0.3, 0.2], [0.7, 0.85], [1, 1]], blue: [[0, 0.05], [0.5, 0.45], [0.8, 0.95], [1, 1]] } });
+  // the filters, brightness, contrast and Auto neutral away from where a frame starts, each to one side and to the other
+  const pushed = clean({ ...rich, cmy: [14, 0, 6], brightness: 9, contrast: 2.3, saturation: 0.6, auto_neutral: 100 });
+  const pulled = clean({ ...saved.settings, cmy: [0, 9, 0], brightness: -12, contrast: 1.3, saturation: 1.4, auto_neutral: 0 });
   const corner = (x, y) => clean({ ...saved.settings, patch: [x, y, 0.6] });  // dragged into a corner of the frame: clamped, and the wedges mirror
   const random = mulberry32(135);
   const details = [];
@@ -73,10 +76,11 @@ export async function selfCheck(count = 260) {
     for (const view of VIEWS) combos.push({ mode: "colour", view, lod: 0, cells: true, plain: true });
     // saturated settings, so that colours outside sRGB are met and the gamut fit is exercised; and the sRGB proof
     for (const [mode, view, proof] of [["colour", "whole", false], ["tone", "zoom", false], ["colour", "zoom", true], ["colour", "whole", true]]) combos.push({ mode, view, lod: 0, cells: true, sat: true, proof });
+    for (const layout of ["ring", "tiles", "large"]) for (const [mode, view, as] of [["colour", "whole", pushed], ["tone", "zoom", pulled]]) combos.push({ mode, view, lod: 0, cells: true, layout, as });
     const each = Math.ceil(count / combos.length);
-    for (const { mode, view, lod, cells, range = "all", rich: withRich = false, sat = false, proof = false, plain = false, at = null, layout = "ring" } of combos) {
+    for (const { mode, view, lod, cells, range = "all", rich: withRich = false, sat = false, proof = false, plain = false, at = null, layout = "ring", as = null } of combos) {
       if (points >= count) break;
-      state.settings[state.frame] = at ? corner(...at) : withRich ? rich : sat ? saturated : saved.settings;
+      state.settings[state.frame] = as || (at ? corner(...at) : withRich ? rich : sat ? saturated : saved.settings);
       const space = dbg.space === "p3" ? (proof ? "p3proof" : "p3") : "srgb";
       state.range = range;
       state.preview = proof ? "proof" : "display";
@@ -112,7 +116,7 @@ export async function selfCheck(count = 260) {
         worst = Math.max(worst, diff);
         if (diff > 1) off++;
         points++; done++;
-        details.push({ x: +x.toFixed(1), y: +y.toFixed(1), layout, mode, view, cells: cellsOn, plain, lod, range, rich: withRich, sat, proof, space, sector: k, got, want, diff });
+        details.push({ natural: !!state.scan.frames[n - 1].natural, settings: s, x: +x.toFixed(1), y: +y.toFixed(1), layout, mode, view, cells: cellsOn, plain, lod, range, rich: withRich, sat, proof, space, sector: k, got, want, diff });
       }
     }
   } finally {

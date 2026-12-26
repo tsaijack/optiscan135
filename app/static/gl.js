@@ -1,5 +1,6 @@
 // The renderer: one fragment-shader pass draws the centre circle and the wedges
-// round it or the whole frame, and the background. The picture maths is the same as optiscan/picture/chain.py (render_wide).
+// round it or the whole frame, and the background. The picture maths is the same as optiscan/picture/chain.py (render_wide), and for a
+// frame of the Natural develop as optiscan/picture/natural.py (print_of).
 
 const VERT = `#version 300 es
 in vec2 a;
@@ -28,6 +29,14 @@ uniform int u_curved, u_out;
 uniform mat3 u_p3;
 uniform vec3 u_lumaS, u_lumaP3;
 uniform float u_br[9], u_con[9];
+// the Natural develop: the numbers of the frame and the constants of the print (natural.for_page)
+uniform int u_natural;
+uniform vec3 u_axisR, u_axisB;  // the parabolas of the neutral axis
+uniform vec3 u_axisOver;        // the densities it was measured between, and how much of it is taken off
+uniform vec4 u_place;           // the shift of the frame, its slope against contrast 1, the density for 1 of a filter, the paper at exposure 0
+uniform vec4 u_paper;           // its white and black, how soft the line turns into them
+uniform float u_separation;
+uniform mat3 u_lms, u_lab, u_lmsBack, u_labBack;
 uniform float u_sat, u_exposure, u_black, u_white, u_pivot, u_range, u_purity;
 out vec4 o;
 const float PI = 3.14159265358979;
@@ -61,7 +70,35 @@ float curveWide(float v, int c) {
   if (v < -1.0) r = 2.0 * f0 - f1 + (v + 1.0);
   return r;
 }
-vec3 pipeline(vec3 d, vec3 cmy, float br, float con, int slot) {
+vec3 encodeSym(vec3 x) {
+  vec3 a = abs(x);
+  return sign(x) * mix(1.055 * pow(max(a, vec3(1e-9)), vec3(1.0 / 2.4)) - 0.055, a * 12.92, lessThanEqual(a, vec3(0.0031308)));
+}
+// softplus, written so that no exponential overflows
+vec3 soft(vec3 x, float a) { x *= a; return (max(x, 0.0) + log(1.0 + exp(-abs(x)))) / a; }
+// v: the density of the film in green's measure with the shift of the frame added (Scan.packed)
+vec3 natural(vec3 v, vec3 cmy, float br, float con) {
+  if (u_axisOver.z > 0.0) {  // read at the density of the film itself
+    float r = clamp(v.r - u_place.x, u_axisOver.x, u_axisOver.y), b = clamp(v.b - u_place.x, u_axisOver.x, u_axisOver.y);
+    v.r -= u_axisOver.z * (u_axisR.x + r * (u_axisR.y + r * u_axisR.z));
+    v.b -= u_axisOver.z * (u_axisB.x + b * (u_axisB.y + b * u_axisB.z));
+  }
+  v += u_place.z * (cmy - dot(cmy, LUMA) + br);
+  vec3 p = u_place.w - u_place.y * con * v;
+  p = u_paper.x + soft(p - u_paper.x, u_paper.z);
+  p = u_paper.y - soft(u_paper.y - p, u_paper.w);
+  float middle = dot(p, LUMA);
+  p = middle + u_separation * (p - middle);
+  float black = pow(10.0, -u_paper.y), white = pow(10.0, -u_paper.x);
+  vec3 x = (pow(vec3(10.0), -p) - black) / (white - black);
+  if (u_sat != 1.0) {  // in Oklab
+    vec3 c = u_lms * x;
+    c = u_labBack * (u_lab * (sign(c) * pow(max(abs(c), vec3(1e-20)), vec3(1.0 / 3.0))) * vec3(1.0, u_sat, u_sat));
+    x = u_lmsBack * (c * c * c);
+  }
+  return encodeSym(x);
+}
+vec3 classic(vec3 d, vec3 cmy, float br, float con) {
   d = d + 3.0 * u_purity * (d - vec3((d.r + d.g + d.b) / 3.0));
   float fl = pow(10.0, -u_range);
   vec3 x = (pow(vec3(10.0), u_range * (d - 1.0)) - fl) / (1.0 - fl);
@@ -73,9 +110,10 @@ vec3 pipeline(vec3 d, vec3 cmy, float br, float con, int slot) {
   x = (x - u_black) / (u_white - u_black);
   float grey = dot(x, LUMA);
   x = grey + u_sat * (x - grey);
-  vec3 a = abs(x);
-  vec3 v = sign(x) * mix(1.055 * pow(max(a, vec3(1e-9)), vec3(1.0 / 2.4)) - 0.055, a * 12.92, lessThanEqual(a, vec3(0.0031308)));
-  v = contrastWide(v, con);
+  return contrastWide(encodeSym(x), con);
+}
+vec3 pipeline(vec3 d, vec3 cmy, float br, float con, int slot) {
+  vec3 v = u_natural == 1 ? natural(d, cmy, br, con) : classic(d, cmy, br, con);
   // the tonal ranges: smooth weights of the luminance, each with its own delta in this cell
   float t = clamp(dot(v, LUMA), 0.0, 1.0);
   float ws = 1.0 - smoothstep(0.0, 0.5, t), wh = smoothstep(0.5, 1.0, t);
@@ -330,7 +368,19 @@ export function createRenderer(canvas) {
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1fv(u.u_br, v.br);
     gl.uniform1fv(u.u_con, v.con);
-    gl.uniform1f(u.u_sat, v.sat);
+    const p = v.natural;
+    gl.uniform1i(u.u_natural, p ? 1 : 0);
+    if (p) {
+      const { frame, print } = p, cast = p.neutral > 0 ? frame.cast : null;
+      gl.uniform3f(u.u_axisR, ...(cast ? cast.red : [0, 0, 0]));
+      gl.uniform3f(u.u_axisB, ...(cast ? cast.blue : [0, 0, 0]));
+      gl.uniform3f(u.u_axisOver, cast ? cast.from : 0, cast ? cast.to : 1, cast ? p.neutral : 0);
+      gl.uniform4f(u.u_place, frame.shift, print.slope * frame.slope, print.click / frame.slope, print.middle);
+      gl.uniform4f(u.u_paper, ...print.ends, ...print.soft);
+      gl.uniform1f(u.u_separation, print.separation);
+      for (const [to, m] of [["u_lms", print.lms], ["u_lab", print.lab], ["u_lmsBack", print.lms_back], ["u_labBack", print.lab_back]]) gl.uniformMatrix3fv(u[to], true, m);  // row-major from the server
+    }
+    gl.uniform1f(u.u_sat, p ? v.sat * p.print.saturation : v.sat);
     gl.uniform1f(u.u_exposure, v.exposure);
     gl.uniform1f(u.u_black, v.black);
     gl.uniform1f(u.u_white, v.white);

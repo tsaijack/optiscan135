@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, dng, frames  # noqa: E402
 from optiscan.picture import chain, develop, irjpeg, irmarks, negative  # noqa: E402
 import dust  # noqa: E402  (app/dust.py)
+import rollstart  # noqa: E402  (app/rollstart.py)
 
 NOTES, SHEET, EARLIER = "darkroom-notes.txt", "contact-sheet.jpg", "earlier exports"
 KINDS = {"jpeg": ("jpeg", "jpg"), "dng": ("dng", "dng"), "infrared": ("infrared", "jpg")}  # kind: its folder and its ending
@@ -197,6 +198,8 @@ def method(scan) -> str:
     """How the start of the colours of the strip was found, as the page calls it."""
     if scan.positive:
         return "Slide (the film's own white)"
+    if scan.start.is_natural(scan) and scan.start.label(scan) == rollstart.OWN:
+        return "Natural, measured (the greys in this very strip)"
     if scan.numbers.get("auto"):
         return "Measured (the grey of this very film)" if scan.own else "Standard (the grey of a fresh Kodak film)"
     return "Matched on the pictures of the strip"
@@ -253,12 +256,12 @@ def notes(roll: dict, strips: list, made: str) -> str:
                 f"  Start of the colours: {s['method']}, way {s['code']}"]
         out += [f"    {name}: {_n(v)}" for name, v in s["numbers"].items()]
         for key, start in {f["roll_start"]["key"]: f["roll_start"] for f in s["frames"] if f.get("roll_start")}.items():
-            out.append(f"  Start of the roll, {key}: {start['method']}, version {start['version']}")
-            out += [f"    {name}: {_n(v)}" for name, v in start["numbers"].items() if name != "auto"]
+            out.append(f"  Start of the {'strip' if start.get('own') else 'roll'}, {key}: {start['method']}, version {start['version']}")
+            out += [f"    {name}: {_n(v)}" for name, v in start["numbers"].items() if name not in ("auto", "pipeline")]
         for f in s["frames"]:
             out += ["", f"  Frame {f['number']}" + (f" (frame {f['label']} of the strip)" if f["label"] != f["number"] else "") + (f": {f['name']}" if f["name"] else ": left out, nothing of it is kept")]
             out.append("    corrections: " + ("; ".join(f["corrections"]) or "none"))
-            out.append("    start: " + (f"of the roll ({f['roll_start']['key']}), " if f.get("roll_start") else "") + ", ".join(f"{name} {_n(v)}" for name, v in f["numbers"].items()))
+            out.append("    start: " + (f"of the {'strip' if f['roll_start'].get('own') else 'roll'} ({f['roll_start']['key']}), " if f.get("roll_start") else "") + ", ".join(f"{name} {_n(v)}" for name, v in f["numbers"].items()))
             if f["dust"]:
                 out.append(f"    dust: {f['dust']} places marked, {f['by_hand']} by hand" + (f". NOT repaired in the picture: {f['unrepaired']}" if f.get("unrepaired") else ""))
             if f["name"] and not f["infrared"]:

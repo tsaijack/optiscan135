@@ -36,7 +36,7 @@ from optiscan.driver135i import Driver135i  # noqa: E402
 from optiscan.usbio import LibusbNotFound, ProtocolError, ScannerNotFound, UsbIo  # noqa: E402
 from optiscan import editor8200i  # noqa: E402
 from optiscan.picture import defects, fill, infrared, negative, wide  # noqa: E402  (numpy, like the rest of the station)
-import colournoise  # noqa: E402  (app/colournoise.py)
+import newscan  # noqa: E402  (app/newscan.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 from ahead import Ahead  # noqa: E402
 from framesjob import PLAN_SCALE, FramesJob, FramesView, put_together  # noqa: E402
@@ -1484,7 +1484,7 @@ class Station(LivePicture):
         listed.append({"number": len(listed) + 1, **made, "window": list(windows[-1]), **said})
         atomic.write(out / CUT_FILE, json.dumps({"windows": windows}))
         # what else is in the file stays: the base of the film (openscan.Scan._hand_numbers), what the film is
-        jsonfile.change(out / "scan.json", dpi=dpi, exposure=made["exposure"], mirror=mirror, model=self._driver.key, frames=listed, **(colournoise.NEW if len(listed) == 1 else {}))
+        jsonfile.change(out / "scan.json", dpi=dpi, exposure=made["exposure"], mirror=mirror, model=self._driver.key, frames=listed, **(newscan.said() if len(listed) == 1 else {}))
         return out, len(listed)
 
     @staticmethod
@@ -1751,7 +1751,7 @@ class Station(LivePicture):
             if (out / "pass.raw").exists() and not calibration:
                 atomic.write(out / "scan.json", json.dumps(
                     {"dpi": dpi // 2 if halved else dpi, "exposure": made, "mirror": mirror,
-                     **({"sensor_speed": 1, "averaged": not ultra} if speed == 1 else {}), **({"halved": True} if halved else {}), **colournoise.NEW}, indent=1))
+                     **({"sensor_speed": 1, "averaged": not ultra} if speed == 1 else {}), **({"halved": True} if halved else {}), **newscan.said()}, indent=1))
 
         whole, seen = session.pass_lines(dpi) * self._line_bytes, [0]
         halved = False  # the pass made into 1800 dpi (half): finish() says so in scan.json
@@ -1768,7 +1768,7 @@ class Station(LivePicture):
             # editor starts on the scan now. A pass at sensor speed 1 has its rows to join first.
             if seen[0] >= whole > seen[0] - len(data) and not calibration and speed == 2 and self.on_lines_in:
                 try:
-                    atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror, **colournoise.NEW}, indent=1))
+                    atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror, **newscan.said()}, indent=1))
                     self.on_lines_in(out)
                 except Exception:
                     pass  # only a head start: the scan is opened as before when the pass is over
@@ -1810,7 +1810,7 @@ class Station(LivePicture):
                         if self._pass:
                             self._pass["raw"], self._pass["got"] = True, self._pass["total"]
                     if self.on_lines_in:
-                        atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror, **colournoise.NEW}, indent=1))
+                        atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror, **newscan.said()}, indent=1))
                         self.on_lines_in(out)
                 except Exception as e:
                     self._say(f"Preview not shown: {type(e).__name__}: {e}")
@@ -2083,7 +2083,7 @@ class Station(LivePicture):
                                  [{**p, "at_line": p["at_line"] // 2, "lines": p["lines"] // 2} for p in job.passes])
             elif job.speed == 1:  # nothing came live: the strip is made from the pass now (the frames left out as they were)
                 self._strip_from(out / "pass.raw", job.whole, job.width, job.k, job.kf, job.passes)
-            atomic.write(out / "scan.json", json.dumps({**made["about"], **colournoise.scanned(job.base if made["was"] else None), **({"notes": job.notes} if job.notes else {}), "frames": made["frames"]}, indent=1))
+            atomic.write(out / "scan.json", json.dumps({**made["about"], **newscan.said(job.base if made["was"] else None), **({"notes": job.notes} if job.notes else {}), "frames": made["frames"]}, indent=1))
             swung = "" if job.preview or job.ultra else self._straightened(out)
             if swung:  # said to the person only: drift.json keeps it with the scan
                 job.notes.append(swung)

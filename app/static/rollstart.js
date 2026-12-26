@@ -1,4 +1,4 @@
-// "Roll" beside Measured and Standard: the strips of the roll chosen on the Rolls page start from the same colours, measured from the
+// "Roll" beside Measured: the strips of the roll chosen on the Rolls page start from the same colours, measured from the
 // frames that are ticked in the filmstrip (app/rollstart.py). Frames corrected by hand keep the start they were corrected on until the person
 // says otherwise, and the last step can be undone. With no roll nothing of this is on the page. Local addition (Film-scanner,
 // 2026-12-24), not upstream: docs/roll-start.md.
@@ -19,6 +19,8 @@ let now = null, asked = 0;  // what the server says of the roll of the strip sho
 let out = null;             // while frames are chosen: those without a tick, "strip/frame"
 let working = false, wrong = "";
 const id = (strip, n) => `${strip}/${n}`, count = (n, one = "frame") => `${n} ${one}${n === 1 ? "" : "s"}`;
+const natural = () => !!scan()?.frames?.[shown() - 1]?.natural, method = () => (natural() ? "natural" : "measured");  // the roll is measured for the develop of the frame shown
+const isRolls = (key) => (now?.start?.keys || []).includes(key);
 const mine = () => scan()?.start?.frames?.[shown()] || "";  // the key of the start of the frame shown; "": its strip's own
 
 async function look() {
@@ -29,7 +31,7 @@ async function look() {
   now = got?.id ? got : null;
   paint();
 }
-async function ask(what, body) {
+async function ask(what, body, url = `/api/rolls/start${what}`) {
   if (working) return;
   wrong = "";
   for (let tries = 0; (await window.optiscanSave()) === false; tries++) if (tries > 3) { wrong = "Not saved yet: the program did not take the last change."; paint(); return; }  // the filters set just now belong to the start they were set on
@@ -39,9 +41,9 @@ async function ask(what, body) {
   paint();
   window.dispatchEvent(new Event("optiscan:opening"));  // no correction is taken until the frames are here with their new start
   try {
-    const r = await fetch(`/api/rolls/start${what}`, { method: "POST", body: JSON.stringify({ id: now.id, ...body }) }), said = await r.json();
+    const r = await fetch(url, { method: "POST", body: JSON.stringify({ id: now.id, ...body }) }), said = await r.json();
     if (!r.ok) throw new Error(said.error || r.status);
-    now = said;
+    if (said.id) now = said;
     out = null;
   } catch (e) { wrong = e.message; }
   working = false;
@@ -68,9 +70,16 @@ $("filmstrip").addEventListener("click", (e) => {
   if (!out.delete(nameOf(card))) out.add(nameOf(card));
   paint();
 }, true);
+const APART = "Marked !: taken in so different a light from the rest of the roll that it does not count for the line of the greys. Click to leave it out altogether";
 function ticks() {
   $("filmstrip").classList.toggle("ticking", !!out);
-  if (out) for (const c of document.querySelectorAll("#filmstrip .card, #filmstrip .mate")) c.classList.toggle("unticked", out.has(nameOf(c)));
+  const apart = new Set((out && plots?.line?.left_out || []).map(([s, n]) => id(s, n)));
+  for (const c of document.querySelectorAll("#filmstrip .card, #filmstrip .mate")) {
+    if (out) c.classList.toggle("unticked", out.has(nameOf(c)));
+    const is = apart.has(nameOf(c)) && !out.has(nameOf(c));
+    if (is !== c.classList.contains("apart")) [c.dataset.said, c.title] = is ? [c.title, APART] : ["", c.dataset.said];
+    c.classList.toggle("apart", is);
+  }
 }
 
 // ---------- the plots, while frames are chosen ----------
@@ -78,6 +87,7 @@ function ticks() {
 // taken as grey. The points follow a tick at once; the line is measured by the program as Apply measures it, and pale until it is that of the ticks.
 const SIDE = 122, MOST = 4000, INKS = ["#e8645a", "#5a8ae8"], AXES = ["Red", "Blue"];  // the colours of histogram.js
 const HINT = "Each point is a place in a ticked frame, as density above the film base. The line is what will be shown as grey. A frame taken in very different light lies beside the others: leave it out";
+const HINT_NATURAL = "Each point is a place in a ticked frame, as density above the film base. The white line runs through the greys that were found, the dots, in the shadows, the mids and the lights; the thin one is the film's own. Auto neutral at 100 follows the white line, at 0 the thin one. A frame marked ! was taken in so different a light that it does not count for the line";
 let plots = null;  // {points: frame -> [red, green, blue, ...], read: strips, line, of: the ticks it was measured from, ...}
 const ticked = () => frames().filter(([s, n]) => !out.has(id(s, n)));
 const post = (what, body) => fetch(`/api/rolls/start${what}`, { method: "POST", body: JSON.stringify({ id: now?.id, ...body }) }).then(async (r) => { const said = await r.json(); if (!r.ok) throw new Error(said.error || r.status); return said; });
@@ -100,7 +110,7 @@ async function follow(p) {  // one question at a time; ticks made meanwhile are 
   if (p.at) return;
   p.at = true;
   while (p === plots && !working) {
-    const strip = frames().map(([s]) => s).find((s) => !p.read.has(s)), chosen = ticked(), of = JSON.stringify(chosen);
+    const strip = frames().map(([s]) => s).find((s) => !p.read.has(s)), chosen = ticked(), how = method(), of = JSON.stringify([how, chosen]);
     if (!strip && (of === p.of || !chosen.length)) break;
     try {
       if (strip) {
@@ -109,7 +119,8 @@ async function follow(p) {  // one question at a time; ticks made meanwhile are 
       } else {
         p.of = of;
         p.wrong = "";
-        p.line = await post("/line", { frames: chosen });
+        p.line = await post("/line", { frames: chosen, method: how });
+        ticks();
       }
     } catch (e) { p.wrong = e.message; }
     if (p === plots && out) draw(p);
@@ -117,7 +128,8 @@ async function follow(p) {  // one question at a time; ticks made meanwhile are 
   p.at = false;
 }
 function draw(p) {
-  const chosen = ticked(), strips = new Set(frames().map(([s]) => s)), { base, green } = p.line || {}, current = p.of === JSON.stringify(chosen) && !p.wrong;
+  const chosen = ticked(), strips = new Set(frames().map(([s]) => s)), { base, green } = p.line || {}, current = p.of === JSON.stringify([method(), chosen]) && !p.wrong;
+  p.box.title = p.line?.anchors ? HINT_NATURAL : HINT;
   p.note.textContent = p.wrong || (p.line ? "" : `Reading the frames… ${Math.min(p.read.size, strips.size)} of ${count(strips.size, "strip")}`);
   p.box.style.visibility = p.line ? "" : "hidden";
   if (!p.line) return;
@@ -148,8 +160,26 @@ function draw(p) {
       c.strokeStyle = "#fff";
       c.lineWidth = 3;
       c.beginPath();
-      p.line[k ? "blue" : "red"].forEach((d, i) => c.lineTo(x(1000 * green[i]), y(1000 * d)));
+      const name = k ? "blue" : "red";
+      p.line[name].forEach((d, i) => c.lineTo(x(1000 * green[i]), y(1000 * d)));
       c.stroke();
+      if (p.line.anchors) {  // Natural: the film's own line, and the greys found
+        c.lineWidth = 1.5;
+        c.setLineDash([6, 6]);
+        c.beginPath();
+        p.line.plain[name].forEach((d, i) => c.lineTo(x(1000 * green[i]), y(1000 * d)));
+        c.stroke();
+        c.setLineDash([]);
+        for (const a of p.line.anchors) {  // hollow: hardly any grey there, not counted (natural.TRUST)
+          c.beginPath();
+          c.arc(x(1000 * a.green), y(1000 * a[name]), 6, 0, 2 * Math.PI);
+          c.fillStyle = a.sure < 0.5 ? "#161616" : "#fff";
+          c.lineWidth = 2;
+          c.strokeStyle = a.sure < 0.5 ? "#fff" : "#161616";
+          c.fill();
+          c.stroke();
+        }
+      }
     }
     c.restore();
     c.fillStyle = dim;
@@ -171,19 +201,21 @@ function lines() {
   const film = far.length ? (far.length === 2 && Object.keys(now.strips).length === 2 ? "The two strips have a different film base: perhaps two films." : `Strip ${listed(far)}: the film base is far from the others'. Perhaps another film.`) : "";
   const others = (n) => `${count(n)} you corrected will look different: ${n === 1 ? "its" : "their"} filters (CMY) are set aside with the start colours ${n === 1 ? "it" : "they"} had. Undo brings everything back`;
   if (out) {
-    const row = frames(), chosen = ticked(), go = (every) => ask("", { frames: chosen, every });
+    const row = frames(), chosen = ticked(), go = (every) => ask("", { frames: chosen, every, method: method() });
     all.push([working ? "Applying…" : `${chosen.length} of ${count(row.length)} ticked. Click those with very different light (sunset, lamps) to leave them out.`, plots.whole,
       ...(keep ? [button("Apply to uncorrected frames", `New start colours from the ${count(chosen.length)} ticked. The ${count(keep)} you corrected stay${keep === 1 ? "s as it is" : " as they are"}. Undo brings everything back`, () => go(false), !chosen.length),
         button("Apply to all frames", `New start colours from the ${count(chosen.length)} ticked, for all ${row.length}. ${others(keep)}`, () => go(true), !chosen.length)]
         : [button("Apply to roll", `New start colours from the ${count(chosen.length)} ticked, for all ${row.length} of the roll. Undo brings everything back`, () => go(false), !chosen.length)]),
       button("Cancel", "Leave everything as it is", () => { out = null; paint(); })]);
   } else if (start && scan()?.start?.on) {
-    const this_ = mine() !== start.key;
-    all.push([this_ ? "This frame keeps the start colours it was corrected on." : `${start.called}, from ${count(start.frames.length)} of the roll.${other ? ` ${count(other)} you corrected keep${other === 1 ? "s its" : " their"} own start colours.` : ""}`,
+    const this_ = !isRolls(mine());
+    all.push([this_ ? "This frame keeps the start colours it was corrected on." : `Measured from ${count(start.frames.length)} of the roll.${other ? ` ${count(other)} you corrected keep${other === 1 ? "s its" : " their"} own start colours.` : ""}`,
       ...(this_ ? [button("Use roll colours", "This frame only. Its filters (CMY) are set aside with the start colours it had. Undo brings them back", () => ask("/use", { strip: scan().id, frame: shown() }))]
         : other ? [button("Apply to all frames", others(other), () => ask("/every", {}))] : []),
       ...(many() ? [button("Choose frames again…", `Tick the frames to measure once more, also in strips that came later. Now ${count(start.frames.length)}. Nothing changes until you apply`, choose)] : [])]);
   }
+  const here = now?.strips?.[scan()?.id]?.develop, other_ = Object.values(now?.strips || {}).filter((s) => s.develop !== here).length;
+  if (many() && here && other_ && !out) all.push([`${count(other_, "strip")} of the roll ${other_ === 1 ? "is" : "are"} ${here === "natural" ? "Classic" : "Natural"}.`, button(`${here === "natural" ? "Natural" : "Classic"} for the whole roll`, "Every strip of the roll as this one is developed, and strips that come later. The filters, brightness and contrast of the other develop are kept: they come back with it", () => ask("", { develop: here, roll: true }, `/api/develop?scan=${encodeURIComponent(scan().id)}`))]);
   if (now?.undo && !out) (all.at(-1) || all[all.push([""]) - 1]).push(button("Undo", { measure: "Back to the start colours the roll had before", every: "The corrected frames back to their own start colours", strip: "This strip back to the start colours it had", frame: "That frame back to the start colours it had" }[now.undo] || "", () => ask("/undo", {})));
   if (film && (out || start)) all.push([film]);
   if (wrong) all.push([wrong]);
@@ -197,6 +229,7 @@ function paint() {
   roll.classList.toggle("asked", !!out);
   roll.disabled = working;
   box.hidden = $("film-line").hidden || roll.hidden;
+  $("film-line").classList.toggle("alone", roll.hidden && document.querySelector("#film-line button[data-own].on") !== null);  // nothing to choose
   banner.hidden = !out;
   if (out) {
     const row = frames(), chosen = ticked();
@@ -213,7 +246,7 @@ roll.onclick = () => {
   if (!now || working) return;
   if (out) { out = null; paint(); } else if (!now.start) choose();
   else if (!scan().start?.on) ask("/use", { strip: scan().id });
-  else if (mine() !== now.start.key) ask("/use", { strip: scan().id, frame: shown() });
+  else if (!isRolls(mine())) ask("/use", { strip: scan().id, frame: shown() });
 };
 let of = "";
 window.addEventListener("optiscan:frame", (e) => {  // another frame, or a correction was saved
@@ -221,4 +254,5 @@ window.addEventListener("optiscan:frame", (e) => {  // another frame, or a corre
   of = scan()?.id;
   look();
 });
+window.addEventListener("optiscan:opened", () => look());  // opened anew: on another start perhaps
 window.addEventListener("optiscan:row", () => { paint(); look(); });

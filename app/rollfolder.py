@@ -185,7 +185,7 @@ def key(scan, n: int, s: dict | None = None) -> str:
     way += mouldwork.way(dust.marks_of(scan), n)  # [] with the switch off: the keys of before stay true
     gains = None if scan.gains is None else zlib.crc32(scan.gains.tobytes())
     what = [bool(scan.mirror), [int(v) for v in scan.windows[n - 1]], scan.dpi, scan.width, numbers, scan.numbers_of(n)["frames"][n - 1],
-            {k: v for k, v in s.items() if k != "patch" and (v or k != "colour_noise")}, scan._written(), gains, marks, way]
+            {**scan.read_by(n, s), **({"colour_noise": s["colour_noise"]} if s.get("colour_noise") else {})}, scan._written(), gains, marks, way]
     return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
 
 
