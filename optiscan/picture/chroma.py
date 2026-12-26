@@ -26,8 +26,9 @@ from . import chain, colour, detail, natural
 from .threads import in_order
 
 KEY = "colour_noise"   # the setting of a frame, 0..100 (chain.LIMITS)
-DEFAULT = 60.0         # what the frames of a new scan start with (app/openscan.py); one made before has 0
-RADIUS = 2.5 / 60.0    # px at 3600 dpi for 1 of the slider: 2.5 at the default, 4.2 at the end
+DEFAULT = 30.0         # what the frames of a new scan start with (app/colournoise.py); one made before has 0. At 60 a small pale
+                       # glint, the wet light on a lid or a lip, takes on the colour of the skin round it (the user, 2026-12-26)
+RADIUS = 2.5 / 60.0    # px at 3600 dpi for 1 of the slider: 1.25 at the default, 2.5 at 60, 4.2 at the end
 SLOPE = (6.0, 14.0)    # CIELAB units over the radius: under the first the slope of the low band is noise, over the second a border
 STANDS = (10.0, 22.0)  # and what stands out of the low band
 BLOCK = 256            # rows at a time
