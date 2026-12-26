@@ -323,7 +323,7 @@ function showInfrared() {
 // The switch is here and above Scan (local addition: it was not found here): one choice, both show it.
 function setInfrared(on) {
   $("set-infrared").checked = $("sc-infrared").checked = on;
-  setPref("infrared", on);
+  setPref("infrared", on).then(() => window.dispatchEvent(new Event("optiscan:rolls")));  // whether new strips start with Repair mould hangs on it (rolls.js)
   showInfrared();
 }
 for (const id of ["set-infrared", "sc-infrared"]) $(id).onchange = () => setInfrared($(id).checked);

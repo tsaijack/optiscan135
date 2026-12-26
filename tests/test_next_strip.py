@@ -108,6 +108,22 @@ class NextStrip(Strips):
         self.assertEqual((self.about(first)[0], self.about(second)), (one, (two, [(2, False)])))
         self.assertEqual(self.files(first), files)
 
+    def test_the_pass_of_the_job_before_is_told_apart_from_that_of_the_job_begun(self):
+        station = self.station()
+        one = self.preview(station)
+        self.assertNotIn("before", station.snapshot()["pass"])  # it is over: that is what is shown
+        passes, submit = [], station._submit
+
+        def pressed(name, fn):
+            def held():
+                passes.append(station.snapshot()["pass"])
+                fn()
+                passes.append(station.snapshot()["pass"])
+            return submit(name, held)
+        with mock.patch.object(station, "_submit", pressed):
+            self.scan(station, one)
+        self.assertEqual([(p["dpi"], p.get("before")) for p in passes], [(300, True), (3600, None)])
+
     def test_the_same_strip_again_adds_to_it(self):
         station = self.station()
         one = self.preview(station)
@@ -384,6 +400,12 @@ class Words(unittest.TestCase):
         self.assertEqual(said[1:5], [[False, new, "Same strip again", False], [False, same, "It is a new strip", False], [False, same, "It is a new strip", True], [False, new, None, False]])
         self.assertTrue(said[5][0])
         self.assertEqual(said[6], [["same-strip", {"same": True}], ["same-strip", {"same": False}]])
+
+    def test_a_job_that_has_no_pass_of_its_own_yet_is_not_told_with_the_one_before(self):
+        said = self.run_line("""const go = (pass, more) => { tell({ busy: "scan", strip: "p1", next_strip: "new", pass, ...more }); said.push(line()[0]); }, old = { dpi: 3600, frames_total: 6, got: 600, total: 600, before: true };
+            go(old); go({ dpi: 300, got: 0 }); go({ dpi: 300, got: 9, before: true }, { next_strip: null }); go({ dpi: 3600, got: 0 }); go({ dpi: 3600, got: 5 }); go({ dpi: 3600, got: 0, total: 600, frames_total: 6 }); go(null);""")
+        self.assertEqual(said, ["Scanner: strip 3, getting ready", "Scanner: strip 3, preview", "Scanner: strip 1, getting ready", "Scanner: strip 3, getting ready", "Scanner: strip 3, scanning",
+                                "Scanner: strip 3, frame 1 of 6", "Scanner: strip 3, getting ready"])
 
     def test_what_the_scanner_does(self):
         said = self.run_line("""const pass = { id: 7, dpi: 3600, frames_total: 6, frame: 5 }, go = (s, tab) => { tell(s); said.push(line(tab)); };

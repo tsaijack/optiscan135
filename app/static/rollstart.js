@@ -199,7 +199,8 @@ function draw(p) {
 // ---------- the line under the choice ----------
 const button = (text, title, onclick, disabled = false) => make("button", { textContent: text, title, onclick, disabled: disabled || working });
 const listed = (names) => names.map((s) => many()?.strips().indexOf(s) + 1 || s).join(", ");
-const turn = (develop) => button(`${develop === "natural" ? "Natural" : "Classic"} for the whole roll`, "Every strip of the roll as this one is developed, and strips that come later. The filters, brightness and contrast of the other develop are kept: they come back with it", () => ask("", { develop, roll: true }, `/api/develop?scan=${encodeURIComponent(scan().id)}`));
+const called = (develop) => (develop === "natural" ? "Natural" : "Classic");
+const turn = (develop, other) => button(`${called(develop)} for the whole roll`, `${other ? "Every strip of the roll as this one is developed, and strips that come later" : `Strips that come later begin with ${called(develop)} too: those that are here have it already`}. The filters, brightness and contrast of the other develop are kept: they come back with it`, () => ask("", { develop, roll: true }, `/api/develop?scan=${encodeURIComponent(scan().id)}`));
 function lines() {
   const start = now?.start, keep = Object.values(now?.strips || {}).reduce((sum, s) => sum + s.corrected, 0), other = Object.values(now?.strips || {}).reduce((sum, s) => sum + s.other.length, 0), far = Object.keys(now?.far || {}), all = [];
   const film = far.length ? (far.length === 2 && Object.keys(now.strips).length === 2 ? "The two strips have a different film base: perhaps two films." : `Strip ${listed(far)}: the film base is far from the others'. Perhaps another film.`) : "";
@@ -241,8 +242,9 @@ function paint() {
     );
   }
   const here = now?.strips?.[s?.id], other = here?.turns ? Object.values(now.strips).filter((o) => o.turns && o.develop !== here.develop).length : 0;  // black and white film and slides have neither
-  turning.hidden = $("develop-line").hidden || !many() || !other || !!out;
-  turning.replaceChildren(...(turning.hidden ? [] : [turn(here.develop)]));
+  turning.hidden = $("develop-line").hidden || !many() || !here?.turns || !(other || now.begins !== here.develop) || !!out;  // also where the roll does not know it yet
+  const again = (other && window.optiscanRollState?.again()) || 0;
+  turning.replaceChildren(...(turning.hidden ? [] : [turn(here.develop, other), ...(again ? [make("small", { textContent: `${count(again, "repaired frame")} will have to be repaired again.` })] : [])]));
   plotted();
   box.replaceChildren(...(box.hidden || !s ? [] : lines()).map(([text, ...buttons]) => make("div", {}, ...(text ? [make("span", { textContent: text })] : []), ...buttons)));
   ticks();
@@ -261,3 +263,4 @@ window.addEventListener("optiscan:frame", (e) => {  // another frame, or a corre
 });
 window.addEventListener("optiscan:opened", () => look());  // opened anew: on another start perhaps
 window.addEventListener("optiscan:row", () => { paint(); look(); });
+window.addEventListener("optiscan:again", paint);  // how many repairs it would cost is known now (rollstate.js)

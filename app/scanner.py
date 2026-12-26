@@ -687,6 +687,8 @@ class Station(LivePicture):
             self._busy, self._error, self._out_after = name, None, False
             self._moving, self._live_failed, self._notes = None, False, []
             self._stopping, self._stop_text = False, None
+            if self._pass:
+                self._pass = {**self._pass, "before": True}  # of an earlier job, till this one has its own: the page says nothing of it (nextstrip.js); local addition
             self._forget_cancel()  # a Cancel from here on belongs to this job, and is kept until a driver call sees it
             if self._worker is None:
                 self._worker = threading.Thread(target=self._work, daemon=True, name="scanner")

@@ -2,7 +2,8 @@
 scans folder, for the Rolls page (static/rolls.js). Local addition (Film-scanner, 2026-12-24), not upstream; server.py calls
 `route` for /api/rolls/..., the station tells `Joining` when a job is done, strips.py and server.py call `forget` for a scan deleted.
 
-    {"version": 1, "id", "name", "notes", "strips": [names of scan folders, in order], "start": null, "order": place among the rolls}
+    {"version": 1, "id", "name", "notes", "strips": [names of scan folders, in order], "start": null, "order": place among the rolls,
+     "develop", "mould": what its new strips take, once a person has said it for the whole roll (app/rollkeeps.py)}
 
 A roll only names its strips: undoing one, or losing its file, takes nothing from a scan. A strip is in one roll at most (of two
 files that name it, the first in order counts). One whose folder is gone stays named, and the page shows it as missing. What this
@@ -32,7 +33,10 @@ from openscan import Scan, film_numbers  # noqa: E402  (app/openscan.py)
 
 FOLDER, VERSION, NAME_LIMIT, NOTES_LIMIT = "rolls", 1, 80, 4000
 ID = re.compile(r"[A-Za-z0-9-]{1,40}")
-_changing = threading.RLock()  # the page and the station change rolls
+# The page and the station change rolls; a file is read and written whole under it. THE ORDER OF THE LOCKS of all that has to do with a roll: who holds one takes
+# only those after it. mouldwork.pressing (Repair mould is switched for all of a roll), Handler.cut_lock, rollstart._acting (the start or the develop of strips),
+# dust._open_lock, the lock of the marks of a strip, and this one last. So nothing that waits for another is called with this one held: `_joined` comes after it.
+_changing = threading.RLock()
 
 
 # ---- the files ----
@@ -59,7 +63,14 @@ def listed(scans: Path) -> list:
 def _write(scans: Path, roll: dict, **values) -> None:
     folder = scans / FOLDER
     folder.mkdir(parents=True, exist_ok=True)
-    atomic.write(folder / f"{roll['id']}.json", json.dumps({**roll, **values, "version": VERSION}, indent=1))
+    with _changing:
+        atomic.write(folder / f"{roll['id']}.json", json.dumps({**roll, **values, "version": VERSION}, indent=1))
+
+
+def note(scans: Path, roll: str, **values) -> None:
+    """These values into the file of the roll as it is at this moment: a strip that joined since the caller read it stays in it."""
+    with _changing:
+        _write(scans, _roll(listed(scans), roll), **values)
 
 
 def _roll(rolls: list, wanted) -> dict:
@@ -95,9 +106,9 @@ def new(scans: Path, name=None, names=()) -> str:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         roll = next(i for i in (stamp, *(f"{stamp}-{k}" for k in range(2, 10 ** 6))) if not (scans / FOLDER / f"{i}.json").exists())
         _write(scans, {"id": roll, "name": name, "notes": "", "strips": [], "start": None, "order": max([len(rolls), *(int(r["order"]) + 1 for r in rolls if isinstance(r["order"], (int, float)))])})
-        if mine:
-            move(scans, mine, roll)
-        return roll
+    if mine:  # with the lock given back: a strip that joins waits for others (`_changing`)
+        move(scans, mine, roll)
+    return roll
 
 
 def change(scans: Path, roll, name=None, notes=None) -> None:
@@ -131,7 +142,13 @@ def move(scans: Path, names: list, roll=None, before=None) -> None:
                 _write(scans, r, strips=after[r["id"]])
         came = [n for n in names if to is not None and n not in to["strips"]]
     if came:
-        rollstart.joined(scans, to["id"], came)
+        _joined(scans, to["id"], came)
+
+
+def _joined(scans: Path, roll: str, names: list) -> None:
+    """Not with `_changing` held."""
+    import rollkeeps
+    rollkeeps.joined(scans, roll, names)
 
 
 def order(scans: Path, roll, before=None) -> None:
@@ -189,7 +206,7 @@ def join(scans: Path, name: str) -> str | None:
         if into is None:
             return None
         _write(scans, into, strips=[*into["strips"], name])
-    rollstart.joined(scans, into["id"], [name])
+    _joined(scans, into["id"], [name])
     return into["id"]
 
 
@@ -250,7 +267,14 @@ def everything(scans: Path, entries: list, open_name: str | None) -> dict:
             r.update(pictured(scans / r["name"]))
         except (OSError, ValueError, TypeError) as e:  # a scan being written, or a file someone else made
             r.update({"places": [], "at": type(e).__name__})
-    return {"rolls": listed(scans), "strips": rows, "open": open_name, "folder": str(scans)}
+    return {**_told(scans), "strips": rows, "open": open_name, "folder": str(scans)}
+
+
+def _told(scans: Path) -> dict:
+    """The rolls, and what new strips of each begin with (rollkeeps.begins)."""
+    import rollkeeps
+    there = listed(scans)
+    return {"rolls": there, "begins": {r["id"]: rollkeeps.begins(scans, r) for r in there}}
 
 
 _quiet: dict = {}  # folder -> (what it was read from, a Scan of its cache): the last KEEP of them
@@ -341,7 +365,7 @@ def _changed(scans: Path, what: str, body: dict) -> dict:
         order(scans, body.get("id"), body.get("before"))
     else:
         undo(scans, body.get("id"))
-    return {"rolls": listed(scans), **({"id": made} if made else {})}
+    return {**_told(scans), **({"id": made} if made else {})}
 
 
 def route(handler, method: str, parts: list, query: dict, scans: Path, entries) -> None:
@@ -360,6 +384,9 @@ def route(handler, method: str, parts: list, query: dict, scans: Path, entries) 
         if parts == ["state"]:  # on how many of its frames each control holds
             import rollstate
             return rollstate.route(handler, method, query, scans)
+        if parts == ["mould"]:  # Repair mould for all of it, and for what comes
+            import rollkeeps
+            return rollkeeps.route(handler, method, scans)
         if parts[:1] == ["finish"]:  # its parcel, and then its scans to the Recycle Bin
             import finish
             return finish.route(handler, method, parts[1:], scans, entries)

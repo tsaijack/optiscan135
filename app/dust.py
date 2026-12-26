@@ -106,6 +106,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import sys
 import tempfile
@@ -155,6 +156,12 @@ class NotRepaired(Exception):
 
 class Misfit(NotRepaired):
     """The marks were made on another cut of the frame."""
+
+
+def reason(e: Exception) -> str:
+    """Why something failed, for the page: of a file that is named with its whole path the name alone. Local addition."""
+    said = f"{e.strerror}: {e.filename}" if isinstance(e, OSError) and e.strerror and e.filename else str(e) or type(e).__name__
+    return re.sub(r"""(?<![\w.])(?:[A-Za-z]:[\\/]+|\\\\|/)(?:[^\\/:*?"'<>|\r\n]+[\\/]+)+""", "", said)
 
 
 class Stopped(Exception):
@@ -894,6 +901,7 @@ class Marks:
             self.shared["latest"] = self
             with self.lock:
                 self.rehome()
+                self.follow_roll()
             return
         # held in this order when more than one is: mending, making(n), lock (the module's docstring says what each is for)
         self.lock, self.makings, self.mending = threading.Lock(), {}, threading.Lock()
@@ -917,6 +925,16 @@ class Marks:
                 pass
             self.data = {"frames": {}}
         self.rehome()
+        self.follow_roll()
+
+    def follow_roll(self, ended: bool = False) -> None:
+        """The frames of a strip that joined a roll since: `mouldwork.follow`. Not while frames of it are repaired or read: then as soon as that has
+        `ended` (`_run`), and what was repaired the other way is said to be repaired again. With the lock held, where others know this record already. Local addition."""
+        if mouldwork.at_work(self) and not ended:
+            return
+        with contextlib.suppress(Exception):  # it is asked again at the next opening, and must not hold this one up
+            if mouldwork.follow(self):
+                self.save()
 
     def rehome(self) -> None:
         """Marks follow their frame. After a frame was taken out or put in on the Cut table the frames that were
@@ -1299,12 +1317,20 @@ class Marks:
         return {n: self.repair_state(n) for n in range(1, self.count + 1)}
 
     def left_to_repair(self, states: dict) -> list:
-        """The frames "Repair all" would repair now: marked, and not repaired as they are marked and developed now. Not one whose marks
-        are of another cut (`fit` says so, and this writes nothing). `states`: `repair_states`. Local addition."""
+        """The frames "Repair all" would take in hand now: marked, and not repaired as they are marked and developed now, or with an infrared picture that
+        nobody has read. Not one whose marks are of another cut (`fit` says so, and this writes nothing). `states`: `repair_states`. Local addition."""
         def of_now(n):
             window = self.entry(n).get("window")
             return window is None or list(window) == self.geometry(n)["window"]
-        return [n for n, state in states.items() if state != "current" and self.marked(n) and of_now(n)]
+        return [n for n, state in states.items() if (state != "current" and self.marked(n) and of_now(n)) or self.to_read(n)]
+
+    def to_read(self, n: int) -> bool:
+        """Whether "Repair all" reads the infrared of frame n first: it was not read for the cut of now. Not where marks of another cut would have to be put
+        aside for it: that is for the person to do, with Read. Local addition."""
+        if self.infrared_read(n) is not False:
+            return False
+        window = self.entry(n).get("window")
+        return window is None or not marked_in(self.entry(n)) or list(window) == self.geometry(n)["window"]
 
     def kept(self, n: int) -> dict:
         s = self.settings(n)
@@ -1325,7 +1351,7 @@ class Marks:
             done = {**done, "current": done["of"] == self.patch_key(n, s)[1] if "of" in done else self.kept_patch(n, s) is not None}
         return {"marks": e.get("marks", []), "checked": e.get("checked", []), "review": e.get("review", []), "repaired": done,
                 "infrared_level": self.infrared_level(n), "infrared_grow": self.infrared_grow(n), "infrared_old": self.infrared_old(n),
-                "mould": mouldwork.setting(self, n), "spared": e.get("spared", []), "mould_can": mouldwork.able(self), **note}
+                "mould": mouldwork.told(self, n), "spared": e.get("spared", []), "mould_can": mouldwork.able(self), **note}
 
     # ---- dust from the infrared picture of a 135i scan ----
     def infrared_map(self):
@@ -1523,6 +1549,7 @@ class Marks:
                 was = entry.get("infrared") or {}  # what the person set stays
                 entry["infrared"] = {"places": len(found), "window": now["window"], **{k: was[k] for k in ("level", "grow") if was.get(k) is not None}}
                 entry["infrared_version"] = irmarks.VERSION
+                mouldwork.follow(self, n)
                 self.save()
             return len(found)
 
@@ -1598,6 +1625,8 @@ class Marks:
             if "review" in body:
                 entry["review"] = review
             mouldwork.put(entry, body)
+            if body.get("mould_set") in mouldwork.GIVEN_BACK and self.infrared_read(n):
+                mouldwork.follow(self, n)
             self.save()
 
     # ---- the negative of a frame, turned as the frame is now ----
@@ -1608,9 +1637,9 @@ class Marks:
 
     # ---- the jobs: one at a time, the page polls `job` ----
     def start(self, what: str, n: int, batch: dict | None = None, wait: bool = False) -> bool:
-        """False when one runs already. `wait`: the caller's own thread does it (app/rollwork.py)."""
+        """False when one runs already, or while Repair mould is switched for the whole roll. `wait`: the caller's own thread does it (app/rollwork.py)."""
         with self.lock:
-            if self.job["running"]:
+            if self.job["running"] or what in ("repair", "read") and mouldwork.pressing.locked():
                 return False
             self.job.update({"what": what, "frame": n, "running": True, "done": 0, "total": 0, "error": None, **IDLE, "boxes": [], "at": time.monotonic(),
                              **ENDED, "batch": batch})
@@ -1668,7 +1697,10 @@ class Marks:
         except Exception as e:  # shown by the page
             traceback.print_exc()
             self.job["error"] = f"{type(e).__name__}: {e}"
-        self.job["running"] = False
+        with self.lock:  # both at once: a strip that joins a roll sees that it is at work, or finds it ended
+            if mouldwork.at_work(self):
+                self.shared["latest"].follow_roll(ended=True)
+            self.job["running"] = False
 
     def step(self, name: str) -> None:
         """What the running job is at, for the page."""
@@ -1901,12 +1933,17 @@ class Marks:
 
     def _failed(self, numbers: list, e: Exception) -> None:
         with contextlib.suppress(Exception):  # the disk is full, perhaps: what is raised says so
-            of = {str(n): self.patch_key(n, self.settings(n))[1] for n in numbers if self.marked(n)}
+            of = {str(n): self.to_do_key(n) for n in numbers if self.marked(n) or self.to_read(n)}
+            now = {n: self.geometry(int(n)) for n in of}
             with self.lock:
                 for n in of:
-                    self.data["frames"][n]["repair_failed"] = {"why": str(e) or type(e).__name__, "of": of[n]}
+                    self.data["frames"].setdefault(n, {**now[n], "marks": []})["repair_failed"] = {"why": reason(e), "of": of[n]}
                 if of:
                     self.save()
+
+    def to_do_key(self, n: int) -> str:
+        """What a failed repair of frame n was of: its marks as they are developed now, or the reading of its infrared, in this cut."""
+        return f"infrared {self.geometry(n)['window']}" if self.to_read(n) else self.patch_key(n, self.settings(n))[1]
 
     def _repair(self, n: int) -> None:
         """The Repair of the page: the frame as it is developed now with its patch laid in, as repaired-N.tif and
@@ -1979,14 +2016,14 @@ class Marks:
             except Exception as e:
                 import traceback
                 traceback.print_exc()
-                add("failed", {"frame": n, "why": str(e) or type(e).__name__})
+                add("failed", {"frame": n, "why": reason(e)})
 
     def repair_all(self) -> None:
-        """The "Repair all" of the page: `repair` for every frame in its order, but those that are repaired as they are
-        marked now. Only what is marked is repaired: the infrared is never read here (the person's choice, 2026-12-22), so a
-        frame with nothing marked is passed over, and marks of another cut are not put aside. A frame that cannot be
-        repaired is noted and the next one is gone on to. `job["batch"]` says how far it is (BATCH; always a new dict: the
-        page reads it meanwhile). Local addition."""
+        """The "Repair all" of the page: every frame in its order, but those that are repaired as they are marked now. The infrared of one that nobody has
+        read is read first (`to_read`; the person's choice, 2026-12-26), which puts its marks in and switches Repair mould on when the roll uses it, then
+        `repair`. A frame with nothing marked then is passed over, and marks of another cut are not put aside. A frame that cannot be read or
+        repaired is noted and the next one is gone on to. What was read stays read, whatever comes after. `job["batch"]` says how far it is (BATCH;
+        always a new dict: the page reads it meanwhile). Local addition."""
         def say(**now):
             self.job["batch"] = {**self.job["batch"], **now}
 
@@ -1997,7 +2034,7 @@ class Marks:
         todo = []
         for n in range(1, self.count + 1):
             self.halt()
-            if self.is_current(n):
+            if self.is_current(n) and not self.to_read(n):
                 add("already", n)
             else:
                 todo.append(n)
@@ -2019,6 +2056,19 @@ class Marks:
                 if n > marks.count:
                     raise NotRepaired("the film was cut anew meanwhile: this frame is no more")
                 marks.fit(n)
+                if marks.to_read(n):
+                    self.step("infrared")
+                    try:
+                        marks.infrared_once(n, asked=True)
+                    except Exception as e:
+                        marks._failed([n], e)
+                        raise
+                    add("read", n)
+                    self.halt()
+                    self.step("developing")
+                if marks.is_current(n):  # by hand before, and the infrared shows nothing more
+                    add("already", n)
+                    continue
                 if not marks.marked(n):
                     add("unmarked", n)
                     continue
@@ -2029,7 +2079,7 @@ class Marks:
             except Exception as e:
                 import traceback
                 traceback.print_exc()
-                add("failed", {"frame": n, "why": str(e) or type(e).__name__})
+                add("failed", {"frame": n, "why": reason(e)})
 
 
 _open: dict | None = None  # the folder of a scan -> the Marks of the scan the editor made of it last
