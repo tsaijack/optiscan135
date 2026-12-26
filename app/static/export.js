@@ -356,6 +356,12 @@ const LEFT = "optiscan-export-left";  // sessionStorage: the strips an export ha
 let leaving = false;  // the page goes: its request is cut off, and that is no failure of the export
 window.addEventListener("beforeunload", () => { leaving = true; });
 const keepLeft = (left) => { try { left?.length ? sessionStorage.setItem(LEFT, JSON.stringify(left)) : sessionStorage.removeItem(LEFT); } catch { /* until the page is left */ } };
+/** The strips of a roll whose export failed, those with the same reason together: "strips 2, 5 (why); strip 6 (why)". Local addition. */
+function failedIn(wrong) {
+  const of = new Map();
+  for (const { at, why } of wrong) of.set(why, [...(of.get(why) || []), at]);
+  return [...of].map(([why, at]) => `strip${plural(at.length)} ${at.join(", ")} (${why})`).join("; ");
+}
 async function run(numbers, places = null) {  // numbers: of the strip the page shows (Edit); places: [{strip, own}] instead, a request for each strip, one after another
   if (running) return;
   const list = targets().filter((t) => t.on);
@@ -371,7 +377,7 @@ async function run(numbers, places = null) {  // numbers: of the strip the page 
   stop.hidden = !places || !(places[0]?.strip && window.optiscanMany);  // of a roll; a strip alone is as it was
   $("ex-go").disabled = true;
   await lookPlace(places?.[0]?.strip || optiscanStrip.id, drawTargets);
-  const done = [], jobs = !places ? [{ on: optiscanStrip.id, frames: numbers }]
+  const done = [], wrong = [], jobs = !places ? [{ on: optiscanStrip.id, frames: numbers }]
     : [...new Set(places.map((p) => p.strip))].map((on) => ({ on, frames: places.filter((p) => p.strip === on).map((p) => p.own) }));
   let on = jobs[0].on;  // the strip in work: the page may show another before it ends (strip.js)
   const rows = scan?.frames[0]?.strip ? scan.frames : null, named = (label) => (rows || window.optiscanMany?.places())?.find((f) => f.strip === on && f.film === label)?.number ?? label;  // in the row of several strips
@@ -404,21 +410,29 @@ async function run(numbers, places = null) {  // numbers: of the strip the page 
       clearInterval(poll);
       $("ex-progress").hidden = true;
     }
-    if (!r.ok) throw new Error(out.error || r.status);
+    if (!r.ok) {
+      if (jobs.length < 2) throw new Error(out.error || r.status);
+      wrong.push({ at: (window.optiscanMany?.strips().indexOf(on) ?? -1) + 1 || on, why: String(out.error || r.status).replace(/\.$/, "") });  // the other strips are exported all the same; local addition
+      window.dispatchEvent(new Event("optiscan:exported"));
+      continue;
+    }
     // one answer for all the targets: the time and the dust are of the whole export, said with the first
     const dusty = out.dust && { repaired: out.dust.repaired.map(named), unrepaired: out.dust.unrepaired.map((u) => ({ ...u, frame: named(u.frame) })) };
     for (const o of out.results.flatMap((x) => x.optisave || [])) o.frame = named(o.frame);
     list.forEach((t, i) => done.push({ t, out: { ...out.results[i], seconds: i ? 0 : out.seconds, ...(i ? {} : { dust: dusty }) } }));
     window.dispatchEvent(new Event("optiscan:exported"));  // the line about the roll (rollstate.js)
     }
+    const failed = failedIn(wrong);
+    if (failed && !done.length) throw new Error(failed);
     const files = done.reduce((n, d) => n + d.out.files.length, 0), seconds = done.reduce((n, d) => n + d.out.seconds, 0);
     const where = [...new Set(done.map((d) => `${SHORT[d.t.format]}: ${d.t.folder ? d.t.folderText || d.t.folder : place() ? inPlace(SUB[d.t.format]) : `export/${SUB[d.t.format]} beside the scan`}`))].join("; ");
     const title = done.map((d) => d.out.files.join(", ") + (d.out.note ? `. ${d.out.note}` : "")).join("\n");
     const dust = dustText(done);  // said in the line itself, not in its tooltip: dust left in a file is to be seen
     const small = done.flatMap((d) => (d.out.optisave || []).map((o) => `${o.frame}: ${Math.round(100 * o.scale)} %`));
     const saved = done.some((d) => d.out.optisave) ? `. OptiSave: ${small.length ? `frame${plural(small.length)} ${[...new Set(small)].join(", ")} of the full size` : "every frame needed the full size"}` : "";
-    note(`${halt ? "Stopped: " : ""}${files} file${plural(files)} in ${Math.round(seconds)} s. ${where}${saved}${dust ? `. ${dust}` : ""}`, title);
-    $("saved").textContent = `${halt ? "Export stopped" : "Exported"}: ${files} file${plural(files)}${dust ? `. ${dust}` : ""}`;
+    const lost = failed ? `FAILED: ${failed}. ` : "";
+    note(`${halt ? "Stopped: " : ""}${files} file${plural(files)} in ${Math.round(seconds)} s. ${lost}${where}${saved}${dust ? `. ${dust}` : ""}`, title);
+    $("saved").textContent = `${halt ? "Export stopped" : "Exported"}: ${files} file${plural(files)}${failed ? `. FAILED: ${failed}` : ""}${dust ? `. ${dust}` : ""}`;
     $("saved").title = title;
     $("ex-delete").hidden = false;  // an export is done: the temporary project can go
   } catch (e) {

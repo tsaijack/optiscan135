@@ -46,7 +46,7 @@ function setFilm(to) {
   if (to === film || !FILMS.includes(to)) return;
   film = to;
   bw = film === "bw";
-  setPref("film", film);
+  setPref("film", film).then(() => window.dispatchEvent(new Event("optiscan:rolls")));  // what new strips start with hangs on the film (rolls.js)
   fetch(optiscanStrip.url("/api/film", state.scan?.id), { method: "POST", body: JSON.stringify({ film }) })
     .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
     .then((said) => {

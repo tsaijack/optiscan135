@@ -58,6 +58,8 @@ class Words(unittest.TestCase):
 
     def test_the_words_go_with_one_frame_and_with_many(self):
         self.assertEqual(self.line("colours", ["own", YES, YES])[2:], ["Frame 1: corrected by you, keeps its own start colours"])
+        self.assertEqual(self.line("copy", ["other"] * 2, [YES] * 2)[2:], ["Strip 1: keeps its own brightness, contrast and filters"])  # one strip, of whatever many frames
+        self.assertEqual(self.line("copy", ["other"] * 2, ["other"] * 2, [YES] * 2)[2:], ["Strips 1, 2: keep their own brightness, contrast and filters"])
         self.assertEqual(self.line("colours", ["own", "own", YES])[2:], ["Frames 1, 2: corrected by you, keep their own start colours"])
         self.assertEqual(self.line("repair", [YES]), ["all", "Repaired: 1 of 1 frame"])
 
@@ -81,6 +83,15 @@ class Words(unittest.TestCase):
         self.assertEqual((said["state"], said["text"], said["why"]), ("some", "Repaired: 2 of 2 frames", ["Strip 2: could not be opened"]))
         said = rollstate.line("repair", [(1, 1, 1, "yet"), (2, 1, 2, rollstate.FAILED)], [3], [2])
         self.assertEqual((said["state"], said["text"], said["why"]), ("none", "Repaired: 0 of 2 frames", ["Strip 1: not yet", "Strip 2: could not be opened", "Strip 3: still being opened"]))
+        later = lambda words, **more: list(rollstate.line("mould", [(1, n, n, w) for n, w in enumerate(words, 1)], later=True, **more).values())  # noqa: E731
+        used = "Used in each frame when it is repaired"
+        for words, said in ((["unread"] * 3, ["On for the whole roll", [used], "all"]), ([YES, "unread"], ["On for the whole roll", [used], "all"]),
+                            ([YES, "unread", "off"], ["On for the whole roll", [used, "Frame 3: you switched it off"], "some"]), ([YES, YES], ["On for all 2 frames", [], "all"])):
+            self.assertEqual(later(words), said)
+        self.assertEqual(later(["unread"], waits=[2])[2], "some")
+        reads = "ot repaired yet. Repair reads the infrared first"
+        self.assertEqual(self.line("repair", ["unread"] * 2), ["none", "Repaired: 0 of 2 frames", "N" + reads])
+        self.assertEqual(self.line("repair", [YES, "unread", "unread"]), ["some", "Repaired: 1 of 3 frames", "Frames 2, 3: n" + reads])
         self.assertEqual(rollstate.line("mould", [(1, 1, 1, "new")], failed=[2])["text"], "On for 0 of 1 frame")  # not "off": who knows
 
     def test_every_word_a_control_can_give_has_its_text(self):
@@ -112,8 +123,10 @@ class Roll(test_finish.Roll):
         with mock.patch.object(dust, "_open", None):
             rest = rollstate.about(self.scans, self.doc(), CLOSED, of.split(","), strip, frame)
         self.assertEqual(files(self.scans), before)
-        self.assertEqual({k: rest[k] for k in ("lines", "wait", *(["mould"] if "mould" in said else []))}, {k: said[k] for k in said if k != "id"})
+        self.assertEqual({k: rest[k] for k in ("lines", "wait", *(["mould"] if "mould" in said else []))}, {k: said[k] for k in said if k in ("lines", "wait", "mould")})
+        self.assertEqual({k: rest.get(k) for k in ("again", "keeps", "able")}, {k: said.get(k) for k in ("again", "keeps", "able")})
         rollstate._kept.clear()
+        self.notes = {k: v["note"] for k, v in said["lines"].items() if "note" in v}
         return {k: [v["state"], v["text"], *v["why"]] for k, v in said["lines"].items()}
 
     def settle(self):
@@ -182,7 +195,7 @@ class Copy(Roll):
                 self.set(name, n, brightness=5, saturation=1.3)
         self.assertEqual(self.state("copy", 1)["copy"][0], "all")
         self.post(f"/api/develop?scan={B}", {"develop": "natural"})  # brightness is put by: Copy leaves it alone there
-        self.assertEqual(self.state("copy", 1)["copy"], ["some", "Same corrections as this frame: 6 of 12", "Strip 2: keep their own brightness, contrast and filters"])
+        self.assertEqual(self.state("copy", 1)["copy"], ["some", "Same corrections as this frame: 6 of 12", "Strip 2: keeps its own brightness, contrast and filters"])
         self.set(B, 1, saturation=1.0)
         self.assertEqual(self.state("copy", 1)["copy"][2:], ["Frame 7: corrected differently", "Frames 8-12: keep their own brightness, contrast and filters"])
 

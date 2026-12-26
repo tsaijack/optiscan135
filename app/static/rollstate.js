@@ -21,7 +21,7 @@ const WINDOWS = { edit: ["develop", "colours", "copy"], export: ["export"] };
 const wanted = () => (inDust ? (innerWidth ? ["mould", "repair"] : []) : WINDOWS[Object.keys(WINDOWS).find((w) => $("app").classList.contains(`tab-${w}`))] || []);
 const shown = () => window.debug?.state, strip = () => (inDust ? optiscanStrip.id : window.optiscanShows?.());
 
-let said = {}, used = {}, timer = 0, asked = 0;  // what the program said last: {line: ...}, {strip: its frames with Repair mould}
+let said = {}, used = {}, again = 0, timer = 0, asked = 0;  // what the program said last: {line: ...}, {strip: its frames with Repair mould}, rollstate._again
 /** The line of a control: of the two develops the one of the frame shown. */
 const of = (what) => (what === "develop" ? said[shown()?.scan?.frames?.[shown().frame - 1]?.natural ? "natural" : "classic"] : said[what]);
 function paint() {
@@ -31,7 +31,7 @@ function paint() {
     if (!now || line.dataset.says === key) continue;
     line.dataset.says = key;
     line.className = `roll-state ${now.state}`;
-    line.replaceChildren(make("span", { textContent: now.text }), ...(what === "mould" && now.state !== "none" ? [make("i", { textContent: "M", title: "The frames with this sign use Repair mould" })] : []), ...now.why.map((w) => make("small", { textContent: w })));
+    line.replaceChildren(make("span", { textContent: now.text }), ...(what === "mould" && now.state !== "none" ? [make("i", { textContent: "M", title: "The frames with this sign use Repair mould" })] : []), ...now.why.map((w) => make("small", { textContent: w })), ...(now.note ? [make("small", { className: "later", textContent: now.note })] : []));
   }
   if (!inDust) return;
   const sign = (card, on) => { if (on !== ("mould" in card.dataset)) if (on) card.dataset.mould = ""; else delete card.dataset.mould; };
@@ -49,6 +49,8 @@ async function look() {
   if (got) {
     for (const what of parts.flatMap((p) => (p === "develop" ? ["natural", "classic"] : [p]))) said[what] = got.lines?.[what] || null;
     used = got.mould || used;
+    if (parts.includes("mould")) window.optiscanMould?.roll(got.id ? { keeps: got.keeps === true, able: got.able !== false || got.wait, todo: got.todo > 0, on: Object.values(got.mould || {}).some((n) => n.length) || got.wait } : null);
+    if (parts.includes("develop") && again !== (got.again?.repaired || 0)) { again = got.again?.repaired || 0; window.dispatchEvent(new Event("optiscan:again")); }
   }
   document.body.classList.remove("states-old");
   paint();
@@ -61,7 +63,7 @@ function ask(ms = SOON) {
   clearTimeout(timer);
   timer = setTimeout(look, ms);
 }
-window.optiscanRollState = { ask };
+window.optiscanRollState = { ask, again: () => again };
 window.addEventListener("optiscan:row", () => { paint(); ask(0); });  // another roll, a strip more, the row drawn anew
 if (inDust) {
   let there = innerWidth > 0;

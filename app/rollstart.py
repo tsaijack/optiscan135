@@ -18,7 +18,8 @@ has put on Natural. What such a strip has more in its file:
         "twin" in the starts of a roll: the key of the other one of the two measured from the same frames
     "tone": {develop: {frame: {"brightness", "contrast"}}}: those two belong to the develop they were set in, put by like the filters
     "left": "roll", "stay", "back" and "undo" as they are in the other develop. A turn puts these in place of those here and the other way round, and every
-        act on the strip is done to both (`_act`): a frame corrected in one alone keeps its start there and not in the other."""
+        act on the strip is done to both (`_act`): a frame corrected in one alone keeps its start there and not in the other.
+    "with_roll": true while the develop it is in came with its roll and not by a press for this strip alone (`untouched`)."""
 
 from __future__ import annotations
 
@@ -371,7 +372,7 @@ def _change(folder: Path, does) -> bool:
         new, cmy = said
         new = dict(new)
         now = new.pop("line")
-        loose = {"undo": None, "back": None, "left": None}
+        loose = {"undo": None, "back": None, "left": None, "with_roll": None}
         if {**new, **loose} == {**doc, **loose} and not cmy and now == line:  # no picture changes: noted, and that is all
             if new != doc:
                 atomic.write(folder / FILE, json.dumps(new, indent=1))
@@ -498,7 +499,22 @@ def _turned(doc: dict, edits: dict, to: str, more: dict) -> tuple | None:
     at = _labels(doc["left"] if doc.get("left") else _new_view(starts, _labels(doc), to, {}, {}))
     new, changes = arranged(doc, edits, at["roll"], at["stay"])
     there = doc.get("left") or _new_view(starts, doc, to, edits, _with(edits, changes))
-    return {**{k: v for k, v in new.items() if k not in ("back", "undo")}, **there, "left": was}, changes
+    return {**{k: v for k, v in new.items() if k not in ("back", "undo", "with_roll")}, **there, "left": was}, changes
+
+
+def _with_roll(said: tuple | None, doc: dict | None = None) -> tuple | None:
+    """What `_turned` gives, of a strip that goes with its roll. `doc`: the strip as it is, when a press for the whole roll finds it in that develop already: put
+    there by a press for it alone, it goes with the roll from now on like the others."""
+    if said is None and doc and doc.get("left") and doc.get("with_roll") is not True:
+        said = doc, {}
+    return said and ({**said[0], "with_roll": True}, said[1])
+
+
+def untouched(doc: dict, edits: dict) -> bool:
+    """Whether nobody worked on the strip: no frame corrected, no start chosen for it, and it is in the develop it came with or its roll gave it."""
+    sides = [doc, doc.get("left") or {}]
+    return (not any(corrected(s) for s in edits.values()) and not any(side.get("stay") or side.get("back") for side in sides)
+            and not any((doc.get(k) or {}) for k in ("cmy", "tone")) and (not doc.get("left") or doc.get("with_roll") is True))
 
 
 def _act(does):
@@ -603,17 +619,28 @@ def follows(folder: Path, roll: dict) -> bool:
 
 def turn(scans: Path, folders: list, to: str, roll: dict | None = None, every: bool = False) -> bool:
     """The strips of `folders` in the develop `to`, every frame of them; each develop has its own filters, brightness and contrast. `roll`: the
-    one they are in; `every`: all of it, and strips that join it later. A film that is not a colour negative has no Natural: it stays as it is, also
+    one they are in; `every`: all of it, as it is by now, and strips that join it later: the roll remembers it (app/rollkeeps.py). A film that is not a colour negative has no Natural: it stays as it is, also
     one that was on it when its film was called another. Whether anything changed."""
     import rolls
-    start = roll.get("start") if roll else None
     with _acting:
+        every = every and roll is not None
+        if every:
+            roll = _now(scans, roll)
+            folders = _folders(scans, roll)
+        start = roll.get("start") if roll else None
         folders = [f for f in folders if _takes(f, turn=True)]
         _ready(folders)
-        if start and every and _facing(start, to) is not start:
-            start = _facing(start, to)
-            rolls._write(scans, roll, start=start)
-        return any([_change(f, lambda doc, edits: _turned(doc, edits, to, _entries(start) if start else {})) for f in folders])
+        if every:
+            start = _facing(start, to) if start else start
+            rolls.note(scans, roll["id"], develop=to, start=start)
+        of_roll = _with_roll if every else lambda said, doc: said
+        return any([_change(f, lambda doc, edits: of_roll(_turned(doc, edits, to, _entries(start) if start else {}), doc)) for f in folders])
+
+
+def _now(scans: Path, roll: dict) -> dict:
+    """The roll as its file says by now, asked with `_acting` held: a strip that joined since is in it."""
+    import rolls
+    return next((r for r in rolls.listed(scans) if r["id"] == roll["id"]), roll)
 
 
 def both(scans: Path, roll: dict, desk) -> None:
@@ -632,7 +659,7 @@ def both(scans: Path, roll: dict, desk) -> None:
     with _acting:
         now = next((r for r in rolls.listed(scans) if r["id"] == roll["id"]), None)
         if now and (now.get("start") or {}).get("key") == start["key"]:
-            rolls._write(scans, now, start=start)
+            rolls.note(scans, now["id"], start=start)
 
 
 def use(scans: Path, roll: dict, name: str, only=None) -> bool:
@@ -645,7 +672,7 @@ def use(scans: Path, roll: dict, name: str, only=None) -> bool:
         to = developed(read(folder) or first(folder))
         if not _fits(_facing(start, to), to):
             raise ValueError(f"The start of this roll could not be measured for {to.capitalize()}. Choose its frames again.")
-        rolls._write(scans, roll, **{"start-undo": {"act": act, "start": start, "what": "strip" if only is None else "frame"}})
+        rolls.note(scans, roll["id"], **{"start-undo": {"act": act, "start": start, "what": "strip" if only is None else "frame"}})
         return _change(folder, _act(lambda doc, edits: _give(doc, edits, start, act, False, only)))
 
 
@@ -673,10 +700,11 @@ def give(scans: Path, roll: dict, start: dict, every: bool, what: str) -> None:
     start could not be measured for stays as it is."""
     import rolls
     with _acting:
+        roll = _now(scans, roll)
         folders = [f for f in _folders(scans, roll) if _takes(f)]
         _ready(folders)
         act = f"{time.time_ns():x}"
-        rolls._write(scans, roll, start=start, **{"start-undo": {"act": act, "start": roll.get("start"), "what": what}})
+        rolls.note(scans, roll["id"], start=start, **{"start-undo": {"act": act, "start": roll.get("start"), "what": what}})
         for folder in folders:
             _change(folder, lambda doc, edits: _act(lambda *a: _give(*a, start, act, every))(doc, edits) if _fits(_facing(start, developed(doc)), developed(doc)) else None)
 
@@ -684,6 +712,7 @@ def give(scans: Path, roll: dict, start: dict, every: bool, what: str) -> None:
 def undo(scans: Path, roll: dict) -> None:
     import rolls
     with _acting:
+        roll = _now(scans, roll)
         last = roll.get("start-undo")
         if not isinstance(last, dict):
             raise ValueError("There is nothing to undo.")
@@ -691,38 +720,56 @@ def undo(scans: Path, roll: dict) -> None:
         _ready(folders)
         for folder in folders:
             _change(folder, _take_back(last["act"]))
-        rolls._write(scans, roll, start=last["start"], **{"start-undo": None})
+        rolls.note(scans, roll["id"], start=last["start"], **{"start-undo": None})
 
 
-def joined(scans: Path, roll_id: str, names: list) -> None:
-    """Strips that came into a roll take its start, but for frames corrected already. One that nothing was done to yet takes the develop of the roll too,
-    any other keeps its own. Never an error: the strip is in the roll, and its start can be chosen in Edit."""
+WAITS, FOR = 3.0, 1200.0  # seconds between two tries when a strip that joined is at work, and until it is given up
+
+
+def joined(scans: Path, roll_id: str, names: list, again: dict | None = None) -> None:
+    """Strips that came into a roll take its start, but for frames corrected already, and one that nobody worked on yet takes the develop said for the whole
+    roll (rollkeeps.develop). Of a roll for which nothing was said a strip keeps the one it has: a new scan the one all of them begin with, an older one goes to
+    Natural only when the start of the roll is of that. Never an error: the strip is in the roll, and both can be chosen in Edit. One that is repaired or
+    exported just now follows when that has ended (`again`: {strip: what it was then}), unless its start or develop was changed by hand meanwhile."""
+    import rollkeeps
     import rolls
     try:
         with _acting:
             roll = next((r for r in rolls.listed(scans) if r["id"] == roll_id), None)
-            if roll is None or not roll.get("start"):
+            if roll is None or not roll.get("start") and not rollkeeps.develop(roll):
                 return
-            start, act = _start(roll), (roll.get("start-undo") or {}).get("act", "")
+            start, act = _start(roll) if roll.get("start") else None, (roll.get("start-undo") or {}).get("act", "")
+            to = rollkeeps.develop(roll) or (NATURAL if start["method"] == NATURAL else None)
 
             def takes(doc, edits):  # a side that has it already (the strip was in this roll before) keeps all as it is
                 return None if doc.get("roll") in _entries(start) else _give(doc, edits, start, act)
 
             def comes(doc, edits, colour):
-                to = NATURAL if start["method"] == NATURAL else CLASSIC
-                fresh = colour and OWN not in (doc.get("starts") or {}) and not any(corrected(s) for s in edits.values())
-                doc, turned = fresh and _turned(doc, edits, to, _entries(start)) or (doc, {})
-                if not _fits(_facing(start, developed(doc)), developed(doc)):
-                    return None
+                there = colour and to and untouched(doc, edits) and _with_roll(_turned(doc, edits, to, _entries(start) if start else {})) or None
+                doc, turned = there or (doc, {})
+                if start is None or not _fits(_facing(start, developed(doc)), developed(doc)):
+                    return there
                 said = _act(takes)(doc, _with(edits, turned))
-                return said and (said[0], _merged(turned, said[1]))
+                return (said[0], _merged(turned, said[1])) if said else there
+            later = {}
             for folder in _folders(scans, roll, names):
+                if again is not None and again["of"].get(folder.name) != read(folder):
+                    continue
                 if _takes(folder):
-                    _ready([folder])
+                    try:
+                        _ready([folder])
+                    except Busy:
+                        later[folder.name] = read(folder)
+                        continue
                     colour = _takes(folder, turn=True)
                     _change(folder, lambda doc, edits: comes(doc, edits, colour))
+        until = again["until"] if again is not None else time.time() + FOR
+        if later and time.time() < until:
+            timer = threading.Timer(WAITS, joined, (scans, roll_id, list(later), {"of": later, "until": until}))
+            timer.daemon = True
+            timer.start()
     except Exception as e:
-        print(f"{', '.join(names)}: not on the start of the roll: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        print(f"{', '.join(names)}: does not follow its roll: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
 
 # ---- measuring ----
@@ -887,7 +934,9 @@ def far(bases: dict) -> dict:
 
 
 def about(scans: Path, roll: dict) -> dict:
-    """The start of a roll for the page. Nothing is opened or written for it. "turns": whether a strip can go to the other develop."""
+    """The start of a roll for the page. Nothing is opened or written for it. "turns": whether a strip can go to the other develop; "begins": the one the strips
+    that come later have."""
+    import rollkeeps
     import rollstate
     start, strips_ = roll.get("start") if isinstance(roll.get("start"), dict) else None, {}
     keys = list(_entries(start)) if start else []
@@ -900,7 +949,7 @@ def about(scans: Path, roll: dict) -> dict:
                                 "turns": not rollstate.film_of(folder, scan), "develop": develops(doc, label({**doc, "stay": {}}, 0)), "apart": sorted(int(n) for n in doc.get("stay") or {} if develops(doc, label(doc, n)) != develops(doc, label({**doc, "stay": {}}, 0)))}
     last = roll.get("start-undo")
     return {"id": roll["id"], "name": roll["name"], "start": {**{k: start[k] for k in ("key", "method", "version", "frames", "made")}, "keys": keys, "strips": start.get("strips") or [], "called": METHODS[start["method"]].name if start["method"] in METHODS else start["method"]} if start else None,
-            "strips": strips_, "far": far({f.name: base_of(f) for f in folders}), "undo": last.get("what") if isinstance(last, dict) else None}
+            "begins": rollkeeps.develop(roll) or NEW_DEVELOP, "strips": strips_, "far": far({f.name: base_of(f) for f in folders}), "undo": last.get("what") if isinstance(last, dict) else None}
 
 
 def route(handler, method: str, parts: list, query: dict, scans: Path) -> None:
