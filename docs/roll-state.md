@@ -21,7 +21,8 @@ in which they are said. A strip alone, without a roll, has none of this.
 - `GET /api/rolls/state?strip=&of=develop,colours,copy,mould,repair,export&frame=` works it out from the files each time. **Nothing remembers that a button was pressed**, so
   it is right after the page is loaded anew, after the program was started again and when a strip joins. The page shows the words as they come and counts nothing itself.
 - **Nothing is written and no strip is opened.** One that is open is asked; of any other the files are read (`at_rest`), with the numbers its last opening left in `app-cache`. One
-  nobody has opened yet is `still being opened`, and the page asks again after two seconds. `Look` is the record of the marks with a `save` that does nothing.
+  nobody has opened yet is `still being opened`, and the page asks again after two seconds. One whose opening failed is `could not be opened`: its frames count as not done, and the page does
+  not go on asking for it. `Look` is a copy of the record of the marks, made under its lock, with a `save` that does nothing.
 - The judgements are not made anew: whether a repair counts is `dust.Marks.is_current`, as for `Repair all`; whether an export does is `rollfolder.judged`, as in the window `Archive roll`.
 - The keys of the repairs and exports take long the first time (7 strips, 39 frames: 0.5 s and 0.2 s). They are kept until a file they hang on has another time or size (`_stamp`): 8 ms.
 - The page asks when a frame or a strip comes, a correction was saved (not while a slider is dragged), a repair, a reading or an export went on, and when a window is shown again; only for the lines of

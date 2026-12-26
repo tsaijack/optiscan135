@@ -76,6 +76,13 @@ class Words(unittest.TestCase):
         self.assertEqual((said["state"], said["text"], said["why"]), ("some", "Repaired: 2 of 4 frames", ["Strip 3, frame 1: not yet", "Strip 2: still being opened"]))
         self.assertEqual(self.line("mould", ["unread"], [rollstate.WAIT], waits=[2])[0:2], ["none", "On for 0 of 2 frames"])  # not "off": who knows
 
+    def test_a_strip_that_could_not_be_opened(self):
+        said = rollstate.line("repair", [(1, 1, 1, YES), (3, 1, None, YES)], failed=[2])  # not even how many frames it has is known
+        self.assertEqual((said["state"], said["text"], said["why"]), ("some", "Repaired: 2 of 2 frames", ["Strip 2: could not be opened"]))
+        said = rollstate.line("repair", [(1, 1, 1, "yet"), (2, 1, 2, rollstate.FAILED)], [3], [2])
+        self.assertEqual((said["state"], said["text"], said["why"]), ("none", "Repaired: 0 of 2 frames", ["Strip 1: not yet", "Strip 2: could not be opened", "Strip 3: still being opened"]))
+        self.assertEqual(rollstate.line("mould", [(1, 1, 1, "new")], failed=[2])["text"], "On for 0 of 1 frame")  # not "off": who knows
+
     def test_every_word_a_control_can_give_has_its_text(self):
         for what, words in rollstate.WHY.items():
             for word, text in words.items():
@@ -305,6 +312,63 @@ class Whole(Roll):
         said = rollstate.about(self.scans, {**self.doc(), "strips": [A, B, "20261222-190000"]}, server.Handler.desk, ["repair", "develop"], A)
         self.assertTrue(said["wait"])
         self.assertEqual(said["lines"]["repair"]["why"][-1], "Strip 3: still being opened")
+
+    def test_a_strip_that_cannot_be_opened_is_said_so_and_not_waited_for(self):
+        self.mark(A)
+        for number, spoil in enumerate((lambda f: (f / "pass.raw").write_bytes(b"x" * 1000), lambda f: (f / "pass.raw").write_bytes(b"")), 1):
+            name = f"20261222-19000{number}"
+            self.make(name)
+            spoil(self.scans / name)
+            doc = {**self.doc(), "strips": [A, name, B]}
+            self.assertTrue(rollstate.about(self.scans, doc, server.Handler.desk, ["repair"])["wait"])  # nobody has tried yet
+            self.ask("POST", "/api/open", {"name": name, "beside": True})
+            with mock.patch("traceback.print_exc"):
+                scan = self.until(lambda name=name: self.held(name), lambda s: s.error or s.ready)
+            self.assertTrue(scan.error and not scan.ready and not scan.dropped, (number, scan.error))
+            before = files(self.scans)
+            said = rollstate.about(self.scans, doc, server.Handler.desk, self.PARTS.split(","), A, 1)
+            self.assertFalse(said["wait"])
+            self.assertEqual({v["why"][-1] for v in said["lines"].values()}, {"Strip 2: could not be opened"})
+            self.assertNotIn("all", {v["state"] for v in said["lines"].values()})
+            self.assertEqual(said["lines"]["classic"]["text"], "Classic: 12 of 12 frames")
+            self.assertNotIn(name, said["mould"])
+            self.assertEqual(files(self.scans), before)
+
+    def test_one_that_was_open_before_and_fails_now_keeps_its_frames_in_the_count(self):
+        scan = self.held(B)
+        with mock.patch.object(scan, "error", "OSError: gone"):
+            said = rollstate.about(self.scans, self.doc(), server.Handler.desk, ["develop"], A)
+            self.assertEqual((said["wait"], said["lines"]["classic"]["text"], said["lines"]["classic"]["why"]), (False, "Classic: 6 of 12 frames", ["Strip 2: could not be opened"]))
+            with mock.patch.object(scan, "dropped", True):  # given up for a newer cut, which comes: no failure
+                scan.error = "replaced by a newer cut"
+                self.assertFalse(rollstate.refused(scan.dir, scan))
+                said = rollstate.about(self.scans, self.doc(), SimpleNamespace(of=lambda f: scan if f == scan.dir else self.held(f.name)), ["repair"], A)
+                self.assertNotIn("could not be opened", str(said))
+
+    def test_a_strip_with_a_link_in_its_folder_is_never_opened(self):
+        with mock.patch.object(openscan, "link_inside", lambda folder: folder / "x" if folder.name == B else None):
+            said = rollstate.about(self.scans, self.doc(), CLOSED, ["repair"], A)
+        self.assertEqual((said["wait"], said["lines"]["repair"]["why"][-1]), (False, "Strip 2: could not be opened"))
+
+    def test_the_record_written_while_it_is_looked_at(self):
+        self.mark(A)
+        m = dust.marks_of(self.held(A))
+        look = rollstate.Look(self.held(A))
+        self.assertFalse(m.lock.locked())
+        m.data["frames"]["1"]["repair_failed"] = {"why": "x", "of": "y"}
+        m.data["frames"]["5"] = {"marks": []}
+        self.assertNotIn("repair_failed", look.entry(1))  # it is as it was at one moment
+        self.assertNotIn("5", look.data["frames"])
+
+        def changes(_):
+            d = {1: 1}
+            for k in d:
+                d[k + 1] = 1
+        with mock.patch.object(rollstate, "_repair", changes):
+            status, said = self.ask("GET", f"/api/rolls/state?strip={A}&of=repair")
+        self.assertEqual((status, said["wait"]), (200, True))
+        with mock.patch.object(rollstate, "_repair", side_effect=RuntimeError("another fault")), self.assertRaises(RuntimeError):
+            rollstate._of_marks(self.scans.resolve() / A, self.held(A), "repair")
 
     def test_a_strip_in_no_roll_and_nonsense(self):
         self.make("20261222-200000")
