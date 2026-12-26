@@ -24,7 +24,7 @@ const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 document.head.append(make("link", "", { rel: "stylesheet", href: "rolls.css" }));
 
 // ---------- what there is, and what is chosen ----------
-let rolls = [], strips = [], rows = new Map(), open = null, scans = "", loaded = false;
+let rolls = [], strips = [], rows = new Map(), open = null, scans = "", loaded = false, begins = {};  // begins: roll -> what its new strips start with (rollkeeps.begins)
 const KEPT = "optiscan-rolls";
 // strip: the one chosen last; roll: the roll chosen, null when a strip is; of: {roll: the strip of it chosen last}; at: the scan that was open then
 let chosen = { strip: null, roll: null, of: {}, at: null };
@@ -100,7 +100,7 @@ async function load() {
   const got = await ask("");
   if (!got) return;
   clearTimeout(again);
-  ({ rolls, strips } = got);
+  ({ rolls, strips, begins } = got);
   scans = got.folder;
   rows = new Map(strips.map((s) => [s.name, s]));
   if (!loaded) open = chosen.at;
@@ -113,7 +113,7 @@ async function load() {
 }
 async function changed(what, body) {
   const got = await ask(`/${what}`, body);
-  if (got) { rolls = got.rolls; draw(); }
+  if (got) { ({ rolls, begins } = got); draw(); }
   return got;
 }
 const move = async (names, roll, before = null) => { marked.clear(); await changed("move", { strips: names, roll, before }); };
@@ -275,7 +275,7 @@ function mark() {
 async function newRoll(names) {
   const got = await ask("/new", { strips: names });
   if (!got) return;
-  rolls = got.rolls; naming = got.id;
+  ({ rolls, begins } = got); naming = got.id;
   marked.clear();
   choose({ roll: got.id });
   draw();
@@ -610,6 +610,8 @@ sheet.addEventListener("wheel", (e) => {
 // ---------- the Scan window: where new strips go ----------
 const goes = make("select", "rolls-into", {});
 $("sc-options").after(make("label", "rolls-into-row", { className: "field", title: "A strip that is scanned joins this roll by itself. A strip scanned further stays in the roll it is in. A preview joins none" }, make("span", "", { textContent: "New strips go to" }), goes));
+const starts = make("div", "rolls-begin", { className: "note", hidden: true, title: "Natural or Classic, and Repair mould, as they were set for the whole roll in Edit and Dust" });
+$("rolls-into-row").after(starts);
 const into = (id) => {  // chosen after what was chosen on this page: the strips that come are followed
   setPref("rolls", { ...pref("rolls", {}), into: id });
   chosen.held = false;
@@ -619,11 +621,13 @@ function destination() {
   const now = pref("rolls", {})?.into;
   goes.replaceChildren(new Option("No roll", ""), ...rolls.map((r) => new Option(r.name, r.id)), new Option("New roll", "new"));
   goes.value = rolls.some((r) => r.id === now) ? now : "";
+  starts.textContent = (goes.value && begins[goes.value]) || "";
+  starts.hidden = !starts.textContent;
 }
 goes.onchange = async () => {
   if (goes.value !== "new") { into(goes.value || null); return; }
   const got = await ask("/new", {});
-  if (got) { rolls = got.rolls; into(got.id); } else destination();
+  if (got) { ({ rolls, begins } = got); into(got.id); } else destination();
 };
 
 // ---------- what makes the lists anew ----------
@@ -633,6 +637,7 @@ window.addEventListener("optiscan:snapshot", (e) => {
   if (d.last_scan !== last || (wasBusy && !d.busy)) { last = d.last_scan; load(); }
   wasBusy = !!d.busy;
 });
+window.addEventListener("optiscan:rolls", () => load());  // something was set for a whole roll (mould.js in the page of Dust)
 window.addEventListener("optiscan:opened", () => { if (loaded && rows.has(optiscanStrip.id) && shows(optiscanStrip.id)) mark(); load(); });
 say(sessionStorage.getItem("optiscan-strips-said") || "");
 sessionStorage.removeItem("optiscan-strips-said");

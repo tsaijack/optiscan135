@@ -2,7 +2,7 @@
 // again. The server says it by what "Repair all" goes by (app/dust.py Marks.repair_state). Its contact with main.js and
 // export.js is the DOM: their cards carry the number of the frame (data-n), and a frame that goes out has the class "on" in Export;
 // main.js says besides which strip is shown (optiscanShows) and what a frame is called (optiscanLabel).
-// Above the Export button it says which of those have an infrared picture nobody read (Dust window, Read): what dust it would show
+// Above the Export button it says which of those have an infrared picture nobody read (Dust window, Repair … frames or Read): what dust it would show
 // is not known, so it is not repaired in the files. Nothing is held back for it. Local addition (Film-scanner), not upstream.
 const SIGNS = {
   current: ["✓ Repaired", "The dust of this frame is repaired"],
@@ -31,7 +31,7 @@ function paint() {
 function tell() {
   const line = document.getElementById("ex-unread");
   const out = [...rows[1].querySelectorAll(".ex-card.on")].filter((c) => said("infrared_read", c) === false).map((c) => (c.dataset.strip ? c.dataset.n : window.optiscanLabel?.(c.dataset.n)) ?? c.dataset.n);
-  const text = !out.length ? "" : `Infrared not read in frame${out.length > 1 ? "s" : ""} ${out.join(", ")}: dust is not repaired there, except where you marked it. To have it repaired, read it in the Dust window first.`;
+  const text = !out.length ? "" : `Infrared not read in frame${out.length > 1 ? "s" : ""} ${out.join(", ")}: dust is not repaired there, except where you marked it. To have it repaired, press Repair … frames in the Dust window first: it reads the infrared too.`;
   if (line.textContent !== text) line.textContent = text;
   line.hidden = !text;
 }

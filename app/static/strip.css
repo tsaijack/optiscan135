@@ -39,7 +39,13 @@
 .only-this { justify-content: flex-end; }
 .only-this[hidden] { display: none; }
 .only-this button { flex: none; padding: 2px 10px; font-size: 11px; }
-body.roll-works :is(#stop-row, #ir-stop-row) { display: none; }
+body.roll-works :is(#stop-row, #ir-stop-row, #bar, #ir-bar) { display: none; }
+#whole .roll-state { margin: 4px 0 8px; }
+#whole #mould-whole { margin-bottom: 10px; padding-bottom: 2px; border-bottom: 1px solid var(--line-soft); }
+.roll-state small.later { color: var(--text); }
+#develop-roll small { display: block; margin-top: 2px; font-size: 11px; color: var(--dim2); }
+#rolls-begin { margin: -2px 0 6px; color: var(--text-hi); }
+#rolls-begin[hidden] { display: none; }
 #ex-stop { margin-top: 6px; }
 #ex-stop[hidden] { display: none; }
 /* The start of the colours of a roll: the line under Measured, Roll, and the ticks on the frames (rollstart.js). */

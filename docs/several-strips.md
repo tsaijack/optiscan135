@@ -42,11 +42,11 @@ deleted, or the roll is undone. The strip whose frame is worked on is never exch
   frame says its strip itself. Code that asks for a frame by its number alone gets that of the wrong strip here.
 - **No number that is not sure.** After a strip whose frames nobody knows yet (never opened) the numbers are shown as "…" until it is open.
 - **Repair 6 frames, Read 6 new frames** (Dust) are of the whole roll, with the same words as for one strip. The number is what is left to do (`to_repair`, `infrared_read` of
-  `GET /api/dust/states`); what is done is passed over. "This strip only" is there when what is left lies on more strips. `app/rollwork.py` does one strip after the other as the buttons do for one strip, in the program, so it goes on
+  `GET /api/dust/states`); what is done is passed over. Repair reads the infrared first where nobody has (`docs/roll-remembers.md`), and its number counts those frames. "This strip only" is there when what is left lies on more strips. `app/rollwork.py` does one strip after the other as the buttons do for one strip, in the program, so it goes on
   whichever strip is looked at and when the page is loaded anew; not when the program ends. `GET /api/rolls/work` says how far it is. Stop ends it, also the
   Stop of the strip in work.
 - **Export** sends a request for each strip, one after another, from the page; Stop ends it after the frame in work (`POST /api/export/stop`). A page loaded anew goes
-  on with the strips left (`sessionStorage`), a page that is closed does not. Files are named by the number on the strip; a box in Export
+  on with the strips left (`sessionStorage`), a page that is closed does not. A strip that cannot be exported stops no other: `FAILED: strip 2 (why)` is said at the end. Files are named by the number on the strip; a box in Export
   puts the number in the row before it. What has no folder of its own goes into one with the name of the roll (`app/rollfolder.py`).
 - **Copy to all frames of the roll** (`static/rollcopy.js`), an icon, is beside "Copy to all frames", which stays of the one strip. It asks first and can be taken back.
 - Of the strip of the frame chosen only: the kind of film, **Start colours** (but for Roll: `roll-start.md`), Auto crop.

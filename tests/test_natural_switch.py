@@ -586,17 +586,20 @@ class Mixed(Files):
                         for key in [k for k in of if k[0] == name]:
                             del of[key]
                 into, doc = self.now()["start"], self.doc(name)
-                at, worked = rollstart.developed(doc), doc.get("left") or self.state(name) != [("", [0, 0, 0], 0, chain.CONTRAST, 1)] * 4
+                at = rollstart.developed(doc)
+                to = self.now().get("develop") or into and rollstart.develops({"starts": {into["key"]: into}}, into["key"]) == NATURAL and NATURAL or at  # what was said for the whole roll
+                worked = (doc.get("left") and not doc.get("with_roll") or any(side.get("stay") or side.get("back") for side in (doc, doc.get("left") or {})) or doc.get("cmy") or doc.get("tone")
+                          or [s[1:] for s in self.state(name)] != [([0, 0, 0], 0, chain.CONTRAST, 1)] * 4)
                 if (into or {}).get("twin") and colour(name) and doc.get("left"):
                     self.same_from_either_side([name], lambda: rolls.move(self.scans, [name], self.roll), "move")
                 rolls.move(self.scans, [name], self.roll)
                 doc = self.doc(name)
-                if worked or not colour(name) or not into:
-                    self.assertEqual(rollstart.developed(doc), at, said)
-                elif not doc.get("back"):
-                    self.assertEqual(doc["roll"], into["key"], said)
+                self.assertEqual(rollstart.developed(doc), at if worked or not colour(name) else to, said)
+                facing = into and rollstart._facing(into, to)
+                if not worked and colour(name) and into and rollstart._fits(facing, to):
+                    self.assertEqual(doc["roll"], facing["key"], said)
                     if doc.get("left") and into.get("twin"):
-                        self.assertEqual(doc["left"]["roll"], into["twin"]["key"], said)
+                        self.assertEqual(doc["left"]["roll"], facing["twin"]["key"], said)
             if what in ("correct", "turn", "use", "measured", "film", "move"):
                 self.assertEqual({s: {**self.all_of(s), "undo": 0, "left": 0} for s in others}, {s: {**v, "undo": 0, "left": 0} for s, v in others.items()}, said)
             check(said)

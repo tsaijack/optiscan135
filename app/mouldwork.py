@@ -2,7 +2,8 @@
 2026-12-25), not upstream; app/dust.py has the hooks.
 
 The record of a frame (marks.json) has two things more, both the person's:
-    "mould": {"on": true, "strength": 100}      the switch, and percent of the strength measured on the frame
+    "mould": {"on": true, "strength": 100}      the switch, and percent of the strength measured on the frame;
+                                                 with "roll": true the switch is as the roll had it, the person has not set it here
     "spared": [{"r": 12, "points": [[x, y], ...], "all": true}]    where Erase went while it was on: the model paints nothing there;
                                                  with "all" the light is not given back either, the film stays as it is
 With the switch on the marks from the infrared are left where they are and not used: what the infrared shows is lifted, and the
@@ -17,6 +18,7 @@ import hashlib
 import io
 import json
 import sys
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +49,12 @@ def setting(m, n: int) -> dict:
     return {"on": kept.get("on") is True, "strength": int(min(MOST, max(0, s))) if isinstance(s, (int, float)) else 100}
 
 
+def told(m, n: int) -> dict:
+    """`setting` for the page, with "by", whose it is: the "person"'s, the "roll"'s, or "none", nobody's. An Undo brings that back too (`put`)."""
+    entry = m.entry(n)
+    return {**setting(m, n), "by": "none" if not isinstance(entry.get("mould"), dict) else "roll" if of_roll(entry) else "person"}
+
+
 def on(m, n: int) -> bool:
     return setting(m, n)["on"] and able(m)
 
@@ -59,17 +67,68 @@ def way(m, n: int) -> list:
 
 
 def put(entry: dict, body: dict) -> None:
-    """"mould" and "spared" of what the page sends into the record. A switch nobody touched is not written: `for_all` goes by that."""
-    out = {}
-    if isinstance(body.get("mould"), dict):
+    """"mould" and "spared" of what the page sends into the record. A switch nobody touched is not written: `for_all` goes by that. "mould_set" says what the
+    person did. False: nothing, the page only sends along what it had, and the roll may have switched it since (`follow`). True: they moved the switch, also back to
+    off. "strength": the strength alone; the switch stays as it is here, whatever the page still shows. "none", "roll": an Undo gave the switch back to nobody or
+    to the roll; as that has it by now (dust.Marks.put calls `follow`). A page from before says nothing."""
+    how, have = body.get("mould_set"), entry.get("mould") if isinstance(entry.get("mould"), dict) else None
+    if isinstance(body.get("mould"), dict) and how is not False:
         s = body["mould"].get("strength")
-        out["mould"] = {"on": body["mould"].get("on") is True, "strength": int(min(MOST, max(0, s))) if isinstance(s, (int, float)) else 100}
+        sent = {"on": body["mould"].get("on") is True, "strength": int(min(MOST, max(0, s))) if isinstance(s, (int, float)) else 100}
+        if how == "strength":
+            sent["on"], rolls = have is not None and have.get("on") is True, of_roll(entry)
+        else:
+            rolls = how in GIVEN_BACK or how is not True and have is not None and of_roll(entry) and have.get("on") is sent["on"]
+        untouched = sent == {"on": False, "strength": 100}
+        if rolls and untouched:
+            entry.pop("mould", None)
+        elif rolls:
+            entry["mould"] = {**sent, "roll": True}
+        elif have is not None or not untouched or how is True:
+            entry["mould"] = sent
     if isinstance(body.get("spared"), list):
-        out["spared"] = [{"r": round(float(s["r"]), 1), "points": [[round(float(x), 1), round(float(y), 1)] for x, y in s["points"]], **({"all": True} if s.get("all") is True else {})}
-                         for s in body["spared"] if s.get("points")]
-    for k, untouched in (("mould", {"on": False, "strength": 100}), ("spared", [])):
-        if k in out and (k in entry or out[k] != untouched):
-            entry[k] = out[k]
+        spared = [{"r": round(float(s["r"]), 1), "points": [[round(float(x), 1), round(float(y), 1)] for x, y in s["points"]], **({"all": True} if s.get("all") is True else {})}
+                  for s in body["spared"] if s.get("points")]
+        if spared or "spared" in entry:
+            entry["spared"] = spared
+
+
+GIVEN_BACK = ("none", "roll")
+
+
+# ---- the roll ----
+pressing = threading.Lock()  # held while the switch is pressed for all of a roll or a strip: no repair and no reading begins then (dust.Marks.start, rollwork.Work.start)
+AT_WORK = "Frames are being read or repaired just now. Repair mould can be switched for all of them when that has ended."
+
+
+def at_work(m) -> bool:
+    """Whether frames of this strip are repaired or read just now: switched meanwhile, one half would be done one way and one half the other. With m.lock held."""
+    return m.job["running"] and m.job["what"] in ("repair", "read")
+
+
+def of_roll(entry: dict) -> bool:
+    """Whether the switch of a frame is as nobody set it, or as the roll had it: then it goes with the roll."""
+    return "mould" not in entry or isinstance(entry["mould"], dict) and entry["mould"].get("roll") is True
+
+
+def _switch(entry: dict, state: bool) -> bool:
+    """The switch as the roll has it, with the strength the frame has; whether it was another."""
+    if not of_roll(entry) or (entry.get("mould") or {}).get("on") is state:
+        return False
+    entry["mould"] = {"on": state, "strength": (entry.get("mould") or {}).get("strength", 100), "roll": True}
+    return True
+
+
+def follow(m, n: int | None = None) -> bool:
+    """Frame n whose infrared was read just now, or (None) every frame that was read and has not heard of it, as when its strip joined the roll: Repair mould as
+    the person said it for the whole roll (rollkeeps.py), where nobody set it in the frame; as it is when nothing was said. With m.lock held; it saves nothing.
+    Whether anything changed."""
+    import rollkeeps
+    entries = [m.data["frames"].get(str(k)) for k in ([n] if n else range(1, m.count + 1)) if n or m.infrared_read(k)]
+    entries = [e for e in entries if isinstance(e, dict) and of_roll(e)]
+    if not entries or not able(m) or (state := rollkeeps.mould_for(m.dir)) is None:
+        return False
+    return any([_switch(e, state) for e in entries if state or "mould" in e])
 
 
 # ---- what is found in a frame ----
@@ -331,14 +390,13 @@ def places(m, n: int) -> bytes | None:
 
 
 def for_all(m, n: int | None, state: bool) -> list:
-    """The switch as frame n has it for every other frame of the scan (None: every frame) whose infrared was read and where it was never
-    touched. Returns their numbers."""
+    """The switch as frame n has it for every other frame of the scan (None: every frame) whose infrared was read and where nobody
+    set it. Returns their numbers."""
     done = []
     with m.lock:
         for k in range(1, m.count + 1):
             entry = m.data["frames"].get(str(k))
-            if k != n and entry is not None and "mould" not in entry and m.infrared_read(k):
-                entry["mould"] = {"on": state, "strength": 100}
+            if k != n and entry is not None and m.infrared_read(k) and _switch(entry, state):
                 done.append(k)
         if done:
             m.save()
@@ -347,7 +405,8 @@ def for_all(m, n: int | None, state: bool) -> list:
 
 def off_all(m, n: int | None) -> list:
     """Switches Repair mould off on every frame where it is on, but for frame n (None: every frame). Returns their numbers. A frame with the
-    strength it began with is as one never touched again, so that `for_all` can switch it on once more; a strength that was set is kept.
+    strength it began with is as one never touched again, so that `for_all` can switch it on once more; a strength that was set is kept, and the switch
+    is the roll's again.
     The records that wait for a cut to come back ("aside") too: a frame would take the switch from them (`Marks.follow`)."""
 
     def off(entry) -> bool:
@@ -356,7 +415,7 @@ def off_all(m, n: int | None) -> list:
         if entry["mould"].get("strength", 100) == 100:
             del entry["mould"]
         else:
-            entry["mould"] = {**entry["mould"], "on": False}
+            entry["mould"] = {**entry["mould"], "on": False, "roll": True}
         return True
     with m.lock:
         done = [k for k in range(1, m.count + 1) if k != n and off(m.data["frames"].get(str(k)))]
@@ -367,10 +426,10 @@ def off_all(m, n: int | None) -> list:
 
 
 def unread_count(m, n: int | None) -> int:
-    """Frames (except n) where mould is untouched and infrared has not been read yet."""
+    """Frames (except n) where nobody set the switch and the infrared has not been read yet."""
     with m.lock:
         return sum(1 for k in range(1, m.count + 1)
-                   if k != n and "mould" not in (m.data["frames"].get(str(k)) or {}) and not m.infrared_read(k))
+                   if k != n and of_roll(m.data["frames"].get(str(k)) or {}) and not m.infrared_read(k))
 
 
 def route(h, m, n: int, method: str, what: str, rest: list) -> bool:
@@ -386,13 +445,18 @@ def route(h, m, n: int, method: str, what: str, rest: list) -> bool:
     elif what == "mould-all" and method == "POST":
         body = h.body()  # read once: a second time waits for ever
         every = None if body.get("every") else n
-        if body.get("on") is False and body.get("force"):
-            h.json({"frames": off_all(m, every)})
-        else:
-            on_state = body.get("on") is True
-            done = for_all(m, every, on_state)
-            unread = unread_count(m, every) if on_state else 0
-            h.json({"frames": done, **({"unread": unread} if unread else {})})
+        with pressing:
+            with m.lock:
+                busy = at_work(m)
+            if busy:
+                h.json({"error": AT_WORK}, 409)
+            elif body.get("on") is False and body.get("force"):
+                h.json({"frames": off_all(m, every)})
+            else:
+                on_state = body.get("on") is True
+                done = for_all(m, every, on_state)
+                unread = unread_count(m, every) if on_state else 0
+                h.json({"frames": done, **({"unread": unread} if unread else {})})
     elif what == "mould-places" and method == "GET":
         body = places(m, n)
         h.send(body, "image/png") if body else h.json({"error": "nothing was looked for yet"}, 404)

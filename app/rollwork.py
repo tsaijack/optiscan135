@@ -1,5 +1,6 @@
 """"Repair all" and "Read all frames" of the Dust window for a whole roll: its strips one after the other, each as the button does
-it for one strip (dust.Marks.repair_all, read_all), so what is repaired and what is passed over is the same. It goes on in the
+it for one strip (dust.Marks.repair_all, which reads the infrared first where nobody has, and read_all), so what is done and what is passed over is the
+same. It is for the strips named at the press: one that joins the roll later is not taken in. It goes on in the
 program, whichever strip the page shows and also when the page is loaded anew. One at a time. Local addition (Film-scanner,
 2026-12-24), not upstream; asked for by static/rollwork.js, its route is below /api/rolls (app/rolls.py)."""
 
@@ -34,9 +35,9 @@ class Work:
             self.state = {**self.state, **now}
 
     def start(self, what: str, strips: list, desk) -> bool:
-        """`strips`: what the pages call them (Scan.id), in the order of the roll. False while another roll is in work."""
+        """`strips`: what the pages call them (Scan.id), in the order of the roll. False while another roll is in work, or Repair mould is switched for one."""
         with self.lock:
-            if self.state["running"]:
+            if self.state["running"] or dust.mouldwork.pressing.locked():
                 return False
             self.state = {**IDLE, "running": True, "what": what, "strips": strips, "done": []}
         threading.Thread(target=self._run, args=(what, strips, desk), daemon=True).start()
@@ -62,14 +63,9 @@ class Work:
             self.say(running=False, stopped=self.state["stopping"])
 
     def _strip(self, what: str, folder: Path, desk) -> tuple:
-        scan = opened(folder, desk)
-        while not scan.ready:
-            if scan.error and not scan.dropped:
-                raise Skipped(scan.error)
-            if self.state["stopping"]:
-                return None, None
-            time.sleep(0.05)
-            scan = desk.of(folder) or scan  # cut or opened anew meanwhile
+        scan = ready(folder, desk, lambda: self.state["stopping"])
+        if scan is None:
+            return None, None
         if getattr(scan, "straightening", False):
             raise Skipped("it is being straightened")
         marks = self.marks = dust.marks_of(scan)
@@ -119,6 +115,19 @@ def opened(folder: Path, desk) -> Scan:
     return scan
 
 
+def ready(folder: Path, desk, stop=lambda: False) -> Scan | None:
+    """`opened`, waited for until it is read; Skipped says why it cannot be. None: `stop()` said so."""
+    scan = opened(folder, desk)
+    while not scan.ready:
+        if scan.error and not scan.dropped:
+            raise Skipped(scan.error)
+        if stop():
+            return None
+        time.sleep(0.05)
+        scan = desk.of(folder) or scan  # cut or opened anew meanwhile
+    return scan
+
+
 work = Work()
 
 
@@ -134,6 +143,6 @@ def route(handler, method: str, parts: list) -> None:
         if what not in ("repair", "read") or not isinstance(strips, list) or not strips or not all(isinstance(s, str) and s for s in strips):
             return handler.json({"error": "Which strips, and what is to be done?"}, 400)
         if not work.start(what, list(dict.fromkeys(strips)), handler.desk):
-            return handler.json({"error": "A whole roll is being worked on already."}, 409)
+            return handler.json({"error": "A whole roll is being worked on already, or Repair mould is just being switched for one."}, 409)
         return handler.json({"started": what})
     return handler.json({"error": "not found"}, 404)
