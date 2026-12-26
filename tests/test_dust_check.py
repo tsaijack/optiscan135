@@ -31,7 +31,7 @@ const node = (kids = 0) => { const on = new Set(), e = { style: {}, dataset: {},
 const pen = new Proxy({}, { get: (_, k) => (k === 'drawImage' ? img => drawn_.push(img.src) : k === 'stroke' ? p => { if (p) drawn_.push('outline'); } : () => {}), set: () => true });
 const ids = {}, by = id => (ids[id] ||= Object.assign(node(id === 'roll-work' ? 3 : 0), { parentNode: node() }));
 const picks = { '[data-mode]': ['whole', 'mark', 'check', 'repaired'].map(m => Object.assign(node(), { dataset: { mode: m } })), '[data-kind]': [], '[data-ir]': [] };
-globalThis.document = { getElementById: by, createElement: () => node(5), querySelectorAll: q => picks[q] || [], activeElement: null, body: node() };
+globalThis.document = { getElementById: by, createElement: () => node(5), querySelector: () => node(), querySelectorAll: q => picks[q] || [], activeElement: null, body: node() };
 globalThis.window = globalThis;
 globalThis.sessionStorage = { getItem: k => store_[k] ?? null, setItem: (k, v) => { store_[k] = String(v); }, removeItem: k => { delete store_[k]; } };
 globalThis.location = { hash: '#frame=1' };
@@ -157,13 +157,13 @@ class Repaired(unittest.TestCase):
     def test_the_buttons_say_what_is_left_of_a_strip(self):
         got, = self.words([[2, 5], [6], [1]])
         self.assertEqual([(got[k]["text"], got[k]["off"], got[k]["only"]) for k in ("repair", "read")], [("Repair 2 frames", False, ""), ("Read 1 new frame", False, "")])
-        self.assertIn("2 of the 6 frames of this strip are marked and not repaired yet, or changed since the repair.", got["repair"]["title"])
+        self.assertIn("2 of the 6 frames of this strip are not read yet, marked and not repaired yet, or changed since the repair. The infrared is read first where nobody has", got["repair"]["title"])
         self.assertNotIn("roll", got["repair"]["title"] + got["read"]["title"])
         got, = self.words([[], [], [1, 2, 3]])
         self.assertEqual([(got[k]["text"], got[k]["off"]) for k in ("repair", "read")], [("All frames repaired", True), ("All frames read", True)])
-        got, = self.words([[], [4, 5], [1, 2, 3]])  # nobody has looked for dust in two of them
+        got, = self.words([[], [4, 5], [1, 2, 3]])  # two whose marks are of another cut: Repair leaves them
         self.assertEqual((got["repair"]["text"], got["repair"]["off"]), ("Nothing to repair", True))
-        self.assertIn("The infrared of 2 frames has not been read yet", got["repair"]["title"])
+        self.assertIn("The infrared of 2 frames has not been read: the marks there are of another cut", got["repair"]["title"])
         got, = self.words(None)
         self.assertEqual([(got[k]["text"], got[k]["off"]) for k in ("repair", "read")], [("Repair frames", False), ("Read new frames", False)])
 

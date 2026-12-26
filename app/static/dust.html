@@ -36,10 +36,11 @@
   #ir-auto { flex: 0 0 auto; }
   #repair, #repair-all, #stop { flex: 1; }
   #repair { flex: 1.6; }
-  #stop-row[hidden], #all-note:empty { display: none; }
+  #stop-row[hidden], #all-note:empty, #read-all-note:empty, #ir-read-all-row[hidden], #mould-whole[hidden] { display: none; }
+  #mould-all.on { box-shadow: inset 0 -2px 0 #35b7ff; }
   .only-check, .only-pieces { display: none; }
   #app.v-check .only-check, #app.v-check .only-pieces, #app.v-mark .only-pieces, #app.v-repaired :is(.only-check, .only-pieces) { display: flex; }
-  #app.v-repaired :is(#good, #bad) { display: none; } #app.v-repaired #before { flex: 1; } #ir-read, #ir-read-all { padding: 0 2px; } #app #ir-read-all { flex: 1.35; }  /* with the number of the frames on it */
+  #app.v-repaired :is(#good, #bad) { display: none; } #app.v-repaired #before { flex: 1; }
   #what { min-height: 48px; }
   kbd { background: var(--ctl2); border-radius: 3px; padding: 0 4px; font: 11px ui-monospace, monospace; }
   #badge { position: absolute; left: 10px; top: 10px; padding: 3px 10px; border-radius: 4px; background: rgba(24, 24, 24, .78); color: #fff; font-size: 12px; pointer-events: none; }
@@ -58,6 +59,17 @@
 <body>
 <div id="app" class="v-whole">
   <aside id="controls">
+    <section id="whole">
+      <h2>Whole strip</h2>
+      <div id="mould-whole" hidden>
+        <div class="text">Repair mould</div>
+        <div class="row" id="mould-all-row"><button id="mould-all" title="For every frame, but for those where you have set it yourself: each has its own strength. The roll keeps it, for the frames whose infrared is not read yet and for strips that come later. Without a roll only the frames that were read get it">Use for all frames</button><button id="mould-off-all" title="Turn Repair mould off on every frame of this strip, or of the roll that is chosen, and for strips that come later">Turn off all</button></div>
+      </div>
+      <div class="row"><button id="repair-all" class="big" title="Reads the infrared where nobody has, uses Repair mould as it is set above, and repairs every frame, one after the other. Frames that are repaired as they are marked now are passed over">Repair all</button></div>
+      <div id="all-note" class="text note"></div>
+      <div class="row" id="ir-read-all-row"><button id="ir-read-all" title="Only look for dust, to see the marks before anything is repaired: every frame that was not read yet, one after the other. Frames that were read, and what you set in them, are left as they are">Read all frames</button></div>
+      <div id="read-all-note" class="text note"></div>
+    </section>
     <section>
       <h2>Frames of the film</h2>
       <div id="cards"></div>
@@ -101,8 +113,7 @@
     </section>
     <section id="ir" hidden>
       <h2>Infrared</h2>
-      <div class="row" id="ir-read-row"><button id="ir-read" title="Look for dust, hairs and scratches in the infrared picture of this frame and put them in as marks. The marks you made stay">Read this frame</button>
-        <button id="ir-read-all" title="The same for every frame of the scan that was not read yet, one after the other. Frames that were read, and what you set in them, are left as they are">Read all frames</button></div>
+      <div class="row" id="ir-read-row"><button id="ir-read" title="Look for dust, hairs and scratches in the infrared picture of this frame and put them in as marks. The marks you made stay">Read this frame</button></div>
       <div class="row" id="ir-stop-row" hidden><button id="ir-stop" title="End after the frame that is being read, a few seconds; the frames already read are kept">Stop</button></div>
       <div id="ir-bar" hidden><i></i></div>
       <div id="ir-read-note" class="text note"></div>
@@ -121,7 +132,6 @@
         <div id="ir-about" class="text note"></div>
         <div id="mould" hidden>
           <div class="row"><button id="mould-on" title="Give back the light that thin mould threads hold back, instead of painting over them: what lies under them comes back. Repair then paints only the thick places and the specks">Repair mould</button></div>
-          <div class="row" id="mould-all-row"><button id="mould-all" title="The same for every other frame of this strip, or of the roll that is chosen, whose infrared was read and where you have not set it yourself. Each frame has its own strength">Use for all frames</button><button id="mould-off-all" title="Turn Repair mould off on every frame of this strip, or of the roll that is chosen">Turn off all</button></div>
           <div class="row" id="mould-row" title="How much light is given back. 100 %: what was measured in this frame. More, and dark threads come up">
             <label for="mould-strength">Strength</label><input id="mould-strength" type="range" min="0" max="150" step="5" aria-label="Strength of the light given back"><span id="mould-share"></span>
             <button id="mould-auto" title="100 %: the strength measured in this frame">Auto</button></div>
@@ -133,13 +143,11 @@
       <div id="ir-note" class="text note"></div>
     </section>
     <section>
-      <h2>Repair</h2>
-      <div class="row"><button id="repair" class="big" title="Replace everything marked in this frame; then it is shown repaired, to check">Repair this frame</button>
-        <button id="repair-all" class="big" title="Repair every frame of the scan, one after the other. Frames that are repaired as they are marked now are passed over. Only what is marked is repaired: the infrared is not read by it">Repair all</button></div>
+      <h2>Repair this frame</h2>
+      <div class="row"><button id="repair" class="big" title="Replace everything marked in this frame; then it is shown repaired, to check">Repair this frame</button></div>
       <div class="row" id="stop-row" hidden><button id="stop" class="big" title="End the repair in a few seconds. The frame it is at stays as it was before, and its next repair goes on from the pieces already made; the frames already repaired are kept">Stop</button></div>
       <div id="bar" hidden><i></i></div>
       <div id="repair-note" class="text note"></div>
-      <div id="all-note" class="text note"></div>
     </section>
   </aside>
   <main id="stage">
@@ -182,7 +190,8 @@ const get = async path => (await fetch(API + path)).json();
 // what mould.js is lent of this page (local addition)
 const mould = mouldPart({ get: path => get(path), ofScan: () => ofScan(), frame: () => frame, ready: () => !!picture && !busyHere(), running: () => running(), near: (...a) => near(...a),
   view: () => ({ zoom, ox, oy, width: c.width, height: c.height, size: dims() }), load: src => load(src), draw: () => draw(), save: () => save(), told: () => told(),
-  note: text => { note = text; }, job: now => { job = now; job.got = performance.now(); }, remember: () => past(), settled: async () => { while (saving) await wait(50); } });
+  note: text => { note = text; }, job: now => { job = now; job.got = performance.now(); }, remember: () => past(), settled: async () => { while (saving) await wait(50); },
+  rebase: (was, now) => { for (const h of history.concat(undone)) if (h[5][0] === was) h[5][0] = now; } });
 const something = () => marks.length > 0 || mould.on();
 const ofScan = () => '?scan=' + encodeURIComponent(optiscanStrip.id || info.name);  // with all that is written: the editor may have opened another scan since
 
@@ -321,11 +330,11 @@ function draw() {
   $('state').textContent = (note ? note + '   ' : '') + (picture || failed || look ? '' : 'Marking starts when the developed frame is there.   ') + `${n.dust} dust, ${n.scratch} ${n.scratch == 1 ? 'scratch' : 'scratches'} · ${Math.round(zoom / devicePixelRatio * 100)} %` + (saving ? ' · saving…' : '');
   const ir = shownMarks().filter(m => m.ir).length; aboutInfrared(inIr);
   const left = info?.infrared_read ? Object.values(info.infrared_read).filter(v => v === false).length : 0;
-  $('ir-read-row').hidden = irRead === null && !left; $('redo-row').hidden = irRead === false; $('ir-read').disabled = running() || irRead !== false; $('ir-read-all').disabled = running() || !left;
-  if (!(running() && job.what == 'read')) $('ir-read-note').textContent = aboutRead();
+  $('ir-read-row').hidden = irRead === null; $('redo-row').hidden = irRead === false; $('ir-read').disabled = running() || irRead !== false; $('ir-read-all').disabled = running() || !left;
+  if (!(running() && job.what == 'read')) { $('ir-read-note').textContent = ''; $('read-all-note').textContent = aboutRead(); }
   $('ir-note').textContent = job && job.running && job.what == 'infrared' ? 'Reading the infrared picture…' : irRead === false ? 'The infrared of this frame has not been read: no dust was looked for in it yet.' : ir ? `${ir} of the marks are from the infrared picture${mould.works() ? ', not used while Repair mould is on' : ''}.` : 'No marks from the infrared picture in this frame.';
-  $('repair').disabled = $('repair-all').disabled = running(); $('redo-ir').disabled = busyHere(); $('all-note').textContent = aboutAll(); window.optiscanRollWork?.buttons();
-  $('repair-note').textContent = job && job.running && job.what == 'mould' ? 'Finding the mould threads…' : job && job.running && job.what != 'repair' ? 'Waiting for the infrared picture…' : job && job.running ? going()[1]
+  $('repair').disabled = $('repair-all').disabled = running(); $('redo-ir').disabled = busyHere(); $('all-note').textContent = running() && job.what == 'repair' && job.batch && !window.optiscanMany?.active ? going()[1] : aboutAll(); window.optiscanRollWork?.buttons();
+  $('repair-note').textContent = job && job.running && job.what == 'mould' ? 'Finding the mould threads…' : job && job.running && job.what != 'repair' ? 'Waiting for the infrared picture…' : job && job.running && !job.batch ? going()[1]
     : !something() ? 'Nothing is marked in this frame yet.' + (irRead === false ? ' Read its infrared first, or mark the dust by hand.' : '') : !repairedInfo ? (mould.on() ? 'Repair mould is on, not repaired yet.' : `${some(marks.length)}, not repaired yet.`)
     : repairedInfo.mould != null ? (stale ? 'Repaired, and changed since: press Repair this frame to have it repaired as it is set now.' : `Repaired, with Repair mould at ${repairedInfo.mould} %.`)
     : repairedInfo.grow != null && grow != null && repairedInfo.grow != grow ? `Repaired with a width of ${repairedInfo.grow} px: press Repair for ${grow} px.`
@@ -340,11 +349,11 @@ function since() { if (!repairedInfo) return null; if (!repairedOf) return { fre
   const fresh = marks.filter(m => !repairedOf.has(m)).length, gone = repairedOf.size - (marks.length - fresh); return { fresh, gone, stale: fresh > 0 || gone > 0 }; }
 // How far the running repair is, 0..1, and what it is at. The editor says how many pieces are done and how long one
 // takes; between two answers the piece that is being filled goes on by the clock, so the bar moves and does not jump.
-const STEPS = { looking: 'Looking which frames are left…', infrared: 'Finding dust in infrared…', mould: 'Finding the mould threads…', developing: 'Developing the frame…', waiting: 'Waiting for the export that is running…', model: 'Getting the repair ready…', writing: 'Writing the repaired frame…' };
+const STEPS = { looking: 'Looking which frames are left…', infrared: 'Reading the infrared…', mould: 'Finding the mould threads…', developing: 'Developing the frame…', waiting: 'Waiting for the export that is running…', model: 'Getting the repair ready…', writing: 'Writing the repaired frame…' };
 function going() { const [at, words] = part(), b = job.batch, of = job.frame && (b || job.frame != frame) ? `Frame ${lab(job.frame)}: ` : '';
   const said = job.stopping ? 'Stopping…' : of + words; if (!b) return [at, said];
   // The bar of "Repair all" is of all its frames. In a frame the pieces are most of the time; what is before and after them has a small share.
-  const share = job.step == 'mending' ? .15 + .8 * at : { developing: .05, waiting: .1, model: .1, writing: .95 }[job.step] || 0;
+  const share = job.step == 'mending' ? .15 + .8 * at : { infrared: .02, developing: .05, waiting: .1, model: .1, writing: .95 }[job.step] || 0;
   const all = b.of && b.at ? (b.at - 1 + share) / b.of : 0;
   return [all, (b.at ? `Frame ${b.at} of ${b.of} · ${Math.round(100 * all)} % of ${window.optiscanMany?.active ? 'this strip' : 'all'}. ` : '') + said]; }
 function part() { const s = job.step;
@@ -356,8 +365,8 @@ function part() { const s = job.step;
 const some = k => `${k} mark${k == 1 ? '' : 's'}`;
 // What "Repair all" came to, once it has ended: the editor keeps it until the next repair, so it is still said when the page is opened again.
 function aboutAll() { if (window.optiscanMany?.active) return ''; const b = job && !job.running && job.what == 'repair' && !job.error && job.batch; if (!b) return '';
-  const count = (k, words) => k ? [`${k} ${words}`] : [], left = b.of - b.repaired.length - b.unmarked.length - b.failed.length;
-  const parts = [...count(b.repaired.length, 'repaired'), ...count(b.already.length, 'repaired before'), ...count(b.unmarked.length, 'with nothing marked'), ...count(b.failed.length, 'failed'), ...count(job.stopped ? left : 0, 'not repaired')];
+  const count = (k, words) => k ? [`${k} ${words}`] : [], left = b.of - Math.max(0, b.at - 1);  // the one it was at when it was stopped is not done
+  const parts = [...count(b.repaired.length, 'repaired'), ...count(b.already.length, 'repaired before'), ...count(b.unmarked.length, 'with nothing marked'), ...count(b.failed.length, 'failed'), ...count(job.stopped ? left : 0, 'not repaired'), ...count(b.read.length, 'read first')];
   const unread = [...b.repaired, ...b.already, ...b.unmarked].sort((x, y) => x - y).filter(n => info?.infrared_read?.[n] === false);  // only what the person marked was repaired there
   return (job.stopped ? 'Repair was stopped: ' : 'Repair: ') + (parts.join(', ') || (job.stopped ? 'nothing was repaired' : 'nothing to do')) + '.'
     + (unread.length ? ` The infrared of frame${unread.length > 1 ? 's' : ''} ${unread.map(lab).join(', ')} has not been read: only what you marked is repaired there.` : '') + b.failed.map(f => ` Frame ${lab(f.frame)} was not repaired: ${f.why}.`).join(''); }
@@ -367,11 +376,13 @@ function aboutRead() { if (window.optiscanMany?.active) return ''; const b = job
 // A frame is read in about four seconds: the bar goes by the clock within it.
 function reading() { const b = job.batch, t = Math.min(.95, ((job.since || 0) + (performance.now() - (job.got || performance.now())) / 1000) / 4), at = !b ? t : b.of && b.at ? (b.at - 1 + t) / b.of : 0;
   return [at, job.stopping ? 'Stopping after this frame…' : (b && b.at ? `Frame ${b.at} of ${b.of} · ${Math.round(100 * at)} %. ` : '') + (job.frame ? `Frame ${lab(job.frame)}: reading the infrared…` : 'Reading the infrared…')]; }
-function tick() { const read = running() && job.what == 'read'; $('ir-bar').hidden = !read; $('ir-stop-row').hidden = !(read && job.batch);
-  if (read) { const [at, words] = reading(); $('ir-bar').firstChild.style.width = 100 * at + '%'; $('ir-read-note').textContent = words; $('ir-stop').disabled = job.stopping === true; }
+function tick() { const read = running() && job.what == 'read', at_ = (note, ...what) => { if ($(note).previousElementSibling != what.at(-1)) $(note).before?.(...what); };  // beside the button that was pressed: of the whole strip, or of this frame
+  if (read) at_(job.batch ? 'read-all-note' : 'ir-read-note', $('ir-stop-row'), $('ir-bar')); else if (running() && job.what == 'repair') at_(job.batch ? 'all-note' : 'repair-note', $('stop-row'), $('bar'));
+  $('ir-bar').hidden = !read; $('ir-stop-row').hidden = !(read && job.batch);
+  if (read) { const [at, words] = reading(); $('ir-bar').firstChild.style.width = 100 * at + '%'; $(job.batch ? 'read-all-note' : 'ir-read-note').textContent = words; $('ir-stop').disabled = job.stopping === true; }
   $('mould-stop-row').hidden = !(running() && job.what == 'mould'); $('mould-stop').disabled = job?.stopping === true;
   const on = !!job && job.running && job.what == 'repair'; $('bar').hidden = $('stop-row').hidden = !on; if (!on) return; $('stop').disabled = job.stopping === true;
-  const [at, words] = going(); $('bar').firstChild.style.width = 100 * at + '%'; $('repair-note').textContent = words; }
+  const [at, words] = going(); $('bar').firstChild.style.width = 100 * at + '%'; $(job.batch ? 'all-note' : 'repair-note').textContent = job.batch && window.optiscanMany?.active ? '' : words; }
 
 // ---- marks ----
 function near(m, x, y, d) { const p = m.points;
@@ -387,13 +398,14 @@ let unsaved = '';  // what the page says while the marks on it are not the marks
 // One PUT at a time, and of a frame only its last change: the editor keeps whatever reaches it last, so two on their way
 // together could leave it with the older one. `sending` is the promise of all that is on its way; Repair waits for it.
 const waiting = new Map(); let sending = null;
-function save(more) { waiting.set(frame, { to: API + 'marks/' + frame + ofScan(), body: JSON.stringify({ marks, checked, review, level, grow, read: irRead, ...mould.body(), ...(irAnew ? { redone: true } : {}), ...more }), m: marks.length, k: checked.length, anew: irAnew });  // of this frame: another may be open when it is sent
+function save(more) { waiting.set(frame, { to: API + 'marks/' + frame + ofScan(), body: JSON.stringify({ marks, checked, review, level, grow, read: irRead, ...mould.body(), ...(irAnew ? { redone: true } : {}), ...more }), m: marks.length, k: checked.length, anew: irAnew, kept: mould.sent() });  // of this frame: another may be open when it is sent
   saving = 1; irMask = null; draw(); return sending ??= send(); }
 async function send() { while (waiting.size) { const [n, w] = waiting.entries().next().value; waiting.delete(n);
     const r = await fetch(w.to, { method: 'PUT', body: w.body }).catch(() => null);  // null: no answer at all
     const ok = !!r && r.ok, said = unsaved, why = r ? 'the editor answered ' + r.status : 'the editor did not answer';
     if (ok) { info.marked[n] = w.m; info.checked[n] = w.k; cards(); }  // a card counts the marks that are kept
     if (ok && n == frame && w.anew) irAnew = false;  // said once is enough; a saving that failed or was passed over says it again
+    if (ok && n == frame) w.kept();
     if (ok && n == frame && !waiting.size) showMask(), mould.saved();
     if (ok && !waiting.size) told();
     if (n == frame) { unsaved = ok ? '' : `The marks of this frame are NOT saved (${why}). They are sent again with the next change.`;
@@ -555,7 +567,7 @@ async function follow(check) { if (following) return; following = true;
         const q = mended[i] = { box, img: null }; load(`${API}piece/${n}.${i + 1}.png?${stamp}`).then(img => { q.img = img; soon(); }).catch(() => {}); });
       const fresh = ended().filter(k => !seen.has(k));  // frames "Repair all" has ended with since the last answer
       if (fresh.length) { seen = new Set(ended()); await told();
-        if (fresh.includes('read ' + frame)) await showRead().catch(() => {});
+        if (fresh.includes('read ' + frame) || fresh.includes('done ' + frame) && irRead === false) await showRead().catch(() => {});
         if (fresh.includes('done ' + frame)) { if (job.batch.repaired.includes(frame)) await showRepaired(frame).catch(() => {}); if (job.frame != frame || !job.running) { mended = []; mendedOf = 0; } } }
       draw(); if (!job.running) break; }
     await wait(400); }

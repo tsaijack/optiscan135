@@ -5,22 +5,25 @@ const PLAIN = { on: false, strength: 100 }, FEW = 'Too few mould threads in this
 
 export function mouldPart(page) {
   let set = PLAIN, spared = [], can = false, about = null, trial = null, view = null, places = null, turn = 0, timer = 0, asked = '', finding = false, applying = false;
+  let touched = 0, roll = null;  // touched: the person's changes of the switch or its strength that are not kept yet; roll: what the program says of it for the whole roll
   const on = () => can && set.on, works = () => on() && !!about?.ready && !about.few, strength = () => trial ?? set.strength;
   const near = (s, p) => page.near(s, p[0], p[1], 0);
 
   // ---- what is kept with the marks of the frame ----
-  function take(kept) { set = kept.mould || PLAIN; spared = kept.spared || []; can = kept.mould_can === true; about = trial = view = places = null; asked = ''; turn++; show(); }
-  function back(was) { [set, spared] = was; trial = null; show(); if (on() && !about) find(); }
-  function change(next, strokes = spared) { page.remember(); set = next; spared = strokes; trial = null; page.note(''); page.save(); show(); page.draw(); }
-  function show() { $('mould').hidden = !can; $('mould-on').classList.toggle('on', set.on); $('mould-all-row').hidden = $('mould-row').hidden = !on();
+  function take(kept) { touched = 0; set = kept.mould || PLAIN; spared = kept.spared || []; can = kept.mould_can === true; about = trial = view = places = null; asked = ''; turn++; show(); }
+  function back(was) { if (was[0] !== set) touched++; [set, spared] = was; trial = null; show(); if (on() && !about) find(); }
+  function change(next, strokes = spared) { page.remember(); if (next !== set) touched++; set = next; spared = strokes; trial = null; page.note(''); page.save(); show(); page.draw(); }
+  function show() { $('mould').hidden = !can; $('mould-on').classList.toggle('on', set.on); $('mould-row').hidden = !on(); const many = !!window.optiscanMany?.active; $('mould-whole').hidden = many && roll ? !roll.able : !can;
     for (const id of ['ir-level', 'ir-grow']) $(id).closest('.row').hidden = works();
-    $('ir-about').hidden = works(); $('mould-strength').value = strength(); $('mould-all').textContent = window.optiscanMany?.active ? 'Use for whole roll' : 'Use for all frames'; $('mould-off-all').textContent = window.optiscanMany?.active ? 'Turn off whole roll' : 'Turn off all';
-    $('mould-all').disabled = $('mould-off-all').disabled = applying; $('mould-share').textContent = strength() + ' %'; $('mould-auto').classList.toggle('on', strength() == 100);
+    $('ir-about').hidden = works(); $('mould-strength').value = strength(); $('mould-all').textContent = many ? 'Use for whole roll' : 'Use for all frames'; $('mould-off-all').textContent = many ? 'Turn off whole roll' : 'Turn off all';
+    $('mould-all').disabled = applying || many && !!roll?.keeps && !roll.todo; $('mould-off-all').disabled = applying || many && !!roll && !roll.keeps && !roll.on;  // nothing left for it to do
+    $('mould-all').classList.toggle('on', many && !!roll?.keeps); $('mould-share').textContent = strength() + ' %'; $('mould-auto').classList.toggle('on', strength() == 100);
     $('mould-note').textContent = !on() ? '' : finding ? 'Looking for the threads… (a few seconds, once for a frame)' : !about ? '' : about.few ? FEW
       : `100 % is what was measured in this frame (${about.measured}). Red: painted by Repair. Erase once (dashed white): lift only; erase again (dark): leave film as it is.`; }
 
   // ---- the threads are looked for when the switch is on and they were not yet ----
-  async function find() { if (finding || !on()) return; const n = page.frame(), mine = turn, here = () => mine == turn && n == page.frame();
+  // `pressed`: the person switched it on just now; what is only looked at is left as it is, also where it is of no use.
+  async function find(pressed) { if (finding || !on()) return; const n = page.frame(), mine = turn, here = () => mine == turn && n == page.frame();
     about = await page.get('mould/' + n).catch(() => null); if (!here()) return;
     if (about && !about.ready) {
       if (page.running()) { page.note('The threads of this frame are looked for when the work that is running has ended: press the switch again, or Repair.'); about = null; show(); page.draw(); return; }
@@ -31,10 +34,10 @@ export function mouldPart(page) {
       if (!a.error) while (true) { job = await page.get('repair').catch(() => null); if (job) { page.job(job); page.draw(); if (!job.running) break; } await wait(400); }
       finding = false; const wrong = a.error || job?.error, stopped = !wrong && !!job?.stopped;
       if (!here()) { show(); if (on() && !about) find(); return; }  // another frame was opened meanwhile, and it waited for this
-      if (stopped) { about = null; set = { ...set, on: false }; page.note('Stopped: the threads of this frame were not found, and Repair mould is off in it again.'); page.save(); show(); page.draw(); return; }
+      if (stopped) { about = null; touched++; set = { ...set, on: false }; page.note('Stopped: the threads of this frame were not found, and Repair mould is off in it again.'); page.save(); show(); page.draw(); return; }
       about = wrong ? null : await page.get('mould/' + n).catch(() => null); if (!here()) return;
       if (wrong) page.note('The threads were not found: ' + wrong); }
-    if (about?.few) { page.note(FEW); if (set.on) { set = { ...set, on: false }; page.save(); } }
+    if (about?.few) { page.note(FEW); if (pressed && set.on) { touched++; set = { ...set, on: false }; page.save(); } }
     show(); saved(); page.draw(); }
 
   // ---- the frame with the light given back: the part in the window, drawn anew when it or the strength changes ----
@@ -72,34 +75,31 @@ export function mouldPart(page) {
   const stroke = (p, r) => ({ spare: true, r, points: [p], ...(spared.some(s => near(s, p)) ? { all: true } : {}) });
   const spare = s => change(set, spared.concat([{ r: s.r, points: s.points, ...(s.all ? { all: true } : {}) }]));
 
-  $('mould-on').onclick = () => { if (!page.ready()) return; change({ ...set, on: !set.on }); if (set.on) find(); else { about = view = places = null; show(); page.draw(); } };
+  $('mould-on').onclick = () => { if (!page.ready()) return; change({ ...set, on: !set.on }); if (set.on) find(true); else { about = view = places = null; show(); page.draw(); } };
   $('mould-strength').oninput = () => { trial = +$('mould-strength').value; show(); soon(60); };
   $('mould-strength').onchange = () => { const to = +$('mould-strength').value; if (to != set.strength) change({ ...set, strength: to }); else { trial = null; show(); } };
   $('mould-auto').onclick = () => { if (set.strength != 100) change({ ...set, strength: 100 }); };
-  // The other frames of the strip, and with a roll chosen those of its other non-missing strips.
-  const strips = () => window.optiscanMany?.active ? window.optiscanMany.list.strips.map((s, i) => [i + 1, s]).filter(([, s]) => !s.missing).map(([at, s]) => [at, s.id]) : [[1, optiscanStrip.id]];
-  const postAll = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(async r => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, status: 0, data: { error: 'The editor did not answer' } }));
-  $('mould-all').onclick = async () => { if (applying) return; applying = true; show();
-    try { await page.settled(); await window.optiscanMany?.ready; let n = 0, unread = 0, skipped = 0; const wrong = [];
-      for (const [at, strip] of strips()) { const own = strip == optiscanStrip.id;
-        const r = await postAll(own ? API + 'mould-all/' + page.frame() + page.ofScan() : optiscanStrip.url(API + 'mould-all/1', strip), { on: true, every: !own });
-        if (r.ok && r.data.frames) { n += r.data.frames.length; unread += r.data.unread || 0; }
-        else if (r.status === 404) skipped++;
-        else wrong.push(`Strip ${at}: ${r.data.error || 'failed'}.`); }
-      const extra = [unread && `Skipped ${unread} unread frame${unread > 1 ? 's' : ''} (read infrared first).`, skipped && `Skipped ${skipped} unsupported strip${skipped > 1 ? 's' : ''}.`].filter(Boolean);
-      page.note([n ? `Switched on for ${n} more frame${n > 1 ? 's' : ''}, each with its own strength: Repair takes them.` : 'Nothing more to switch: the other frames were not read yet, or you set them yourself.', ...extra, ...wrong].join(' '));
-      page.told(); window.optiscanRollWork?.signs(); page.draw(); }
-    finally { applying = false; show(); } };
-  $('mould-off-all').onclick = async () => { if (applying) return; applying = true; show();
-    try { await page.settled(); await window.optiscanMany?.ready; let n = 0, skipped = 0; const wrong = [];
-      for (const [at, strip] of strips()) { const own = strip == optiscanStrip.id;
-        const r = await postAll(own ? API + 'mould-all/' + page.frame() + page.ofScan() : optiscanStrip.url(API + 'mould-all/1', strip), { on: false, every: true, force: true });
-        if (r.ok && r.data.frames) { n += r.data.frames.length; if (own && set.on) { change({ ...set, on: false }); about = view = places = null; await page.settled(); } }  // the page shows what the program has
-        else if (r.status === 404) skipped++;
-        else wrong.push(`Strip ${at}: ${r.data.error || 'failed'}.`); }
-      const extra = skipped ? [`Skipped ${skipped} unsupported strip${skipped > 1 ? 's' : ''}.`] : [];
-      page.note([n ? `Turned Repair mould off for ${n} frame${n > 1 ? 's' : ''}.` : 'Repair mould was already off on all frames.', ...extra, ...wrong].join(' '));
-      page.told(); window.optiscanRollWork?.signs(); page.draw(); }
-    finally { applying = false; show(); } };
-  return { take, back, now: () => [set, spared], body: () => ({ mould: set, spared }), on, works, find, saved, picture, marks, lifted, stroke, spare };
+  const post = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, data: { error: 'The editor did not answer' } }));
+  const some = (n, one) => `${n} ${one}${n == 1 ? '' : 's'}`;
+  // The frame shown was switched with the others: the page shows what the program has, and an Undo of something else does not bring the switch of before back.
+  async function anew() { const n = page.frame(), mine = turn, kept = await page.get('marks/' + n).catch(() => null);
+    if (!kept?.mould || mine != turn || n != page.frame() || touched) return;
+    if (kept.mould.on == set.on && kept.mould.strength == set.strength) return;
+    page.rebase(set, kept.mould); set = kept.mould; about = view = places = null; show(); page.draw(); find(); }
+  // For the whole roll the program does it, and keeps it for the frames that are read and the strips that come later (app/rollkeeps.py); of a strip
+  // without a roll it is for the frames that are read.
+  async function all(state) { if (applying) return; applying = true; show();
+    try { await page.settled(); await window.optiscanMany?.ready; const many = !!window.optiscanMany?.active;
+      const { ok, data } = many ? await post('/api/rolls/mould', { strip: optiscanStrip.id, on: state }) : await post(API + 'mould-all/' + page.frame() + page.ofScan(), state ? { on: true, every: true } : { on: false, every: true, force: true });
+      if (!ok) { page.note('Repair mould was not switched: ' + (data.error || 'failed')); return; }
+      const n = data.frames.length ?? data.frames, more = data.later ?? 0, extra = [data.unread && `Skipped ${some(data.unread, 'unread frame')} (read infrared first).`, data.not && `It is not for ${some(data.not, 'strip')} of the roll.`, ...(data.wrong || []).map(([at, why]) => `Strip ${at}: ${why}.`)].filter(Boolean);
+      if (many && state) roll = { ...roll, able: true, keeps: true, todo: false };
+      page.note([state ? (n ? `Repair mould switched on for ${some(n, 'frame')}, each with its own strength.` : more ? 'Repair mould is on for the roll.' : 'Repair mould was on already wherever you have not set it yourself.') + (more ? ` ${n ? some(more, 'more frame') : some(more, 'frame')} get${more == 1 ? 's' : ''} it when ${more == 1 ? 'its' : 'their'} infrared is read.` : '')
+        : n ? `Turned Repair mould off for ${some(n, 'frame')}.` : 'Repair mould was already off on all frames.', ...extra].join(' '));
+      await anew(); page.told(); window.optiscanRollWork?.signs(); if (many) try { parent.dispatchEvent(new Event('optiscan:rolls')); } catch { /* this page alone */ } page.draw(); }
+    finally { applying = false; show(); } }
+  $('mould-all').onclick = () => all(true);
+  $('mould-off-all').onclick = () => all(false);
+  window.optiscanMould = { roll: now => { roll = now; show(); } };
+  return { take, back, now: () => [set, spared], body: () => ({ mould: set, spared, mould_set: touched > 0 }), sent: () => { const at = touched; return () => { if (touched == at) touched = 0; }; }, on, works, find, saved, picture, marks, lifted, stroke, spare };
 }

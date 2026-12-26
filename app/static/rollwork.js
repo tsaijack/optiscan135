@@ -27,11 +27,12 @@ for (const [what, b] of Object.entries(own)) {  // below it, when what is left l
   b.parentNode.after(row);
   only[what] = row;
 }
-/** The frames left to read or to repair: {strip: [numbers], or null while it is not known}. The page knows its own strip best. */
+const told = (s) => (s === id && window.optiscanDust?.info()) || states[s];
+/** The frames left to read or to repair, those not read yet with them: {strip: [numbers], or null while it is not known}. The page knows its own strip best. */
 function left(what) {
   const strips = many()?.list.strips.filter((s) => !s.missing).map((s) => s.id) || [id];
   return Object.fromEntries(strips.map((s) => {
-    const now = (s === id && window.optiscanDust?.info()) || states[s];
+    const now = told(s);
     return [s, !now ? null : what === "repair" ? now.to_repair : Object.keys(now.infrared_read).filter((n) => now.infrared_read[n] === false)];
   }));
 }
@@ -40,19 +41,20 @@ const listed = (a) => (a.length < 2 ? a.join() : `${a.slice(0, -1).join(", ")} a
 const place = (strip) => many()?.strips().indexOf(strip) + 1 || strip;
 const WORDS = {
   read: { some: "Read new frames", left: (n) => `Read ${n} new frame${plural(n)}`, about: (n, of) => `The infrared of ${n} of ${of} has not been read yet`, does: "It is looked through for dust, one frame after the other. The other frames, and what you set in them, stay as they are" },
-  repair: { some: "Repair frames", left: (n) => `Repair ${n} frame${plural(n)}`, about: (n, of) => `${n} of ${of} ${n === 1 ? "is" : "are"} marked and not repaired yet, or changed since the repair`, does: "They are repaired one after the other; the other frames stay as they are. Only what is marked is repaired: the infrared is not read by it" },
+  repair: { some: "Repair frames", left: (n) => `Repair ${n} frame${plural(n)}`, about: (n, of) => `${n} of ${of} ${n === 1 ? "is" : "are"} not read yet, marked and not repaired yet, or changed since the repair`, does: "The infrared is read first where nobody has, Repair mould is used as it is set above, then they are repaired one after the other; the other frames stay as they are" },
 };
 /** Nothing is left: [what the button says, its hint]. "All repaired" is not said of frames in which nobody has looked for dust yet. */
 function nothing(what, of) {
   if (what === "read") return ["All frames read", `The infrared of ${of} has been read, as far as there is one`];
-  const wait = sum(left("read")), repaired = Object.keys(left("repair")).some((s) => Object.values(((s === id && window.optiscanDust?.info()) || states[s])?.states || {}).includes("current"));
-  if (wait || !repaired) return ["Nothing to repair", `Nothing is marked in ${of} that is not repaired.${wait ? ` The infrared of ${wait} frame${plural(wait)} has not been read yet: read it first, or mark the dust by hand` : ""}`];
+  const wait = sum(left("read")), repaired = Object.keys(left("repair")).some((s) => Object.values(told(s)?.states || {}).includes("current"));
+  if (wait || !repaired) return ["Nothing to repair", `Nothing is marked in ${of} that is not repaired.${wait ? ` The infrared of ${wait} frame${plural(wait)} has not been read: the marks there are of another cut. Open the frame and press Read this frame to put them aside` : ""}`];
   return ["All frames repaired", `Everything that is marked in ${of} is repaired`];
 }
 /** What the two buttons say and whether they can be pressed; after every drawing of the page (dust.html). */
 function buttons() {
   const roll = many(), busy = asking || !!(roll && work?.running) || !!window.optiscanDust?.running();
   const count = roll ? roll.list.length : el("cards").children.length, of = `the ${count} frame${plural(count)} of ${roll ? `the roll${roll.name ? ` "${roll.name}"` : ""}` : "this strip"}`;
+  document.querySelector("#whole h2").textContent = roll ? "Whole roll" : "Whole strip";
   for (const [what, b] of Object.entries(own)) {
     const words = WORDS[what], now = left(what), n = sum(now), known = Object.values(now).every(Boolean);
     const on = Object.keys(now).filter((s) => now[s]?.length), here = now[id]?.length || 0;
@@ -64,7 +66,8 @@ function buttons() {
     only[what].hidden = !(known && here && on.length > 1);
     only[what].firstChild.disabled = busy;
     if (here) say(only[what].firstChild, `This strip only (${here})`, `Only what is left on strip ${place(id)}, the strip of the frame shown: ${here} frame${plural(here)}`);
-    if (what === "read" && n) el("ir-read-row").hidden = false;
+    if (what === "read") el("ir-read-all-row").hidden = known && !Object.keys(now).some((s) => Object.values(told(s).infrared_read).some((v) => v !== null));  // no infrared picture in any of them
+    else b.classList.toggle("primary", !!n && !busy);
   }
 }
 function say(b, text, title) { if (b.textContent !== text) b.textContent = text; if (b.title !== title) b.title = title; }
@@ -111,7 +114,7 @@ async function look() {
   }
   show();
 }
-const STEP = { looking: "looking which frames are left", infrared: "finding dust in infrared", developing: "developing the frame", waiting: "waiting for the export that is running", model: "getting the repair ready", mending: "repairing", writing: "writing the repaired frame" };
+const STEP = { looking: "looking which frames are left", infrared: "reading the infrared", mould: "finding the mould threads", developing: "developing the frame", waiting: "waiting for the export that is running", model: "getting the repair ready", mending: "repairing", writing: "writing the repaired frame" };
 function show() {
   const roll = many(), on = work.running;
   bar.hidden = stopRow.hidden = !on;
@@ -127,7 +130,7 @@ function show() {
 }
 function ended(roll) {
   const all = (kind) => work.done.reduce((sum, d) => sum + (d.batch?.[kind]?.length || 0), 0), some = (n, words) => (n ? [`${n} ${words}`] : []);
-  const parts = work.what === "repair" ? [...some(all("repaired"), "repaired"), ...some(all("already"), "repaired before"), ...some(all("unmarked"), "with nothing marked"), ...some(all("failed"), "failed")]
+  const parts = work.what === "repair" ? [...some(all("repaired"), "repaired"), ...some(all("already"), "repaired before"), ...some(all("unmarked"), "with nothing marked"), ...some(all("failed"), "failed"), ...some(all("read"), "read first")]
     : [...some(all("read"), "read"), ...some(all("already"), "read before"), ...some(all("failed"), "failed")];
   const called = (strip) => `Strip ${place(strip)}`, rest = work.strips.length - work.done.length;
   const wrong = work.done.flatMap((d) => [...(d.error ? [`${called(d.strip)}: ${d.error}.`] : []), ...(d.batch?.failed || []).map((f) => `Frame ${roll.list.text(roll.list.of(d.strip, f.frame))}: ${f.why}.`)]);

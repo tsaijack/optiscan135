@@ -382,7 +382,7 @@ class InTheRepair(unittest.TestCase):
             self.m.data["frames"].update({"2": {"marks": []}, "3": {"mould": {"on": False, "strength": 70}}, "4": {"marks": []}})
             self.assertEqual(mouldwork.for_all(self.m, 1, True), [2])
             self.assertEqual(mouldwork.for_all(self.m, None, True), [])
-            self.assertEqual(self.m.data["frames"]["2"]["mould"], {"on": True, "strength": 100})
+            self.assertEqual(self.m.data["frames"]["2"]["mould"], {"on": True, "strength": 100, "roll": True})
             self.assertEqual(self.m.data["frames"]["3"]["mould"], {"on": False, "strength": 70})
 
     def test_switched_off_for_all_it_stays_off_when_the_frame_is_cut_long_again(self):
@@ -436,7 +436,7 @@ class InTheRepair(unittest.TestCase):
             h = bed.Handler({"on": False, "every": True, "force": True})
             dust.route(h, "POST", ["mould-all", "1"], self.scan)
             self.assertEqual(h.sent, (200, {"frames": [2]}))
-            self.assertEqual(self.m.data["frames"]["2"]["mould"], {"on": False, "strength": 80})
+            self.assertEqual(self.m.data["frames"]["2"]["mould"], {"on": False, "strength": 80, "roll": True})
 
     def test_switched_off_for_all_it_can_be_switched_on_for_all_again(self):
         self.put(on=False)
@@ -445,8 +445,9 @@ class InTheRepair(unittest.TestCase):
             self.assertEqual(mouldwork.for_all(self.m, None, True), [1, 2])
             self.assertEqual(mouldwork.off_all(self.m, None), [1, 2, 3])
             self.assertEqual([mouldwork.on(self.m, n) for n in (1, 2, 3)], [False] * 3)
-            self.assertEqual(self.m.data["frames"]["3"]["mould"], {"on": False, "strength": 70})
-            self.assertEqual(mouldwork.for_all(self.m, None, True), [1, 2])
+            self.assertEqual(self.m.data["frames"]["3"]["mould"], {"on": False, "strength": 70, "roll": True})
+            self.assertEqual(mouldwork.for_all(self.m, None, True), [1, 2, 3])  # it was the button for all that switched it off, not the person here
+            self.assertEqual(mouldwork.setting(self.m, 3), {"on": True, "strength": 70})
 
     def test_an_infrared_read_before_its_bend_was_kept_still_counts(self):
         path = self.m.out / "infrared-1.npz"
@@ -501,25 +502,28 @@ class Page(unittest.TestCase):
         self.assertIn('["Move to Recycle Bin", () => step("remove", `Archiving ${p.name}`, { confirm: p.strips }, false)], look, ["Keep the scans", () => ask.close()]', fin)
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
-    def test_mould_all_waits_skips_missing_and_404_and_stops_on_reload(self):
+    def test_the_switch_of_the_whole_roll_is_one_question_to_the_program_and_says_what_comes(self):
         import test_dust_check as page
-        before = """const plain_ = fetch, hits_ = []; let released_ = false;
+        before = """const plain_ = fetch, hits_ = []; let released_ = false, says_ = {};
           window.optiscanMany = { active: true, row: n => n, missed: () => false, ready: new Promise(r => setTimeout(() => { released_ = true; r(); }, 40)),
             list: { strips: [{ id: 'A', missing: false }, { id: 'M', missing: true }, { id: 'B', missing: false }] }, strips: () => ['A', 'M', 'B'] };
-          optiscanStrip.url = (u, s) => `${u}?scan=${s}`;
           globalThis.fetch = async (u, o) => {
-            if (u.includes('mould-all')) { hits_.push([u, released_]); return u.includes('scan=B') ? { ok: false, status: 404, json: async () => ({ error: 'no' }) } : { ok: true, status: 200, json: async () => ({ frames: [2], unread: 1 }) }; }
+            if (u.includes('mould-all')) hits_.push('one strip only');
+            if (u === '/api/rolls/mould') { hits_.push([JSON.parse(o.body), released_]); return { ok: true, status: 200, json: async () => says_ }; }
             return plain_(u, o); }; """
-        does = """$('mould-all').onclick(); await rest_(120);
-          told_.push(hits_.map(h => [h[0].includes('scan=B') ? 'B' : h[0].includes('scan=M') ? 'M' : 'A', h[1]]), note);
+        does = """says_ = { frames: 2, later: 6, not: 1, wrong: [[3, 'it is gone']] }; $('mould-all').onclick(); $('mould-all').onclick(); await rest_(120); told_.push([...hits_], note);
+          says_ = { frames: 0, later: 1, not: 0, wrong: [] }; await rest_(); told_.push(hits_.length, $('mould-all').disabled);
+          says_ = { frames: 3, later: 0, not: 0, wrong: [] }; $('mould-off-all').onclick(); await rest_(); told_.push(hits_.pop(), note);
           job = { running: true, what: 'mould', frame: 1, stopping: false }; tick(); draw();
           told_.push($('mould-stop-row').hidden, $('repair-note').textContent);"""
         got = page.Repaired().run_page(does, before)
-        self.assertEqual(got[0], [["A", True], ["B", True]])
-        self.assertIn("Skipped 1 unread frame", got[1])
-        self.assertIn("Skipped 1 unsupported strip", got[1])
-        self.assertEqual(got[2], False)
-        self.assertEqual(got[3], "Finding the mould threads…")
+        self.assertEqual(got[0], [[{"strip": "A", "on": True}, True]])  # once, however often it is pressed, and only when the roll is known
+        for words in ("switched on for 2 frames", "6 more frames get it when their infrared is read", "It is not for 1 strip of the roll", "Strip 3: it is gone"):
+            self.assertIn(words, got[1])
+        self.assertEqual(got[2:4], [1, True])  # it is on for the roll already: nothing is left for the button to do
+        self.assertEqual(got[4], [{"strip": "A", "on": False}, True])
+        self.assertIn("Turned Repair mould off for 3 frames", got[5])
+        self.assertEqual(got[6:], [False, "Finding the mould threads\u2026"])
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
     def test_repaired_js_retries_only_failing_strip_with_cap(self):
