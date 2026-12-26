@@ -106,6 +106,17 @@ class All(Bed):
         self.assertIsNone(job["error"])
         self.assertEqual((job["batch"]["repaired"], job["batch"]["failed"]), ([1, 3], [{"frame": 2, "why": "no such thing"}]))
 
+    def test_why_a_frame_failed_stays_in_its_record_until_it_is_repaired(self):
+        self.marks.put(1, MARKS)
+        self.marks.fill = mock.Mock(side_effect=OSError("the disk is full"))
+        with self.assertRaises(OSError):
+            self.marks.repair(1)
+        noted = self.kept_file()["frames"]["1"]["repair_failed"]
+        self.assertEqual(noted, {"why": "the disk is full", "of": self.marks.patch_key(1, self.marks.settings(1))[1]})
+        self.marks.fill = self.fill
+        self.marks.repair(1)
+        self.assertNotIn("repair_failed", self.kept_file()["frames"]["1"])
+
     def test_the_infrared_is_never_read_by_it(self):
         self.marks.put(1, MARKS)
         with mock.patch.object(dust.Marks, "infrared_once", side_effect=AssertionError("read")):
