@@ -37,7 +37,7 @@ A strip scanned after the roll was set up came with the settings of a new scan, 
 ## What the page says
 - Scan, below `New strips go to`: `They start with: Natural · roll colours · Repair mould`, only what is the case; nothing for slides, and no Repair mould where no infrared is scanned.
 - Edit: the button for the whole roll is there when a strip differs or the roll has not been told yet, so also with one strip. Below it, before the press: `6 repaired frames will have to be repaired again.`
-- The lines of state (`docs/roll-state.md`) end with `Also for strips that come later.`, and Repair mould says `On for the whole roll`, `Used in each frame when it is repaired`, as long as frames of it are not read: a count of those that have it already would read
+- The lines of state (`docs/roll-state.md`) end with `Also for strips that come later.`, and Repair mould says `On for the whole roll`, `Used in each frame when it is repaired`, or, below the frames that are named because they do not have it, `Used in the other frames when they are repaired`, as long as frames of it are not read: a count of those that have it already would read
   as if the press had done nothing. Of frames that are not read `Repaired` says `Not repaired yet. Repair reads the infrared first`, so that nobody thinks `Read` has to be pressed before.
 
 ## One button repairs

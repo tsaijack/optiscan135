@@ -340,10 +340,9 @@ def line(what: str, rows: list, waits=(), failed=(), later=False, note="") -> di
         there = [r for r in rows if words.get(r[3], r[3]) == words.get(word, word)]
         if word == "yet" and len(there) == of or word == FEW_OFF and "few" in given:  # the first line says it all; said already
             continue
-        where, one = _where(rows, there)
-        if later and word == "unread":
-            why.append("Used in each frame when it is repaired")
+        if later and word == "unread":  # said below: of the others, when some have been named
             continue
+        where, one = _where(rows, there)
         if what == "repair" and word == "unread" and len(there) == of:
             why.append(words[word][0].upper() + words[word][1:])
             continue
@@ -351,6 +350,10 @@ def line(what: str, rows: list, waits=(), failed=(), later=False, note="") -> di
     for strips, said in ((sorted(failed), FAILED), (sorted(waits), WAIT)):
         if strips:
             why.append(f"Strip{'s' if len(strips) > 1 else ''} {spoken(strips)}: {said}")
+    if later and "unread" in given:
+        some, one = given - {"unread"} or failed, sum(1 for r in rows if r[3] in ("unread", YES)) == 1
+        said = "Used in each frame when it is repaired" if not some else f"Used in the other frame{'' if one else 's'} when {'it is' if one else 'they are'} repaired"
+        why.insert(len(why) if some else 0, said)
     whole = yes == of and not waits and not failed
     if later and "unread" in given:  # it is on for all of them, though a frame has it only with its infrared: "0 of 6" would read as if nothing had happened
         return {"text": "On for the whole roll", "why": why, "state": "some" if given - {"unread"} or waits or failed else "all", **({"note": note} if note else {})}
