@@ -184,6 +184,12 @@ class Develop(switch.Files):
             jsonfile.change(self.scans / scanner.PREFS_FILE, film=film)
             self.assertEqual(says(), said)
 
+    def test_the_page_asks_again_when_the_film_or_the_mould_of_the_roll_was_chosen(self):
+        text = {n: (state.STATIC / n).read_text(encoding="utf-8") for n in ("main.js", "mould.js", "rolls.js")}
+        self.assertIn('setPref("film", film).then(() => window.dispatchEvent(new Event("optiscan:rolls")))', text["main.js"])
+        self.assertIn("parent.dispatchEvent(new Event('optiscan:rolls'))", text["mould.js"])
+        self.assertIn('window.addEventListener("optiscan:rolls", () => load());', text["rolls.js"])
+
     def test_nonsense_in_the_file_is_as_nothing_said(self):
         rolls.note(self.scans, self.roll, develop="sepia", mould="yes")
         self.assertEqual((rollkeeps.develop(self.now()), rollkeeps.mould(self.now()), rollkeeps.begins(self.scans, self.now())), (None, None, "They start with: Natural"))
