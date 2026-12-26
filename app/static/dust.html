@@ -570,7 +570,7 @@ async function follow(check) { if (following) return; following = true;
   if (!await showRepaired(n) || !check || opening != begun) return;
   setMode(piecewise() ? 'check' : 'repaired'); }  // the piece that was marked, or the whole frame
 let telling = 0;
-async function told() { const turn = ++telling, i = await get('info').catch(() => null); if (i && !i.error && turn == telling) { info = i; cards(); draw(); } }  // the marks and repairs of the frames, as the editor has them; the last answer asked for counts
+async function told() { const turn = ++telling, i = await get('info').catch(() => null); if (i && !i.error && turn == telling) { info = i; cards(); draw(); } window.optiscanRollState?.ask(); }  // the marks and repairs of the frames, as the editor has them; the last answer asked for counts
 async function showRepaired(n) { const turn = opening, kept = await get('marks/' + n); if (turn != opening) return false;
   const after = await load(API + 'repaired/' + n + '.jpg?' + Date.now()); if (turn != opening) return false;
   repairedOf = !kept.repaired ? null : kept.repaired.current !== false && !saving ? new Set(marks) : mendedOf == n ? new Set(mendedMarks) : null;  // the marks it was made of: those of now, or those when it began
@@ -677,5 +677,6 @@ window.dustShown = async n => { const now = await get('info'); if (named && n ==
 </script>
 <script type="module" src="manystrips.js"></script>
 <script type="module" src="rollwork.js"></script>
+<script type="module" src="rollstate.js"></script>
 </body>
 </html>

@@ -409,6 +409,7 @@ async function run(numbers, places = null) {  // numbers: of the strip the page 
     const dusty = out.dust && { repaired: out.dust.repaired.map(named), unrepaired: out.dust.unrepaired.map((u) => ({ ...u, frame: named(u.frame) })) };
     for (const o of out.results.flatMap((x) => x.optisave || [])) o.frame = named(o.frame);
     list.forEach((t, i) => done.push({ t, out: { ...out.results[i], seconds: i ? 0 : out.seconds, ...(i ? {} : { dust: dusty }) } }));
+    window.dispatchEvent(new Event("optiscan:exported"));  // the line about the roll (rollstate.js)
     }
     const files = done.reduce((n, d) => n + d.out.files.length, 0), seconds = done.reduce((n, d) => n + d.out.seconds, 0);
     const where = [...new Set(done.map((d) => `${SHORT[d.t.format]}: ${d.t.folder ? d.t.folderText || d.t.folder : place() ? inPlace(SUB[d.t.format]) : `export/${SUB[d.t.format]} beside the scan`}`))].join("; ");
@@ -427,6 +428,7 @@ async function run(numbers, places = null) {  // numbers: of the strip the page 
   } finally {
     running = false;
     if (!leaving) keepLeft(null);
+    window.dispatchEvent(new Event("optiscan:exported"));
     $("ex-go").disabled = false;
     count();
   }

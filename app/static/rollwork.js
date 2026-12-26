@@ -143,6 +143,7 @@ async function signs() {
   if (!strips) return;
   const mine = ++telling;
   const got = await Promise.all(strips.map((s) => fetch(optiscanStrip.url("/api/dust/states", s)).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
+  window.optiscanRollState?.ask();
   if (mine !== telling) return;
   states = Object.fromEntries(strips.map((s, i) => [s, got[i]]));
   if (Object.values(left("repair")).includes(null)) again = setTimeout(signs, 2000);  // one is still being opened

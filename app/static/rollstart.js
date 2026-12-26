@@ -14,6 +14,9 @@ const banner = make("div", { hidden: true });
 banner.id = "roll-start-banner";
 banner.setAttribute("role", "status");
 $("filmstrip").before(banner);
+const turning = make("div", { hidden: true });  // the other develop for the whole roll, below the line that says how many frames have it (rollstate.js)
+turning.id = "develop-roll";
+$("develop-line").after(turning);
 
 let now = null, asked = 0;  // what the server says of the roll of the strip shown (rollstart.about)
 let out = null;             // while frames are chosen: those without a tick, "strip/frame"
@@ -196,6 +199,7 @@ function draw(p) {
 // ---------- the line under the choice ----------
 const button = (text, title, onclick, disabled = false) => make("button", { textContent: text, title, onclick, disabled: disabled || working });
 const listed = (names) => names.map((s) => many()?.strips().indexOf(s) + 1 || s).join(", ");
+const turn = (develop) => button(`${develop === "natural" ? "Natural" : "Classic"} for the whole roll`, "Every strip of the roll as this one is developed, and strips that come later. The filters, brightness and contrast of the other develop are kept: they come back with it", () => ask("", { develop, roll: true }, `/api/develop?scan=${encodeURIComponent(scan().id)}`));
 function lines() {
   const start = now?.start, keep = Object.values(now?.strips || {}).reduce((sum, s) => sum + s.corrected, 0), other = Object.values(now?.strips || {}).reduce((sum, s) => sum + s.other.length, 0), far = Object.keys(now?.far || {}), all = [];
   const film = far.length ? (far.length === 2 && Object.keys(now.strips).length === 2 ? "The two strips have a different film base: perhaps two films." : `Strip ${listed(far)}: the film base is far from the others'. Perhaps another film.`) : "";
@@ -209,13 +213,11 @@ function lines() {
       button("Cancel", "Leave everything as it is", () => { out = null; paint(); })]);
   } else if (start && scan()?.start?.on) {
     const this_ = !isRolls(mine());
-    all.push([this_ ? "This frame keeps the start colours it was corrected on." : `Measured from ${count(start.frames.length)} of the roll.${other ? ` ${count(other)} you corrected keep${other === 1 ? "s its" : " their"} own start colours.` : ""}`,
+    all.push([this_ ? "This frame keeps the start colours it was corrected on." : `Measured from ${count(start.frames.length)} of the roll.${many() ? "" : other ? ` ${count(other)} you corrected keep${other === 1 ? "s its" : " their"} own start colours.` : ""}`,
       ...(this_ ? [button("Use roll colours", "This frame only. Its filters (CMY) are set aside with the start colours it had. Undo brings them back", () => ask("/use", { strip: scan().id, frame: shown() }))]
         : other ? [button("Apply to all frames", others(other), () => ask("/every", {}))] : []),
       ...(many() ? [button("Choose frames again…", `Tick the frames to measure once more, also in strips that came later. Now ${count(start.frames.length)}. Nothing changes until you apply`, choose)] : [])]);
   }
-  const here = now?.strips?.[scan()?.id]?.develop, other_ = Object.values(now?.strips || {}).filter((s) => s.develop !== here).length;
-  if (many() && here && other_ && !out) all.push([`${count(other_, "strip")} of the roll ${other_ === 1 ? "is" : "are"} ${here === "natural" ? "Classic" : "Natural"}.`, button(`${here === "natural" ? "Natural" : "Classic"} for the whole roll`, "Every strip of the roll as this one is developed, and strips that come later. The filters, brightness and contrast of the other develop are kept: they come back with it", () => ask("", { develop: here, roll: true }, `/api/develop?scan=${encodeURIComponent(scan().id)}`))]);
   if (now?.undo && !out) (all.at(-1) || all[all.push([""]) - 1]).push(button("Undo", { measure: "Back to the start colours the roll had before", every: "The corrected frames back to their own start colours", strip: "This strip back to the start colours it had", frame: "That frame back to the start colours it had" }[now.undo] || "", () => ask("/undo", {})));
   if (film && (out || start)) all.push([film]);
   if (wrong) all.push([wrong]);
@@ -238,6 +240,9 @@ function paint() {
       button("Cancel", "Leave everything as it is", () => { out = null; paint(); }),
     );
   }
+  const here = now?.strips?.[s?.id], other = here?.turns ? Object.values(now.strips).filter((o) => o.turns && o.develop !== here.develop).length : 0;  // black and white film and slides have neither
+  turning.hidden = $("develop-line").hidden || !many() || !other || !!out;
+  turning.replaceChildren(...(turning.hidden ? [] : [turn(here.develop)]));
   plotted();
   box.replaceChildren(...(box.hidden || !s ? [] : lines()).map(([text, ...buttons]) => make("div", {}, ...(text ? [make("span", { textContent: text })] : []), ...buttons)));
   ticks();

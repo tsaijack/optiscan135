@@ -112,6 +112,15 @@ def kept(m, n: int, s: dict | None = None) -> dict | None:
     return got
 
 
+def few(m, n: int) -> bool:
+    """Whether frame n was looked through and has too few threads to measure, so that it is repaired as ever. Reads only what says so of what is kept."""
+    try:
+        with np.load(m.out / f"mould-{n}.npz") as f:
+            return not float(f["strength"]) and str(f["key"]) == _key(m, n, m.settings(n))
+    except Exception:  # none yet, or damaged
+        return False
+
+
 def look(m, n: int, s: dict | None = None, halt=None) -> dict:
     """`kept`, found now when it is not there: a few seconds."""
     s = m.settings(n) if s is None else s

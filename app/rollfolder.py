@@ -174,19 +174,47 @@ def stem(strip: str, label, number: int | None) -> str:
 
 
 # ---- what a file was made of ----
-def key(scan, n: int, s: dict | None = None) -> str:
+def key(scan, n: int, s: dict | None = None, marks=None) -> str:
     """What the person sees of frame `n` depends on: its settings (`s`: as they were read for the file), its cut, its marks, the start
-    of the colours and the lines of the pass (no colour noise taken out: the keys from before it stay true). As Scan.frame_key, without the code that develops: a newer program changes nobody's frames."""
+    of the colours and the lines of the pass (no colour noise taken out: the keys from before it stay true). As Scan.frame_key, without the code that develops: a newer program changes nobody's frames.
+    `marks`: the record of the marks of the scan, when it is not the one the program works with (rollstate.Look)."""
+    m = marks or dust.marks_of(scan)
     s = scan.look(scan.settings(n)) if s is None else s
     numbers = {k: v for k, v in scan.numbers_of(n).items() if k != "frames"}
-    entry = dust.marks_of(scan).entry(n)
+    entry = m.entry(n)
     marks = [[m.get("kind"), m.get("r"), m.get("points")] for m in entry.get("marks") or []]
     way = [entry["infrared"].get("level"), entry["infrared"].get("grow")] if marks and isinstance(entry.get("infrared"), dict) else []
-    way += mouldwork.way(dust.marks_of(scan), n)  # [] with the switch off: the keys of before stay true
+    way += mouldwork.way(m, n)  # [] with the switch off: the keys of before stay true
     gains = None if scan.gains is None else zlib.crc32(scan.gains.tobytes())
     what = [bool(scan.mirror), [int(v) for v in scan.windows[n - 1]], scan.dpi, scan.width, numbers, scan.numbers_of(n)["frames"][n - 1],
             {**scan.read_by(n, s), **({"colour_noise": s["colour_noise"]} if s.get("colour_noise") else {})}, scan._written(), gains, marks, way]
     return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def there(folder: Path) -> list:
+    """The files that were exported of a strip and are where they were put, with the size they had."""
+    out = []
+    for f in record(folder):
+        try:
+            if os.stat(f["path"]).st_size == f.get("bytes"):
+                out.append({"n": None, "key": None, "format": None, **f})
+        except OSError:
+            continue
+    return out
+
+
+def repaired_since(scan, n: int, f: dict, marks=None) -> bool:
+    """Whether the dust of frame `n` could not be repaired when the picture `f` was exported, and is repaired now."""
+    return bool(f.get("unrepaired")) and (marks or dust.marks_of(scan)).kept_patch(n, scan.look(scan.settings(n))) is not None
+
+
+def judged(scan, n: int, files: list, marks=None) -> dict:
+    """Whether frame `n` is exported as it is now, of what is `there`: {"state": "exported", "changed" (since) or "none", "files": the pictures that say so, "key"}. For
+    "Archive roll" and for the line of Export (rollstate.py)."""
+    now = key(scan, n, marks=marks)
+    mine = [f for f in files if f["format"] in PICTURES and (f["key"] == now or f["n"] == n)]
+    good = [f for f in mine if f["key"] == now and not repaired_since(scan, n, f, marks)]
+    return {"state": "exported" if good else "changed" if mine else "none", "files": good or mine, "key": now}
 
 
 # ---- a file read from the disk ----

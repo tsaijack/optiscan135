@@ -357,6 +357,9 @@ def route(handler, method: str, parts: list, query: dict, scans: Path, entries) 
         if parts[:1] == ["exports"]:  # where its exported frames go
             import rollfolder
             return rollfolder.route(handler, method, parts[1:], query, scans)
+        if parts == ["state"]:  # on how many of its frames each control holds
+            import rollstate
+            return rollstate.route(handler, method, query, scans)
         if parts[:1] == ["finish"]:  # its parcel, and then its scans to the Recycle Bin
             import finish
             return finish.route(handler, method, parts[1:], scans, entries)
