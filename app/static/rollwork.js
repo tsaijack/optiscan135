@@ -54,6 +54,7 @@ function nothing(what, of) {
 function buttons() {
   const roll = many(), busy = asking || !!(roll && work?.running) || !!window.optiscanDust?.running();
   const count = roll ? roll.list.length : el("cards").children.length, of = `the ${count} frame${plural(count)} of ${roll ? `the roll${roll.name ? ` "${roll.name}"` : ""}` : "this strip"}`;
+  window.optiscanMould?.busy(!!window.optiscanDust?.working() || !!(roll && (asking || work?.running && work.strips.some((s) => roll.strips().includes(s)))));
   document.querySelector("#whole h2").textContent = roll ? "Whole roll" : "Whole strip";
   for (const [what, b] of Object.entries(own)) {
     const words = WORDS[what], now = left(what), n = sum(now), known = Object.values(now).every(Boolean);

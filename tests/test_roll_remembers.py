@@ -465,6 +465,33 @@ class Beside(Open):
         end()
         self.assertEqual(self.on(A), [1, 2, 3, 4, 5, 6])
 
+    def sent(self, how, on, strength=100, n=1):
+        """What the page sends of the switch; how it is then, and whose."""
+        body = {"marks": [], "checked": [], "read": True, "mould": {"on": on, "strength": strength}, "spared": [], "mould_set": how}
+        self.assertEqual(self.ask("PUT", f"/api/dust/marks/{n}?scan={A}", body)[0], 200)
+        now = self.ask("GET", f"/api/dust/marks/{n}?scan={A}")[1]["mould"]
+        return now["on"], now["strength"], now["by"]
+
+    def test_the_strength_alone_does_not_move_the_switch(self):
+        self.read(A, 1)
+        self.assertEqual(self.sent("strength", True, 70), (False, 70, "roll"))  # a page that still shows it as on
+        self.assertEqual(self.sent("strength", True, 100), (False, 100, "none"))
+        self.switch(True)
+        self.assertEqual(self.sent("strength", False, 60), (True, 60, "roll"))
+        self.assertEqual(self.sent(True, False, 60), (False, 60, "person"))
+        self.assertEqual(self.sent("strength", True, 90), (False, 90, "person"))
+
+    def test_an_undo_gives_the_switch_back_to_whose_it_was(self):
+        self.read(A, 1)
+        self.assertEqual((self.sent(True, True), self.sent("none", False)), ((True, 100, "person"), (False, 100, "none")))
+        self.assertEqual(self.state("mould")["mould"], ["none", "Off for all 12 frames"])
+        self.switch(True)
+        self.assertEqual((self.on(A), self.sent(True, False), self.sent("roll", True)), ([1], (False, 100, "person"), (True, 100, "roll")))
+        self.assertEqual((self.sent(True, False), self.sent("none", False)), ((False, 100, "person"), (True, 100, "roll")))  # nobody's: then the roll has it as it says
+        self.switch(False)
+        self.assertEqual(self.sent("roll", True), (False, 100, "roll"))  # and as it says by now
+
+
 class Again(Open):
     def test_how_many_repaired_frames_a_press_would_cost(self):
         for name, n in ((A, 1), (A, 2), (B, 3)):

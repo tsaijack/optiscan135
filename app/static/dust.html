@@ -191,7 +191,7 @@ const get = async path => (await fetch(API + path)).json();
 const mould = mouldPart({ get: path => get(path), ofScan: () => ofScan(), frame: () => frame, ready: () => !!picture && !busyHere(), running: () => running(), near: (...a) => near(...a),
   view: () => ({ zoom, ox, oy, width: c.width, height: c.height, size: dims() }), load: src => load(src), draw: () => draw(), save: () => save(), told: () => told(),
   note: text => { note = text; }, job: now => { job = now; job.got = performance.now(); }, remember: () => past(), settled: async () => { while (saving) await wait(50); },
-  rebase: (was, now) => { for (const h of history.concat(undone)) if (h[5][0] === was) h[5][0] = now; } });
+  rebase: now => { for (const h of history.concat(undone)) h[5][0] = { ...h[5][0], on: now.on, by: now.by }; } });
 const something = () => marks.length > 0 || mould.on();
 const ofScan = () => '?scan=' + encodeURIComponent(optiscanStrip.id || info.name);  // with all that is written: the editor may have opened another scan since
 
@@ -435,7 +435,7 @@ function cards() { const f = $('cards');
     const read = info.infrared_read?.[n], ir = b.querySelector('b'), said = read == null ? '' : read ? 'IR ✓' : 'IR not read';
     if (ir.textContent != said) { ir.textContent = said; ir.className = read === false ? 'unread' : ''; }
     b.title = `Frame ${lab(n)} of the film` + (k ? `: ${some(k)}` : ': nothing marked') + more + (read == null ? '' : read ? ', infrared read' : ', infrared not read yet'); }); }
-window.optiscanDust = { cards: () => { if (info?.frames) { cards(); draw(); } }, follow() { if (job) follow(false); }, told: () => told(), info: () => (info?.frames ? info : null), running: () => running() || asking, say(text) { note = text; draw(); } };  // for the frames of a whole roll (manystrips.js, rollwork.js)
+window.optiscanDust = { cards: () => { if (info?.frames) { cards(); draw(); } }, follow() { if (job) follow(false); }, told: () => told(), info: () => (info?.frames ? info : null), running: () => running() || asking, working: () => asking || running() && ['repair', 'read'].includes(job.what), say(text) { note = text; draw(); } };  // for the frames of a whole roll (manystrips.js, rollwork.js)
 // In "Repaired" a frame is gone past quickly: what is only wanted once it is looked at (the frame before its repair, which may have to be
 // developed, a wide quick picture of it, the infrared) is asked for a moment after its repair is shown, or when `\` is held, and for a
 // frame that was left before that not at all. Else they stand in the way of the repaired picture of the next one. Local addition.
@@ -673,7 +673,7 @@ let named = +new URLSearchParams(location.hash.slice(1)).get('frame') || 1;  // 
 window.dustShown = async n => { const now = await get('info'); if (named && n == named && frame && frame <= now.frames) n = frame; else named = n;
   if (now.error || !info || info.error || now.name != info.name || now.frames != info.frames) return false;
   const kept = n == frame && !failed && (now.keys?.[n] || 0) == openedKey; info = now; cards(); window.optiscanRollWork?.signs();
-  if (kept) resize(); else { resize(); open(n); }
+  if (kept) { resize(); mould.anew(); } else { resize(); open(n); }
   return true; };
 (async () => { info = await get('info');
   while (info.error) {  // no scan, or one that is only being opened (also after another cut): that one is waited for

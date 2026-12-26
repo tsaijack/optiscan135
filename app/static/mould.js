@@ -1,28 +1,36 @@
 // "Repair mould" of the Dust page (app/mouldwork.py): the switch, its strength, the frame with the light given back, and where
 // Erase spares a place. Local addition (Film-scanner), not upstream. dust.html calls these at its hooks; `page` is what it lends.
 const $ = id => document.getElementById(id), API = '/api/dust/', wait = ms => new Promise(f => setTimeout(f, ms));
-const PLAIN = { on: false, strength: 100 }, FEW = 'Too few mould threads in this frame to measure: the ordinary repair is used.';
+const PLAIN = { on: false, strength: 100, by: 'none' }, FEW = 'Too few mould threads in this frame to measure: the ordinary repair is used.';
+
+const BUSY = 'Not while frames are being read or repaired: one half of them would be done one way and one half the other. Press Stop, or wait till that has ended';
 
 export function mouldPart(page) {
+  const TITLES = Object.fromEntries(['mould-all', 'mould-off-all'].map(id => [id, $(id).title]));
   let set = PLAIN, spared = [], can = false, about = null, trial = null, view = null, places = null, turn = 0, timer = 0, asked = '', finding = false, applying = false;
-  let touched = 0, roll = null;  // touched: the person's changes of the switch or its strength that are not kept yet; roll: what the program says of it for the whole roll
+  // touched: the person's changes of the switch or its strength that are not kept yet; moved: the switch is among them. `set.by`: whose the switch is, the
+  // person's, the roll's or nobody's ('none'). roll: what the program says of it for the whole roll; busy: frames are being read or repaired.
+  let touched = 0, moved = false, roll = null, busy = false;
   const on = () => can && set.on, works = () => on() && !!about?.ready && !about.few, strength = () => trial ?? set.strength;
   const near = (s, p) => page.near(s, p[0], p[1], 0);
 
   // ---- what is kept with the marks of the frame ----
-  function take(kept) { touched = 0; set = kept.mould || PLAIN; spared = kept.spared || []; can = kept.mould_can === true; about = trial = view = places = null; asked = ''; turn++; show(); }
-  function back(was) { if (was[0] !== set) touched++; [set, spared] = was; trial = null; show(); if (on() && !about) find(); }
-  function change(next, strokes = spared) { page.remember(); if (next !== set) touched++; set = next; spared = strokes; trial = null; page.note(''); page.save(); show(); page.draw(); }
+  function take(kept) { touched = 0; moved = false; set = kept.mould || PLAIN; spared = kept.spared || []; can = kept.mould_can === true; about = trial = view = places = null; asked = ''; turn++; show(); }
+  // Undo and Redo bring back whose the switch was, too. Where that is as it is now nothing is said of it.
+  function back(was) { turned(was[0]); spared = was[1]; trial = null; show(); if (on() && !about) find(); }
+  function turned(next) { const other = next.on != set.on || next.by != set.by; if (other || next.strength != set.strength) touched++; if (other) moved = true; set = next; }
+  function change(next, strokes = spared) { page.remember(); turned(next); spared = strokes; trial = null; page.note(''); page.save(); show(); page.draw(); }
   function show() { $('mould').hidden = !can; $('mould-on').classList.toggle('on', set.on); $('mould-row').hidden = !on(); const many = !!window.optiscanMany?.active; $('mould-whole').hidden = many && roll ? !roll.able : !can;
     for (const id of ['ir-level', 'ir-grow']) $(id).closest('.row').hidden = works();
     $('ir-about').hidden = works(); $('mould-strength').value = strength(); $('mould-all').textContent = many ? 'Use for whole roll' : 'Use for all frames'; $('mould-off-all').textContent = many ? 'Turn off whole roll' : 'Turn off all';
-    $('mould-all').disabled = applying || many && !!roll?.keeps && !roll.todo; $('mould-off-all').disabled = applying || many && !!roll && !roll.keeps && !roll.on;  // nothing left for it to do
+    $('mould-all').disabled = applying || busy || many && !!roll?.keeps && !roll.todo; $('mould-off-all').disabled = applying || busy || many && !!roll && !roll.keeps && !roll.on;  // nothing left for it to do
+    for (const id of ['mould-all', 'mould-off-all']) $(id).title = busy ? BUSY : TITLES[id];
     $('mould-all').classList.toggle('on', many && !!roll?.keeps); $('mould-share').textContent = strength() + ' %'; $('mould-auto').classList.toggle('on', strength() == 100);
     $('mould-note').textContent = !on() ? '' : finding ? 'Looking for the threads… (a few seconds, once for a frame)' : !about ? '' : about.few ? FEW
       : `100 % is what was measured in this frame (${about.measured}). Red: painted by Repair. Erase once (dashed white): lift only; erase again (dark): leave film as it is.`; }
 
   // ---- the threads are looked for when the switch is on and they were not yet ----
-  // `pressed`: the person switched it on just now; what is only looked at is left as it is, also where it is of no use.
+  // `pressed`: how the switch was before the person switched it on just now; what is only looked at is left as it is, also where it is of no use or was stopped.
   async function find(pressed) { if (finding || !on()) return; const n = page.frame(), mine = turn, here = () => mine == turn && n == page.frame();
     about = await page.get('mould/' + n).catch(() => null); if (!here()) return;
     if (about && !about.ready) {
@@ -34,10 +42,11 @@ export function mouldPart(page) {
       if (!a.error) while (true) { job = await page.get('repair').catch(() => null); if (job) { page.job(job); page.draw(); if (!job.running) break; } await wait(400); }
       finding = false; const wrong = a.error || job?.error, stopped = !wrong && !!job?.stopped;
       if (!here()) { show(); if (on() && !about) find(); return; }  // another frame was opened meanwhile, and it waited for this
-      if (stopped) { about = null; touched++; set = { ...set, on: false }; page.note('Stopped: the threads of this frame were not found, and Repair mould is off in it again.'); page.save(); show(); page.draw(); return; }
+      if (stopped) { about = null; page.note('Stopped: the threads of this frame were not found' + (pressed ? ', and Repair mould is as it was before.' : ' yet. Repair looks for them itself.'));
+        if (pressed) { turned({ ...pressed, strength: set.strength }); page.save(); } show(); page.draw(); return; }
       about = wrong ? null : await page.get('mould/' + n).catch(() => null); if (!here()) return;
       if (wrong) page.note('The threads were not found: ' + wrong); }
-    if (about?.few) { page.note(FEW); if (pressed && set.on) { touched++; set = { ...set, on: false }; page.save(); } }
+    if (about?.few) { page.note(FEW); if (pressed && set.on) { turned({ ...set, on: false }); page.save(); } }
     show(); saved(); page.draw(); }
 
   // ---- the frame with the light given back: the part in the window, drawn anew when it or the strength changes ----
@@ -75,17 +84,22 @@ export function mouldPart(page) {
   const stroke = (p, r) => ({ spare: true, r, points: [p], ...(spared.some(s => near(s, p)) ? { all: true } : {}) });
   const spare = s => change(set, spared.concat([{ r: s.r, points: s.points, ...(s.all ? { all: true } : {}) }]));
 
-  $('mould-on').onclick = () => { if (!page.ready()) return; change({ ...set, on: !set.on }); if (set.on) find(true); else { about = view = places = null; show(); page.draw(); } };
+  $('mould-on').onclick = () => { if (!page.ready()) return; const was = set; change({ ...set, on: !set.on, by: 'person' }); if (set.on) find(was); else { about = view = places = null; show(); page.draw(); } };
   $('mould-strength').oninput = () => { trial = +$('mould-strength').value; show(); soon(60); };
   $('mould-strength').onchange = () => { const to = +$('mould-strength').value; if (to != set.strength) change({ ...set, strength: to }); else { trial = null; show(); } };
   $('mould-auto').onclick = () => { if (set.strength != 100) change({ ...set, strength: 100 }); };
   const post = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, data: { error: 'The editor did not answer' } }));
   const some = (n, one) => `${n} ${one}${n == 1 ? '' : 's'}`;
   // The frame shown was switched with the others: the page shows what the program has, and an Undo of something else does not bring the switch of before back.
-  async function anew() { const n = page.frame(), mine = turn, kept = await page.get('marks/' + n).catch(() => null);
-    if (!kept?.mould || mine != turn || n != page.frame() || touched) return;
-    if (kept.mould.on == set.on && kept.mould.strength == set.strength) return;
-    page.rebase(set, kept.mould); set = kept.mould; about = view = places = null; show(); page.draw(); find(); }
+  // So too when this window is shown again or the roll has other strips: the strip may have come into a roll that has it another way.
+  async function anew() { const n = page.frame(), mine = turn; if (!n || touched) return;
+    const kept = await page.get('marks/' + n).catch(() => null), now = kept?.mould;
+    if (!now || mine != turn || n != page.frame() || touched) return;
+    const other = now.on != set.on || now.by != set.by, seen = now.on != set.on || now.strength != set.strength;
+    if (other) page.rebase(now);
+    set = now; if (!seen) return;
+    about = view = places = null; show(); page.draw(); find(); }
+  window.addEventListener('optiscan:row', () => anew());
   // For the whole roll the program does it, and keeps it for the frames that are read and the strips that come later (app/rollkeeps.py); of a strip
   // without a roll it is for the frames that are read.
   async function all(state) { if (applying) return; applying = true; show();
@@ -100,6 +114,9 @@ export function mouldPart(page) {
     finally { applying = false; show(); } }
   $('mould-all').onclick = () => all(true);
   $('mould-off-all').onclick = () => all(false);
-  window.optiscanMould = { roll: now => { roll = now; show(); } };
-  return { take, back, now: () => [set, spared], body: () => ({ mould: set, spared, mould_set: touched > 0 }), sent: () => { const at = touched; return () => { if (touched == at) touched = 0; }; }, on, works, find, saved, picture, marks, lifted, stroke, spare };
+  window.optiscanMould = { roll: now => { roll = now; show(); }, busy: now => { if (now != busy) { busy = now; show(); } } };
+  // What the person did to it since it was kept last (mouldwork.put): false, 'strength', true, or to whom an Undo gave the switch back; that one has it as it is by now.
+  const done = () => !touched ? false : !moved ? 'strength' : set.by == 'person' ? true : set.by;
+  const sent = () => { const at = touched, ask = !!done() && done() !== true; return () => { if (touched != at) return; touched = 0; moved = false; if (ask) anew(); }; };
+  return { take, back, now: () => [set, spared], body: () => ({ mould: set, spared, mould_set: done() }), sent, anew, on, works, find, saved, picture, marks, lifted, stroke, spare };
 }

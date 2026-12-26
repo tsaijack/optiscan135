@@ -49,6 +49,12 @@ def setting(m, n: int) -> dict:
     return {"on": kept.get("on") is True, "strength": int(min(MOST, max(0, s))) if isinstance(s, (int, float)) else 100}
 
 
+def told(m, n: int) -> dict:
+    """`setting` for the page, with "by", whose it is: the "person"'s, the "roll"'s, or "none", nobody's. An Undo brings that back too (`put`)."""
+    entry = m.entry(n)
+    return {**setting(m, n), "by": "none" if not isinstance(entry.get("mould"), dict) else "roll" if of_roll(entry) else "person"}
+
+
 def on(m, n: int) -> bool:
     return setting(m, n)["on"] and able(m)
 
@@ -61,23 +67,45 @@ def way(m, n: int) -> list:
 
 
 def put(entry: dict, body: dict) -> None:
-    """"mould" and "spared" of what the page sends into the record. A switch nobody touched is not written: `for_all` goes by that. "mould_set": false says
-    that the page only sends along what it had: the roll may have switched it since (`follow`); true that the person set it, also back to off."""
-    out = {}
-    if isinstance(body.get("mould"), dict) and body.get("mould_set") is not False:
+    """"mould" and "spared" of what the page sends into the record. A switch nobody touched is not written: `for_all` goes by that. "mould_set" says what the
+    person did. False: nothing, the page only sends along what it had, and the roll may have switched it since (`follow`). True: they moved the switch, also back to
+    off. "strength": the strength alone; the switch stays as it is here, whatever the page still shows. "none", "roll": an Undo gave the switch back to nobody or
+    to the roll; as that has it by now (dust.Marks.put calls `follow`). A page from before says nothing."""
+    how, have = body.get("mould_set"), entry.get("mould") if isinstance(entry.get("mould"), dict) else None
+    if isinstance(body.get("mould"), dict) and how is not False:
         s = body["mould"].get("strength")
-        out["mould"] = {"on": body["mould"].get("on") is True, "strength": int(min(MOST, max(0, s))) if isinstance(s, (int, float)) else 100}
+        sent = {"on": body["mould"].get("on") is True, "strength": int(min(MOST, max(0, s))) if isinstance(s, (int, float)) else 100}
+        if how == "strength":
+            sent["on"], rolls = have is not None and have.get("on") is True, of_roll(entry)
+        else:
+            rolls = how in GIVEN_BACK or how is not True and have is not None and of_roll(entry) and have.get("on") is sent["on"]
+        untouched = sent == {"on": False, "strength": 100}
+        if rolls and untouched:
+            entry.pop("mould", None)
+        elif rolls:
+            entry["mould"] = {**sent, "roll": True}
+        elif have is not None or not untouched or how is True:
+            entry["mould"] = sent
     if isinstance(body.get("spared"), list):
-        out["spared"] = [{"r": round(float(s["r"]), 1), "points": [[round(float(x), 1), round(float(y), 1)] for x, y in s["points"]], **({"all": True} if s.get("all") is True else {})}
-                         for s in body["spared"] if s.get("points")]
-    for k, untouched in (("mould", {"on": False, "strength": 100}), ("spared", [])):
-        if k in out and (k in entry or out[k] != untouched or k == "mould" and body.get("mould_set") is True):
-            if k == "mould" and of_roll(entry) and "mould" in entry and entry["mould"].get("on") is out[k]["on"]:
-                out[k]["roll"] = True  # the strength alone was set
-            entry[k] = out[k]
+        spared = [{"r": round(float(s["r"]), 1), "points": [[round(float(x), 1), round(float(y), 1)] for x, y in s["points"]], **({"all": True} if s.get("all") is True else {})}
+                  for s in body["spared"] if s.get("points")]
+        if spared or "spared" in entry:
+            entry["spared"] = spared
+
+
+GIVEN_BACK = ("none", "roll")
 
 
 # ---- the roll ----
+pressing = threading.Lock()  # held while the switch is pressed for all of a roll or a strip: no repair and no reading begins then (dust.Marks.start, rollwork.Work.start)
+AT_WORK = "Frames are being read or repaired just now. Repair mould can be switched for all of them when that has ended."
+
+
+def at_work(m) -> bool:
+    """Whether frames of this strip are repaired or read just now: switched meanwhile, one half would be done one way and one half the other. With m.lock held."""
+    return m.job["running"] and m.job["what"] in ("repair", "read")
+
+
 def of_roll(entry: dict) -> bool:
     """Whether the switch of a frame is as nobody set it, or as the roll had it: then it goes with the roll."""
     return "mould" not in entry or isinstance(entry["mould"], dict) and entry["mould"].get("roll") is True
@@ -97,15 +125,6 @@ def follow(m, n: int | None = None) -> bool:
     Whether anything changed."""
     import rollkeeps
     entries = [m.data["frames"].get(str(k)) for k in ([n] if n else range(1, m.count + 1)) if n or m.infrared_read(k)]
-pressing = threading.Lock()  # held while the switch is pressed for all of a roll or a strip: no repair and no reading begins then (dust.Marks.start, rollwork.Work.start)
-AT_WORK = "Frames are being read or repaired just now. Repair mould can be switched for all of them when that has ended."
-
-
-def at_work(m) -> bool:
-    """Whether frames of this strip are repaired or read just now: switched meanwhile, one half would be done one way and one half the other. With m.lock held."""
-    return m.job["running"] and m.job["what"] in ("repair", "read")
-
-
     entries = [e for e in entries if isinstance(e, dict) and of_roll(e)]
     if not entries or not able(m) or (state := rollkeeps.mould_for(m.dir)) is None:
         return False

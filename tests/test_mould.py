@@ -361,7 +361,7 @@ class InTheRepair(unittest.TestCase):
         self.m.fit(1)
         w = self.m.geometry(1)["size"][0]
         self.assertEqual(self.m.entry(1)["spared"][0]["points"], [[w - 300, 500]])
-        self.assertEqual(self.m.kept(1)["mould"], {"on": True, "strength": 100})
+        self.assertEqual(self.m.kept(1)["mould"], {"on": True, "strength": 100, "by": "person"})
 
     def test_cut_anew_the_switch_and_the_spared_places_go_along(self):
         self.put(strength=80, spared=[{"r": 9, "points": [[500, 300]], "all": True}])
@@ -411,7 +411,7 @@ class InTheRepair(unittest.TestCase):
             return h.sent
         self.put(on=False)
         kept = ask("GET", "marks", "1")[1]
-        self.assertEqual((kept["mould_can"], kept["mould"], kept["spared"]), (True, {"on": False, "strength": 100}, []))
+        self.assertEqual((kept["mould_can"], kept["mould"], kept["spared"]), (True, {"on": False, "strength": 100, "by": "none"}, []))
         self.assertEqual(ask("GET", "mould", "1")[1], {"ready": True, "few": False, "measured": round(self.found["strength"], 2)})
         self.assertEqual(ask("GET", "mould-places", "1.png")[0], 200)
         self.assertEqual(ask("GET", "mould-picture", "1.100.2.0.0.400.400.jpg")[0], 200)
@@ -614,6 +614,55 @@ class Page(unittest.TestCase):
         self.assertNotIn("again", got[0])
         self.assertIn("again", got[2])
         self.assertIn("again", got[3])
+
+    ONE = """const plain_ = fetch, sent_ = []; let kept_ = { on: false, strength: 100, by: 'none' }, ready_ = true, end_ = { running: false, what: 'mould', stopped: true };
+          const says_ = () => sent_.splice(0).map(b => [b.mould.on, b.mould.strength, b.mould_set]);
+          globalThis.fetch = async (u, o) => { const say = v => ({ ok: true, status: 200, json: async () => v });
+            if (o?.method == 'PUT') { const b = JSON.parse(o.body); sent_.push(b); if (b.mould_set) kept_ = { ...b.mould, on: b.mould_set == 'strength' ? kept_.on : b.mould.on }; return say({}); }
+            if (u.includes('infrared-places')) return say({ least: 3, level: 7, noise: 1, grow: 4, most_grow: 12, shown: [.7, 1], marks: [], place: {} });
+            if (u.includes('mould-all')) { kept_ = { ...kept_, on: false, by: 'none' }; return say({ frames: [1] }); }
+            if (/marks\\/1/.test(u)) return say({ marks: [], checked: [], review: [], repaired: null, infrared_read: true, mould: { ...kept_ }, spared: [], mould_can: true });
+            if (/mould\\/1/.test(u)) return say(o ? { started: 1 } : { ready: ready_, few: false, measured: 1.2 });
+            if (/dust\\/repair/.test(u) && !ready_) return say(end_);
+            return plain_(u, o); };
+          const make_ = document.createElement, flat_ = { drawImage() {}, putImageData() {}, getImageData: () => ({ data: new Uint8ClampedArray(16) }) };
+          document.createElement = () => Object.assign(make_(), { getContext: () => flat_ });
+          const strong_ = async n => { $('mould-strength').value = n; $('mould-strength').onchange(); await rest_(80); }, click_ = async id => { $(id).onclick(); await rest_(120); }, undo_ = async () => { press_('z'); await rest_(80); }; """
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_undo_brings_back_whose_the_switch_was_and_says_nothing_where_that_is_as_it_is(self):
+        import test_dust_check as page
+        got = page.Repaired().run_page("""await rest_(900); await click_('mould-on'); await undo_(); told_.push(says_(), mould.on());
+          await click_('mould-on'); await click_('mould-off-all'); says_(); await undo_(); told_.push(says_(), mould.on());
+          kept_ = { on: true, strength: 100, by: 'roll' }; await mould.anew(); await strong_(70); told_.push(says_());
+          await click_('mould-off-all'); await undo_(); told_.push(says_(), mould.on());""", self.ONE)
+        self.assertEqual(got, [[[True, 100, True], [False, 100, "none"]], False, [[False, 100, False]], False, [[True, 70, "strength"]], [[False, 100, "strength"]], False])
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_shown_again_it_has_the_switch_as_it_is_by_now(self):
+        import test_dust_check as page
+        got = page.Repaired().run_page("""await rest_(900); told_.push(mould.on()); kept_ = { on: true, strength: 100, by: 'roll' }; await window.dustShown(1); await rest_(80); told_.push(mould.on());
+          kept_ = { on: false, strength: 100, by: 'none' }; await strong_(60); await rest_(80); told_.push(says_(), kept_.on, mould.on());""", self.ONE)
+        self.assertEqual(got, [False, True, [[True, 60, "strength"]], False, False])
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_a_search_that_is_stopped_is_no_word_of_the_person(self):
+        import test_dust_check as page
+        got = page.Repaired().run_page("""await rest_(900); ready_ = false; kept_ = { on: true, strength: 100, by: 'roll' }; await mould.anew(); await rest_(600);
+          told_.push(says_(), mould.on(), note); kept_ = { on: false, strength: 100, by: 'none' }; await mould.anew(); $('mould-on').onclick(); await rest_(700); told_.push(says_(), mould.on(), note);""", self.ONE)
+        self.assertEqual(got[:2], [[], True])  # only looked at
+        self.assertIn("Repair looks for them itself", got[2])
+        self.assertEqual((got[3][-1], got[4]), ([False, 100, "none"], False))
+        self.assertIn("as it was before", got[5])
+
+    @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
+    def test_the_two_buttons_for_all_cannot_be_pressed_while_frames_are_read_or_repaired(self):
+        import test_dust_check as page
+        got = page.Repaired().run_page("""await rest_(900); const both = () => ['mould-all', 'mould-off-all'].map(id => [$(id).disabled, $(id).title.startsWith('Not while frames are')]);
+          const does = what => { job = { running: true, what, frame: 1 }; return window.optiscanDust.working(); };
+          told_.push(both()); window.optiscanMould.busy(true); told_.push(both()); window.optiscanMould.busy(false); told_.push(both(), ['repair', 'read', 'mould'].map(does));""", self.ONE)
+        self.assertEqual(got, [[[False, False]] * 2, [[True, True]] * 2, [[False, False]] * 2, [True, True, False]])
+        self.assertIn("window.optiscanMould?.busy(", (ROOT / "app" / "static" / "rollwork.js").read_text(encoding="utf-8"))
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
     def test_on_the_page_shows_it_and_erase_spares_a_place_first_from_the_model_then_altogether(self):

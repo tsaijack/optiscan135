@@ -1351,7 +1351,7 @@ class Marks:
             done = {**done, "current": done["of"] == self.patch_key(n, s)[1] if "of" in done else self.kept_patch(n, s) is not None}
         return {"marks": e.get("marks", []), "checked": e.get("checked", []), "review": e.get("review", []), "repaired": done,
                 "infrared_level": self.infrared_level(n), "infrared_grow": self.infrared_grow(n), "infrared_old": self.infrared_old(n),
-                "mould": mouldwork.setting(self, n), "spared": e.get("spared", []), "mould_can": mouldwork.able(self), **note}
+                "mould": mouldwork.told(self, n), "spared": e.get("spared", []), "mould_can": mouldwork.able(self), **note}
 
     # ---- dust from the infrared picture of a 135i scan ----
     def infrared_map(self):
@@ -1625,6 +1625,8 @@ class Marks:
             if "review" in body:
                 entry["review"] = review
             mouldwork.put(entry, body)
+            if body.get("mould_set") in mouldwork.GIVEN_BACK and self.infrared_read(n):
+                mouldwork.follow(self, n)
             self.save()
 
     # ---- the negative of a frame, turned as the frame is now ----
