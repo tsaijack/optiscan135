@@ -16,3 +16,11 @@
 .finish-frames button { flex: none; min-width: 34px; padding: 2px 6px; border: 1px solid transparent; }
 .finish-frames button:is(.changed, .none) { border-color: #e0b070; }
 .finish-frames button.out { opacity: .5; text-decoration: line-through; }
+#finish-ask .finish-place { margin: 8px 0; padding: 2px 8px 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel2); }
+#finish-ask .finish-place .row { margin: 4px 0; align-items: center; justify-content: flex-start; }
+#finish-ask .finish-place .row .note { flex: 1; margin: 0; }
+#finish-ask .finish-place button { flex: none; }
+#finish-ask .finish-keep { display: flex; gap: 6px; align-items: center; margin: 10px 0 2px; }
+#finish-ask .archived-roll { display: flex; gap: 12px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+#finish-ask .archived-roll > div { flex: 1; min-width: 0; }
+#finish-ask .archived-roll button { flex: none; }
