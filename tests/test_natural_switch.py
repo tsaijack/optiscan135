@@ -15,6 +15,7 @@ import newscan
 import openscan
 import rolls
 import rollstart
+import scanner
 import server
 import sheets
 import strips
@@ -305,6 +306,17 @@ class Mixed(Files):
         self.turn("a", NATURAL)
         self.assertEqual((self.labels("a"), self.cmy("a", 2)), (["NK1"] * 4, [0, 7, 0]))
 
+
+    def test_a_new_scan_of_another_film_takes_the_classic_start_of_its_roll(self):
+        """What the station writes says nothing of the film: it is the one chosen in the page (editor.json)."""
+        self.give("K1", every=True)
+        for name, film in (("c", "bw"), ("d", "positive"), ("e", "colour")):
+            jsonfile.change(self.scans / scanner.PREFS_FILE, film=film)
+            (self.scans / name / "scan.json").write_text(json.dumps(newscan.said()))
+            self.edit(name, {})
+            with mock.patch.object(scanner, "SCANS", self.scans):
+                rolls.move(self.scans, [name], self.roll)
+        self.assertEqual((self.labels("c"), self.doc("d"), self.labels("e")), (["K1"] * 4, {}, ["NK1"] * 4))
 
     # ---- the second look of agy: a black and white film, and what the other side is told ----
     def test_a_black_and_white_strip_of_the_roll_stays_as_it_is(self):
@@ -737,12 +749,12 @@ class Shown(bed.Shown):
         self.assertNotEqual(self.kept(A, rollstart.FILE)["starts"][OWN]["of"], before["of"])
 
     def test_what_a_new_scan_starts_with_is_one_constant(self):
-        self.assertEqual(rollstart.NEW_DEVELOP, CLASSIC)
-        self.assertNotIn("develop", newscan.said())
-        with mock.patch.object(rollstart, "NEW_DEVELOP", NATURAL):
-            new = newscan.said()
-            self.assertEqual(new["develop"], NATURAL)
-            self.assertNotIn("develop", newscan.said(self.scans / A))  # frames added to a scan of before
+        self.assertEqual(rollstart.NEW_DEVELOP, NATURAL)
+        new = newscan.said()
+        self.assertEqual(new["develop"], NATURAL)
+        self.assertNotIn("develop", newscan.said(self.scans / A))  # frames added to a scan of before
+        with mock.patch.object(rollstart, "NEW_DEVELOP", CLASSIC):
+            self.assertNotIn("develop", newscan.said())
         self.make(C)
         path = self.scans / C / "scan.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), **new}))
