@@ -1889,6 +1889,26 @@ class Marks:
         return True
 
     def repair(self, n: int) -> None:
+        """`_repair`, and why it failed is noted in the record of the frame with what was to be repaired ("repair_failed": {"why", "of"}), for as long as
+        neither its marks nor its settings are others (rollstate.py). Local addition."""
+        try:
+            self._repair(n)
+        except Stopped:
+            raise
+        except Exception as e:
+            self._failed([n], e)
+            raise
+
+    def _failed(self, numbers: list, e: Exception) -> None:
+        with contextlib.suppress(Exception):  # the disk is full, perhaps: what is raised says so
+            of = {str(n): self.patch_key(n, self.settings(n))[1] for n in numbers if self.marked(n)}
+            with self.lock:
+                for n in of:
+                    self.data["frames"][n]["repair_failed"] = {"why": str(e) or type(e).__name__, "of": of[n]}
+                if of:
+                    self.save()
+
+    def _repair(self, n: int) -> None:
         """The Repair of the page: the frame as it is developed now with its patch laid in, as repaired-N.tif and
         repaired-N.jpg.
         `job` says what it is at ("step": developing, waiting, model, mending, writing) and how far, piece by piece.
@@ -1936,6 +1956,7 @@ class Marks:
             entry = self.data["frames"].setdefault(str(n), {})
             entry["repaired"] = {"marks": p["marks"], "pixels": int(len(p["rows"])), "frame": self.scan.frame_key(n, s), "of": p["key"],
                                  **({"mould": mouldwork.setting(self, n)["strength"]} if p.get("mould") else {"grow": self.infrared_grow(n)} if any(w[0] == "infrared" for w in self.infrared_way(n)) else {})}
+            entry.pop("repair_failed", None)
             entry["review"] = [v for v in entry.get("review", []) if v["verdict"] == "good"]  # what was bad is to be looked at again
             self.save()
 
@@ -1983,7 +2004,11 @@ class Marks:
         say(of=len(todo))
         if todo:  # without the model no frame can be repaired: said once, before any is developed
             self.step("model")
-            self.fill or lama()
+            try:
+                self.fill or lama()
+            except Exception as e:
+                self._failed(todo, e)
+                raise
         for at, n in enumerate(todo, 1):
             self.halt()
             self.shared["crops"] = {}

@@ -887,7 +887,8 @@ def far(bases: dict) -> dict:
 
 
 def about(scans: Path, roll: dict) -> dict:
-    """The start of a roll for the page. Nothing is opened or written for it."""
+    """The start of a roll for the page. Nothing is opened or written for it. "turns": whether a strip can go to the other develop."""
+    import rollstate
     start, strips_ = roll.get("start") if isinstance(roll.get("start"), dict) else None, {}
     keys = list(_entries(start)) if start else []
     folders = _folders(scans, roll)
@@ -896,7 +897,7 @@ def about(scans: Path, roll: dict) -> dict:
         doc, edits = (scan.start.doc, scan.edits) if scan is not None else (read(folder) or first(folder), _edits(folder))
         mine = [n for n in edits if corrected(edits[n])]
         strips_[folder.name] = {"on": label({**doc, "stay": {}}, 0), "corrected": len(mine), "other": sorted(int(n) for n in mine if start and label(doc, n) not in keys),
-                                "develop": develops(doc, label({**doc, "stay": {}}, 0)), "apart": sorted(int(n) for n in doc.get("stay") or {} if develops(doc, label(doc, n)) != develops(doc, label({**doc, "stay": {}}, 0)))}
+                                "turns": not rollstate.film_of(folder, scan), "develop": develops(doc, label({**doc, "stay": {}}, 0)), "apart": sorted(int(n) for n in doc.get("stay") or {} if develops(doc, label(doc, n)) != develops(doc, label({**doc, "stay": {}}, 0)))}
     last = roll.get("start-undo")
     return {"id": roll["id"], "name": roll["name"], "start": {**{k: start[k] for k in ("key", "method", "version", "frames", "made")}, "keys": keys, "strips": start.get("strips") or [], "called": METHODS[start["method"]].name if start["method"] in METHODS else start["method"]} if start else None,
             "strips": strips_, "far": far({f.name: base_of(f) for f in folders}), "undo": last.get("what") if isinstance(last, dict) else None}

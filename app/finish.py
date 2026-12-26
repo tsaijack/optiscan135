@@ -166,13 +166,11 @@ class Finish:
         for folder in folders:
             scan, files = self._open(folder, desk), self._there(folder)
             for n in range(1, len(scan.windows) + 1):
-                key = rollfolder.key(scan, n)
-                mine = [f for f in files if f["format"] in rollfolder.PICTURES and (f["key"] == key or f["n"] == n)]
-                now = [f for f in mine if f["key"] == key and not self._repaired_since(scan, n, f)]
-                out.append({"strip": folder.name, "n": n, "label": scan.labels[n - 1], "number": before[folder] + n, "state": "exported" if now else "changed" if mine else "none",
-                            "where": sorted({str(Path(f["path"]).parent) for f in now or mine})})
+                now = rollfolder.judged(scan, n, files)
+                out.append({"strip": folder.name, "n": n, "label": scan.labels[n - 1], "number": before[folder] + n, "state": now["state"],
+                            "where": sorted({str(Path(f["path"]).parent) for f in now["files"]})})
                 w, h = scan.final_size(n, 0)
-                need += int(w * h * 7.5) if not any(f["format"] == "dng" and f["key"] == key for f in files) else 0
+                need += int(w * h * 7.5) if not any(f["format"] == "dng" and f["key"] == now["key"] for f in files) else 0
             inside = clearing.exported(folder, scans)
             older = {k: older[k] + inside[k] for k in older}
         about = rollfolder.about(scans, roll)
@@ -181,22 +179,7 @@ class Finish:
         self.say(look={"roll": roll, "name": r["name"], "folder": about["folder"], "cloud": about["cloud"], "strips": [f.name for f in folders], "previews": previews, "frames": out,
                        "earlier": older, "need": need + older["bytes"]})
 
-    @staticmethod
-    def _repaired_since(scan, n: int, f: dict) -> bool:
-        """Whether the dust of frame `n` could not be repaired when the picture `f` was exported, and is repaired now."""
-        return bool(f.get("unrepaired")) and dust.marks_of(scan).kept_patch(n, scan.look(scan.settings(n))) is not None
-
-    @staticmethod
-    def _there(folder: Path) -> list:
-        """The files that were exported of a strip and are where they were put, with the size they had."""
-        out = []
-        for f in rollfolder.record(folder):
-            try:
-                if os.stat(f["path"]).st_size == f.get("bytes"):
-                    out.append({"n": None, "key": None, "format": None, **f})
-            except OSError:
-                continue
-        return out
+    _there, _repaired_since = staticmethod(rollfolder.there), staticmethod(rollfolder.repaired_since)
 
     # ---- the parcel ----
     def make(self, scans: Path, roll: str, leave: set, rows: list, desk, station) -> None:
