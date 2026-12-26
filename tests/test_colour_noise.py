@@ -61,7 +61,7 @@ class Maths(unittest.TestCase):
     def test_even_places_lose_more_than_half_and_no_lightness_changes(self):
         for space in (None, "prophoto"):
             before = words(self.grey, noise=0.05)
-            after = chroma.smooth(before.copy(), chroma.DEFAULT, 3600, space)
+            after = chroma.smooth(before.copy(), 60, 3600, space)
             self.assertLess(np.abs(lab(after, space)[0] - lab(before, space)[0]).max(), 0.01)
             self.assertLess(trembles(after), 0.4 * trembles(before))
         more, less = (trembles(chroma.smooth(words(self.grey, noise=0.05), v, 3600)) for v in (100, 25))
@@ -74,7 +74,7 @@ class Maths(unittest.TestCase):
         dot = np.hypot(y - 60, x - 40) <= 3  # 7 pixels wide: 0.05 mm on the film
         picture[dot] = (0.75, 0.2, 0.15)
         before = words(picture, noise=0.02)
-        after = chroma.smooth(before.copy(), chroma.DEFAULT, 3600)
+        after = chroma.smooth(before.copy(), 60, 3600)
         a0, a1 = lab(before)[1], lab(after)[1]
         self.assertGreater(a1[:, 80].mean(), 0.9 * a0[:, 80].mean())  # the first column of the red
         self.assertLess(abs(a1[:, 79].mean() - a0[:, 79].mean()), 0.1 * a0[:, 80].mean())  # and the last of the grey
@@ -193,14 +193,20 @@ class Scans(several.Several):
         return out
 
     def test_an_old_scan_keeps_its_look_and_a_new_one_starts_with_the_default(self):
-        self.assertEqual((self.a.settings(1)["colour_noise"], self.b.settings(1)["colour_noise"]), (0, chroma.DEFAULT))
+        self.assertEqual((self.a.settings(1)["colour_noise"], self.b.settings(1)["colour_noise"]), (0, 30))
         self.a.edits["1"] = {"brightness": 5.0}  # as an edit.json of before has it
         self.assertEqual(self.a.settings(1)["colour_noise"], 0)
         self.b.edits["1"] = {"cmy": [0, 5, 0]}  # as a start of a roll writes it (rollstart._set)
-        self.assertEqual(self.b.settings(1)["colour_noise"], chroma.DEFAULT)
-        self.assertEqual([s.info()["defaults"]["colour_noise"] for s in (self.a, self.b)], [0, chroma.DEFAULT])
+        self.assertEqual(self.b.settings(1)["colour_noise"], 30)
+        self.assertEqual([s.info()["defaults"]["colour_noise"] for s in (self.a, self.b)], [0, 30])
         self.b.film = "bw"
         self.assertEqual(self.b.quiet_of(1), 0)
+
+    def test_a_scan_that_says_60_keeps_it(self):
+        """The default was 60 for a day."""
+        path = self.b.dir / "scan.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "colour_noise": 60.0}))
+        self.assertEqual((colournoise.came(self.b.dir), colournoise.scanned(self.b.dir)), (60, {"colour_noise": 60}))
 
     def test_what_was_kept_of_an_old_frame_is_still_right(self):
         """No key that something is kept under knows of the slider."""
@@ -221,7 +227,7 @@ class Scans(several.Several):
             (scan.dir / "turns.json").write_text('{"1": "auto"}')
             self.assertFalse(clearing.edited(scan.dir), scan.dir.name)
             self.assertFalse(rollstart.corrected(scan.edits["1"]))
-            scan.put_settings(1, {**scan.settings(1), "colour_noise": 30})
+            scan.put_settings(1, {**scan.settings(1), "colour_noise": 60})
             self.assertTrue(clearing.edited(scan.dir))
 
     def test_the_export_at_0_is_that_of_before_and_with_it_the_frame_is_done_last(self):
@@ -262,7 +268,7 @@ class Scans(several.Several):
     def test_the_page_asks_for_the_density_with_a_place_of_the_slider(self):
         get = lambda more, scan=B: self.ask("GET", f"/api/frame/1/density?scan={scan}&{more}")[1]  # noqa: E731
         self.assertEqual(get("level=0&noise=0"), get("level=0", A))
-        self.assertEqual(get("level=0"), get("level=0&noise=60"))
+        self.assertEqual(get("level=0"), get("level=0&noise=30"))
         self.assertNotEqual(get("level=0"), get("level=0&noise=0"))
         self.assertEqual(get("level=2&noise=60"), get("level=2&noise=0"))
         rect = "crop=0.4,0.4,0.6,0.6"
@@ -281,7 +287,7 @@ class Scans(several.Several):
         for step, body in (("connect", None), ("start", None), ("load", None), ("scan", {"dpi": 300, "exposure": 1, "mirror": False})):
             s = self.scanner_does(step, body)
         self.open_strip(Path(s["last_scan"]).name)
-        self.assertEqual(self.ask("GET", "/api/frame/1/settings?scan=" + Path(s["last_scan"]).name)[1]["colour_noise"], chroma.DEFAULT)
+        self.assertEqual(self.ask("GET", "/api/frame/1/settings?scan=" + Path(s["last_scan"]).name)[1]["colour_noise"], 30)
 
 
 if __name__ == "__main__":
