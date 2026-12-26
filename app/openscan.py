@@ -270,6 +270,12 @@ def head_of(low, high, pics: list, each=map, own: bool = False) -> dict:
     return out
 
 
+def not_opened(e: Exception) -> str:
+    """Why a scan cannot be opened, for the page. What Python says of numbers that do not fit (an IndexError) helps nobody there, and the log has it: nearly always
+    the files are the cause. A disk or a memory that fails is another matter, and said. Local addition."""
+    return f"{type(e).__name__}: {e}" if isinstance(e, (OSError, MemoryError, RuntimeError)) else "the files of this scan may be damaged or not complete"
+
+
 class Dropped(Exception):
     """The scan being opened was replaced by another (a newer cut): nobody waits for the rest of it."""
 
@@ -766,7 +772,8 @@ class Scan(Exports):
         except Exception as e:  # shown by the page
             import traceback
             traceback.print_exc()
-            self.error = f"{type(e).__name__}: {e}"
+            print(f"{self.dir.name} cannot be opened: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            self.error = not_opened(e)
             self.kept.set()
         finally:
             self.prior = None  # the scan before is not held in memory beyond this

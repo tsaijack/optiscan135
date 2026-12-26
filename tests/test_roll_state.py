@@ -339,9 +339,10 @@ class Whole(Roll):
             doc = {**self.doc(), "strips": [A, name, B]}
             self.assertTrue(rollstate.about(self.scans, doc, server.Handler.desk, ["repair"])["wait"])  # nobody has tried yet
             self.ask("POST", "/api/open", {"name": name, "beside": True})
-            with mock.patch("traceback.print_exc"):
+            with mock.patch("traceback.print_exc"), mock.patch("sys.stderr"):
                 scan = self.until(lambda name=name: self.held(name), lambda s: s.error or s.ready)
             self.assertTrue(scan.error and not scan.ready and not scan.dropped, (number, scan.error))
+            self.assertEqual(scan.error, "the files of this scan may be damaged or not complete")  # and not what Python says of it
             before = files(self.scans)
             said = rollstate.about(self.scans, doc, server.Handler.desk, self.PARTS.split(","), A, 1)
             self.assertFalse(said["wait"])
