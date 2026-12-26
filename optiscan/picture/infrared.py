@@ -530,10 +530,14 @@ def of_pass(lines, shift, per: int = 1, backward: bool = False):
     line is held that many times. `backward`: the pass ran from the far end, its lines are turned round first."""
     lines = np.asarray(lines)[::-1] if backward else np.asarray(lines)
     count = lines.shape[0]
-    total = np.zeros((count, lines.shape[1]), np.uint32)
-    for c, s in enumerate(shift):
-        total += lines[np.minimum(np.arange(count) + s, count - 1), :, c]
-    one = ((total + len(shift) // 2) // len(shift)).astype("<u2")
+
+    def some(rows):
+        total = np.zeros((rows.stop - rows.start, lines.shape[1]), np.uint32)
+        for c, s in enumerate(shift):
+            total += lines[np.minimum(np.arange(rows.start, rows.stop) + s, count - 1), :, c]
+        return (total + len(shift) // 2) // len(shift)
+
+    one = _by_bands(some, (count, lines.shape[1]), "<u2")
     return np.repeat(one, per, axis=0) if per > 1 else one
 
 
@@ -585,8 +589,77 @@ BORNE_CELL = 24    # _borne: pairs (called CELL upstream, which made the cells o
 def _pairs(a):
     """`a` at half its size, every value the mean of 2 x 2."""
     h, w = a.shape[0] // 2 * 2, a.shape[1] // 2 * 2
-    a = np.asarray(a[:h, :w], np.float32)
-    return (a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2]) / 4
+
+    def some(rows):
+        v = np.asarray(a[2 * rows.start:2 * rows.stop, :w], np.float32)
+        return (v[::2, ::2] + v[1::2, ::2] + v[::2, 1::2] + v[1::2, 1::2]) / 4
+
+    return _by_bands(some, (h // 2, w // 2))
+
+
+BAND = 64  # rows of a picture of the dust (some 2700 x 2592) gone through at a time by one of the shared threads
+
+
+def _bands(count: int, size: int = BAND) -> list:
+    return [slice(at, min(count, at + size)) for at in range(0, count, size)]
+
+
+def _by_bands(work, shape, dtype=np.float32):
+    """The picture of `shape` whose rows `r` are work(r), made BAND rows at a time on the shared threads. Local addition, as all
+    that is worked in bands from here to _match: nothing is reckoned otherwise than for the whole picture at once, and the
+    bits are the same (tests/test_join_speed.py); memory for a band is used again, that for a whole picture is not."""
+    out = np.empty(shape, dtype)
+
+    def one(r):
+        out[r] = work(r)
+
+    _on_threads(one, _bands(shape[0]))
+    return out
+
+
+def _summed(a, n):
+    """_box(a, n, 0) to the bit, for a large picture: the same sums a line at a time, BAND lines of them kept and not all, a half of
+    the picture on each of two threads. (np.cumsum lets no other thread work, and narrower pieces wait for each other.)"""
+    (lines, size), out, lead = a.shape, np.empty(a.shape, np.float32), n // 2
+
+    def part(c):
+        held, made = a[:, c], out[:, c]
+        sums = np.zeros((BAND + n, held.shape[1]))  # sums[i]: of the lines before line y + i, the edges held
+        mean, steps = np.empty((BAND, held.shape[1])), list(zip(sums, sums[1:]))
+
+        def fill(first, after, line):  # sums[first:after] from the ones before and the lines from `line` on
+            sums[first:after] = held[np.clip(np.arange(line, line + after - first) - lead, 0, lines - 1)]
+            for before, this in steps[first - 1:after - 1]:
+                np.add(before, this, this)
+
+        fill(1, n, 0)
+        for y in range(0, lines, BAND):
+            k = min(BAND, lines - y)
+            fill(n, n + k, y + n - 1)
+            np.subtract(sums[n:n + k], sums[:k], out=mean[:k])
+            mean[:k] /= n
+            made[y:y + k] = mean[:k]
+            sums[:n] = sums[k:k + n].copy()
+
+    _on_threads(part, _bands(size, 1296))
+    return out
+
+
+def _turned(a):
+    """`a` with its columns laid down as rows, in tiles: a plain copy walks every column."""
+    out = np.empty(a.shape[::-1], a.dtype)
+
+    def one(r):
+        for c in _bands(a.shape[1], 2 * BAND):
+            out[c, r] = a[r, c].T
+
+    _on_threads(one, _bands(a.shape[0], 2 * BAND))
+    return out
+
+
+def _mean(v, along, across):
+    """_box(_box(v, along, 0), across, 1), to the bit."""
+    return _turned(_summed(_turned(_summed(v, along)), across))
 
 
 def _specks(a, least):
@@ -594,28 +667,44 @@ def _specks(a, least):
     them; 0 on the holder and beside it. Against the unevenness, because the edges of a picture are darker by far more than
     dust in a plain place is, and outweighed it. A line of the film's whole length says nothing of where along it one is:
     every column less its own mean."""
-    def mean(v, n):
-        return _box(_box(v, n, 0), n, 1)
-
     box, wide = 2 * DUST_BOX + 1, 41
     lit = a > np.percentile(a, 90) * 0.02
-    film = mean(lit.astype(np.float32), box) > 0.999
+    film = _mean(lit, box, box) > 0.999
     if not film.any():
         return np.zeros(a.shape, np.float32)
-    v = np.log(np.maximum(a, np.float32(FLOOR)))
-    d = np.where(film, np.clip(mean(v, box) - v, -0.3, 0.3), 0).astype(np.float32)
-    d /= np.maximum(np.sqrt(mean(d * d, wide) / np.maximum(mean(film.astype(np.float32), wide), 0.05)), np.float32(0.004))
+    v = _by_bands(lambda r: np.log(np.maximum(a[r], np.float32(FLOOR))), a.shape)
+    near = _mean(v, box, box)
+    d = _by_bands(lambda r: np.where(film[r], np.clip(near[r] - v[r], -0.3, 0.3), 0), a.shape)
+    square, share = _mean(d * d, wide, wide), _mean(film, wide, wide)
+    d = _by_bands(lambda r: d[r] / np.maximum(np.sqrt(square[r] / np.maximum(share[r], 0.05)), np.float32(0.004)), a.shape)
     grain = 1.4826 * float(np.median(np.abs(d[film][::7])))
-    d = np.where(film, np.clip(d - least * grain, 0, 6), 0).astype(np.float32)
+    d = _by_bands(lambda r: np.where(film[r], np.clip(d[r] - least * grain, 0, 6), 0), a.shape)
     return d - d.mean(axis=0)
+
+
+def _alike(a, b, along: int, across: int):
+    """How well `a` lies on `b` (same shape) at every place within the reach: of
+        c = irfft2(rfft2(a, shape) * conj(rfft2(b, shape)), shape), shape = (lines + along + 1, pixels + across + 1)
+    the lines -along to along and the pixels -across to across, to the bit, and no other line of it is made. Local addition."""
+    h, w = a.shape[0] + along + 1, a.shape[1] + across + 1
+    lines, pixels = np.arange(-along, along + 1) % h, np.arange(-across, across + 1) % w
+    kind = np.fft.rfft(a[:1, :2]).dtype  # complex64; numpy before 2.0 reckons in complex128
+    rows = lambda v: _by_bands(lambda r: np.fft.rfft(v[r], w, axis=1), (len(v), w // 2 + 1), kind)  # noqa: E731
+    fa, fb = rows(a), rows(b)
+    got = np.empty((len(lines), w // 2 + 1), kind)
+
+    def down(k):
+        x, y = (np.fft.fft(np.ascontiguousarray(f[:, k].T), h, axis=1) for f in (fa, fb))
+        got[:, k] = np.fft.ifft(x * np.conj(y), h, axis=1)[:, lines].T
+
+    _on_threads(down, _bands(w // 2 + 1, BAND // 2))
+    return _by_bands(lambda r: np.fft.irfft(got[r], w, axis=1)[:, pixels], (len(lines), len(pixels)), got.real.dtype)
 
 
 def _match(a, b, along: int, across: int):
     """Where `a` lies on `b` (same shape): (lines, pixels, sure) with a[y + lines, x + pixels] the place of b[y, x], to a
     part of a pixel, within the reach given; `sure`: the match against the best one more than 8 lines or 4 pixels off."""
-    shape = (a.shape[0] + along + 1, a.shape[1] + across + 1)
-    c = np.fft.irfft2(np.fft.rfft2(a, shape) * np.conj(np.fft.rfft2(b, shape)), shape)
-    c = c[np.ix_(np.arange(-along, along + 1) % shape[0], np.arange(-across, across + 1) % shape[1])]
+    c = _alike(a, b, along, across)
     y, x = (int(v) for v in np.unravel_index(c.argmax(), c.shape))
     top = float(c[y, x])
     other = c.copy()
@@ -640,7 +729,7 @@ def _borne(a, b, dy: int, dx: int) -> float:
     if h < 1 or w < 1:
         return 0.0
     y1, x1 = y0 + h * BORNE_CELL, x0 + w * BORNE_CELL
-    near = _box(_box(np.maximum(a, 0), 5, 0), 3, 1)  # the film drifts by a few lines under one match
+    near = _mean(np.maximum(a, 0), 5, 3)  # the film drifts by a few lines under one match
     cells = (near[y0 + dy:y1 + dy, x0 + dx:x1 + dx] * np.maximum(b[y0:y1, x0:x1], 0)).reshape(h, BORNE_CELL, w, BORNE_CELL).sum((1, 3), dtype=np.float64)
     square = float((cells * cells).sum())
     return float(cells.sum()) ** 2 / square if square > 0 else 0.0
@@ -675,14 +764,13 @@ def dust_place(infra, colour, red: int = 0, reach: int = 400):
     on = np.flatnonzero(np.abs(b).sum(axis=0) > 0)
     if not len(on):
         return None
-    left, right, rows, cols = int(on[0]), int(on[-1]) + 1, [], []
-    for i in range(DUST_BLOCKS):
-        y0, y1 = len(b) * i // DUST_BLOCKS, len(b) * (i + 1) // DUST_BLOCKS
-        if one := _believed(a[y0:y1], b[y0:y1], 12, 6, PIECE_SEVERAL):
-            rows.append((lo + (y0 + y1) / 2, k + one[0]))
-        x0, x1 = left + (right - left) * i // DUST_BLOCKS, left + (right - left) * (i + 1) // DUST_BLOCKS
-        if one := _believed(a[:, x0:x1], b[:, x0:x1], 12, 6, PIECE_SEVERAL):
-            cols.append(((x0 + x1) / 2, one[1]))
+    left, right = int(on[0]), int(on[-1]) + 1
+    along = [(len(b) * i // DUST_BLOCKS, len(b) * (i + 1) // DUST_BLOCKS) for i in range(DUST_BLOCKS)]
+    aside = [(left + (right - left) * i // DUST_BLOCKS, left + (right - left) * (i + 1) // DUST_BLOCKS) for i in range(DUST_BLOCKS)]
+    said = _on_threads(lambda piece: _believed(a[piece], b[piece], 12, 6, PIECE_SEVERAL),
+                       [np.s_[y0:y1] for y0, y1 in along] + [np.s_[:, x0:x1] for x0, x1 in aside])
+    rows = [(lo + (y0 + y1) / 2, k + one[0]) for (y0, y1), one in zip(along, said) if one]
+    cols = [((x0 + x1) / 2, one[1]) for (x0, x1), one in zip(aside, said[DUST_BLOCKS:]) if one]
 
     def line(points, plain, most):  # (value at 0, more per unit); two pieces next to each other say too little of a slope
         if len(points) == DUST_BLOCKS:
@@ -710,14 +798,15 @@ def _followed(a, b, left: int, right: int, lo: int, k: int, late, aside):
     step, size = FOLLOW
 
     def measured(x0, x1):
-        found = []
-        for y in range(0, len(b) - size + 1, step):
+        def piece(y):
             d = round(late(lo + y + size / 2)) - k  # the straight line's place, so far is it from there on
             if y + d < 0 or y + d + size > len(a):
-                continue
+                return None
             if one := _believed(a[y + d:y + d + size, x0:x1], b[y:y + size, x0:x1], *FOLLOW_REACH, PIECE_SEVERAL):
                 at = lo + y + size / 2
-                found.append((at, k + d + one[0] - late(at), one[1] - aside((x0 + x1) / 2), one[2]))
+                return at, k + d + one[0] - late(at), one[1] - aside((x0 + x1) / 2), one[2]
+
+        found = [p for p in _on_threads(piece, range(0, len(b) - size + 1, step)) if p]
         near = lambda p, q: abs(p[1] - q[1]) <= 2.5 and abs(p[2] - q[2]) <= 6  # noqa: E731
         return [p for i, p in enumerate(found) if p[3] >= 2 * DUST_SURE or any(near(p, q) for q in found[max(0, i - 1):i] + found[i + 1:i + 2])]
 
@@ -825,7 +914,7 @@ def moved_across(infra, shifts):
     source = np.clip(x - (d0 + (d1 - d0) * (x - x0) / (x1 - x0)), 0, width - 1)  # what is at x of the colour is at x - shift here
     lo = np.minimum(source.astype(np.int64), width - 2)
     part = (source - lo).astype(np.float32)
-    return np.rint(infra[:, lo] * (1 - part) + infra[:, lo + 1] * part).astype("<u2")
+    return _by_bands(lambda r: np.rint(infra[r][:, lo] * (1 - part) + infra[r][:, lo + 1] * part), infra.shape, "<u2")
 
 
 def stored(folder, width: int, lines: int):
