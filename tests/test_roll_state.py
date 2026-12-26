@@ -345,6 +345,15 @@ class Whole(Roll):
                 said = rollstate.about(self.scans, self.doc(), SimpleNamespace(of=lambda f: scan if f == scan.dir else self.held(f.name)), ["repair"], A)
                 self.assertNotIn("could not be opened", str(said))
 
+    def test_one_that_is_being_opened_again_is_asked_for_again(self):
+        """After Natural for the whole roll the files of a damaged strip say Natural too: "all 12 frames" must not stay there when it cannot be opened."""
+        again = SimpleNamespace(ready=False, error=None, dropped=False)
+        look = lambda: rollstate.about(self.scans, self.doc(), SimpleNamespace(of=lambda f: again if f.name == B else self.held(f.name)), ["develop"], A)  # noqa: E731
+        self.assertTrue(look()["wait"])
+        again.error = "OSError: gone"
+        said = look()
+        self.assertEqual((said["wait"], said["lines"]["classic"]["why"]), (False, ["Strip 2: could not be opened"]))
+
     def test_a_strip_with_a_link_in_its_folder_is_never_opened(self):
         with mock.patch.object(openscan, "link_inside", lambda folder: folder / "x" if folder.name == B else None):
             said = rollstate.about(self.scans, self.doc(), CLOSED, ["repair"], A)

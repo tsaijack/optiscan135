@@ -351,7 +351,7 @@ def refused(folder: Path, opened) -> bool:
 
 def about(scans: Path, roll: dict, desk, parts: list, strip: str | None = None, frame: int | None = None) -> dict:
     """{"id", "lines": {what: `line`}, "mould": {strip: the frames it is used for}, "wait": something is not known yet}. `strip`, `frame`: the frame shown, for "copy"."""
-    row, before, failed = [], 0, []  # (its place in the roll, folder, the scan open of it or None, its frames or None, the number of the frame before its first or None)
+    row, before, failed, coming = [], 0, [], False  # (its place in the roll, folder, the scan open of it or None, its frames or None, the number of the frame before its first or None)
     for k, name in enumerate(roll["strips"], 1):
         folder = (scans / name).resolve()
         opened = desk.of(folder)
@@ -362,9 +362,11 @@ def about(scans: Path, roll: dict, desk, parts: list, strip: str | None = None, 
         count = None if said["frames"] is None else len(said["frames"])
         if scan is None and refused(folder, opened):
             failed.append(k)
+        elif scan is None and opened is not None:  # being opened, after a change to the whole roll perhaps: whether it can be is asked again
+            coming = True
         row.append((k, name, folder, scan, count, before))
         before = None if before is None or count is None else before + count
-    lines, used, wait = {}, {}, any(r[4] is None and r[0] not in failed for r in row)
+    lines, used, wait = {}, {}, coming or any(r[4] is None and r[0] not in failed for r in row)
     chosen = next((r for r in row if r[1] == strip and r[4] and frame and 1 <= frame <= r[4]), None)
     for what in [w for part in parts for w in PARTS[part]]:
         if what == "colours" and not (isinstance(roll.get("start"), dict) and roll["start"].get("key")) or what == "copy" and chosen is None:
