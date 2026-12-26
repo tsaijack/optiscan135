@@ -346,6 +346,56 @@ class Mould(Open):
         self.assertEqual(self.said(), {})
 
 
+class Beside(Open):
+    """What a press on the whole roll, a repair and a strip that joins do to each other."""
+
+    def side_by_side(self, *does):
+        threads = [threading.Thread(target=f, daemon=True) for f in does]
+        for t in threads:
+            t.start()
+            time.sleep(0.1)  # the first one has its lock by now
+        for t in threads:
+            t.join(20)
+        self.assertEqual([t.is_alive() for t in threads], [False] * len(does), "they wait for each other")
+
+    def slow(self, of, name):
+        real = getattr(of, name)
+
+        def slowly(*args, **said):
+            time.sleep(0.4)
+            return real(*args, **said)
+        p = mock.patch.object(of, name, slowly)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def new(self):
+        return rolls.new(self.scans, None, [A])
+
+    def test_a_new_roll_with_a_strip_that_is_being_read(self):
+        self.switch(True)
+        self.slow(rollkeeps, "mould_for")  # asked with the lock of the marks held
+        self.side_by_side(lambda: self.read(A, 1), self.new)
+        self.assertEqual(self.on(A), [])  # it is in the new roll by then, for which nobody said anything
+
+    def test_a_new_roll_with_a_strip_while_the_roll_is_turned(self):
+        self.slow(rolls, "note")  # with the lock of the starts held
+        roll = self.doc()
+        self.side_by_side(lambda: rollstart.turn(self.scans, rollstart._folders(self.scans, roll), CLASSIC, roll, every=True), self.new)
+        self.settle()
+
+    def test_nothing_waits_for_another_lock_with_that_of_the_rolls_held(self):
+        real, held = rolls._joined, []
+
+        def joined(*args):
+            held.append(rolls._changing._is_owned())
+            return real(*args)
+        with mock.patch.object(rolls, "_joined", joined):
+            rolls.move(self.scans, [B], rolls.new(self.scans, None, [A]))
+            jsonfile.change(self.scans / scanner.PREFS_FILE, rolls={"into": self.roll})
+            rolls.move(self.scans, [A, B], None)
+            rolls.join(self.scans, A)
+        self.assertEqual((set(held), len(held) >= 3), ({False}, True))
+
 class Again(Open):
     def test_how_many_repaired_frames_a_press_would_cost(self):
         for name, n in ((A, 1), (A, 2), (B, 3)):
@@ -455,7 +505,7 @@ class Presses(Open):
             self.state("mould,repair,develop", strip=roll["strips"][0])  # and the lines say the same of the files alone
 
 
-for _bed, _of in ((Develop, switch.Files), (Open, state.Roll), (Mould, state.Roll), (Again, state.Roll), (Presses, state.Roll)):  # the tests of the beds run in their own files
+for _bed, _of in ((Develop, switch.Files), (Open, state.Roll), (Mould, state.Roll), (Beside, state.Roll), (Again, state.Roll), (Presses, state.Roll)):  # the tests of the beds run in their own files
     for _name in [n for n in dir(_of) if n.startswith("test_")]:
         setattr(_bed, _name, None)
 

@@ -33,7 +33,10 @@ from openscan import Scan, film_numbers  # noqa: E402  (app/openscan.py)
 
 FOLDER, VERSION, NAME_LIMIT, NOTES_LIMIT = "rolls", 1, 80, 4000
 ID = re.compile(r"[A-Za-z0-9-]{1,40}")
-_changing = threading.RLock()  # the page and the station change rolls; a file is read and written whole under it
+# The page and the station change rolls; a file is read and written whole under it. THE ORDER OF THE LOCKS of all that has to do with a roll: who holds one takes
+# only those after it. mouldwork.pressing (Repair mould is switched for all of a roll), Handler.cut_lock, rollstart._acting (the start or the develop of strips),
+# dust._open_lock, the lock of the marks of a strip, and this one last. So nothing that waits for another is called with this one held: `_joined` comes after it.
+_changing = threading.RLock()
 
 
 # ---- the files ----
@@ -103,9 +106,9 @@ def new(scans: Path, name=None, names=()) -> str:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         roll = next(i for i in (stamp, *(f"{stamp}-{k}" for k in range(2, 10 ** 6))) if not (scans / FOLDER / f"{i}.json").exists())
         _write(scans, {"id": roll, "name": name, "notes": "", "strips": [], "start": None, "order": max([len(rolls), *(int(r["order"]) + 1 for r in rolls if isinstance(r["order"], (int, float)))])})
-        if mine:
-            move(scans, mine, roll)
-        return roll
+    if mine:  # with the lock given back: a strip that joins waits for others (`_changing`)
+        move(scans, mine, roll)
+    return roll
 
 
 def change(scans: Path, roll, name=None, notes=None) -> None:
@@ -143,6 +146,7 @@ def move(scans: Path, names: list, roll=None, before=None) -> None:
 
 
 def _joined(scans: Path, roll: str, names: list) -> None:
+    """Not with `_changing` held."""
     import rollkeeps
     rollkeeps.joined(scans, roll, names)
 
