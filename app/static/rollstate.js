@@ -16,8 +16,8 @@ const beside = (what, after, control = after) => {
   return { line, control };
 };
 const LINES = inDust ? { mould: beside("mould", $("mould-all-row"), $("mould-on")), repair: beside("repair", $("repair-all").parentNode) }
-  : { develop: beside("develop", $("develop-line")), colours: beside("colours", $("film-line")), export: beside("export", $("ex-go").parentNode.previousElementSibling, $("ex-go")) };
-const WINDOWS = { edit: ["develop", "colours"], export: ["export"] };
+  : { develop: beside("develop", $("develop-line")), colours: beside("colours", $("film-line")), copy: beside("copy", $("copy").parentNode), export: beside("export", $("ex-go").parentNode.previousElementSibling, $("ex-go")) };
+const WINDOWS = { edit: ["develop", "colours", "copy"], export: ["export"] };
 const wanted = () => (inDust ? (innerWidth ? ["mould", "repair"] : []) : WINDOWS[Object.keys(WINDOWS).find((w) => $("app").classList.contains(`tab-${w}`))] || []);
 const shown = () => window.debug?.state, strip = () => (inDust ? optiscanStrip.id : window.optiscanShows?.());
 
@@ -43,7 +43,8 @@ async function look() {
   timer = 0;
   const parts = wanted(), on = strip(), mine = ++asked;
   if (!many() || !on || !parts.length) { paint(); return; }
-  const got = await fetch(`/api/rolls/state?strip=${encodeURIComponent(on)}&of=${parts}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const frame = inDust ? "" : `&frame=${shown()?.frame || ""}`;
+  const got = await fetch(`/api/rolls/state?strip=${encodeURIComponent(on)}&of=${parts}${frame}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (mine !== asked) return;  // asked again meanwhile
   if (got) {
     for (const what of parts.flatMap((p) => (p === "develop" ? ["natural", "classic"] : [p]))) said[what] = got.lines?.[what] || null;

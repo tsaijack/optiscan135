@@ -9,6 +9,7 @@ these controls has one line below it for as long as a roll is shown: a dot, on h
 |---|---|
 | Edit, below `Develop` | `Natural: all 36 frames` / `Classic: 30 of 36 frames`, of the develop the frame shown has |
 | Edit, below `Start colours` | `Roll colours: 34 of 36 frames`; not there while the roll has no start |
+| Edit, below the copy buttons | `Same corrections as this frame: 36 of 36` |
 | Dust, below `Repair mould` | `On for 30 of 36 frames`, and a blue `M` on the pictures of those frames, of every strip |
 | Dust, below `Repair all` | `Repaired: 34 of 36 frames` |
 | Export, above `Export` | `Exported: 34 of 36 frames` |
@@ -17,7 +18,7 @@ Dot: green, all frames; amber, some; grey, none. Below it one line for each reas
 in which they are said. A strip alone, without a roll, has none of this.
 
 ## Where it comes from
-- `GET /api/rolls/state?strip=&of=develop,colours,mould,repair,export` works it out from the files each time. **Nothing remembers that a button was pressed**, so
+- `GET /api/rolls/state?strip=&of=develop,colours,copy,mould,repair,export&frame=` works it out from the files each time. **Nothing remembers that a button was pressed**, so
   it is right after the page is loaded anew, after the program was started again and when a strip joins. The page shows the words as they come and counts nothing itself.
 - **Nothing is written and no strip is opened.** One that is open is asked; of any other the files are read (`at_rest`), with the numbers its last opening left in `app-cache`. One
   nobody has opened yet is `still being opened`, and the page asks again after two seconds. `Look` is the record of the marks with a `save` that does nothing.
@@ -34,3 +35,4 @@ in which they are said. A strip alone, without a roll, has none of this.
 - **A repair that failed is noted in the frame's record** (`repair_failed` in `marks.json`: why, and the key of what was to be repaired), so the reason is still there after a restart. It goes with a repair that
   works, and does not count once the marks are others.
 - `Exported` knows of the files the program wrote for this roll and that are still where they were. The DNG alone is `only the DNG, no picture`: a changed picture does not make it old.
+- `Copy` leaves brightness, contrast and filters alone in a frame on the other develop: `keep their own brightness, contrast and filters`. The question before it says so too.

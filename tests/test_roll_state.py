@@ -48,6 +48,7 @@ class Words(unittest.TestCase):
         self.assertEqual(self.line("repair", [YES, "yet", YES], [YES] * 3), ["some", "Repaired: 5 of 6 frames", "Frame 2: not yet"])
         self.assertEqual(self.line("export", ["yet"] * 3, ["yet"] * 3), ["none", "Exported: 0 of 6 frames"])  # the first line says it all
         self.assertEqual(self.line("mould", ["new"] * 3, ["unread"] * 3), ["none", "Off for all 6 frames"])
+        self.assertEqual(self.line("copy", [YES] * 3), ["all", "Same corrections as this frame: all 3"])
 
     def test_whole_strips_and_single_frames(self):
         self.assertEqual(self.line("export", ["changed"] * 2, ["changed"] * 2, [YES, "changed", "yet"], ["yet"] * 2)[2:],
@@ -95,14 +96,14 @@ class Roll(test_finish.Roll):
     def doc(self):
         return next(r for r in rolls.listed(self.scans) if r["id"] == self.roll)
 
-    def state(self, of, strip=A):
+    def state(self, of, frame=None, strip=A):
         """{control: [state, text, reasons]}, told by the program and, the same, from the files."""
-        status, said = self.ask("GET", f"/api/rolls/state?strip={strip}&of={of}")
+        status, said = self.ask("GET", f"/api/rolls/state?strip={strip}&of={of}" + (f"&frame={frame}" if frame else ""))
         self.assertEqual((status, said["wait"]), (200, False), said)
         rollstate._kept.clear()
         before = files(self.scans)
         with mock.patch.object(dust, "_open", None):
-            rest = rollstate.about(self.scans, self.doc(), CLOSED, of.split(","))
+            rest = rollstate.about(self.scans, self.doc(), CLOSED, of.split(","), strip, frame)
         self.assertEqual(files(self.scans), before)
         self.assertEqual({k: rest[k] for k in ("lines", "wait", *(["mould"] if "mould" in said else []))}, {k: said[k] for k in said if k != "id"})
         rollstate._kept.clear()
@@ -162,6 +163,28 @@ class Colours(Roll):
         self.assertEqual(self.state("colours")["colours"], ["some", "Roll colours: 6 of 12 frames", "Strip 2: on Measured"])
         self.film(B, "positive")
         self.assertEqual(self.state("colours")["colours"][2:], ["Strip 2: slides, not for this film"])
+
+
+class Copy(Roll):
+    def test_the_same_differs_and_the_other_develop(self):
+        self.assertEqual(self.state("copy", 1)["copy"], ["all", "Same corrections as this frame: all 12"])
+        self.set(A, 1, brightness=5, saturation=1.3)
+        self.assertEqual(self.state("copy", 1)["copy"], ["some", "Same corrections as this frame: 1 of 12", "Strip 2 and frames 2-6: corrected differently"])
+        for name in (A, B):
+            for n in range(1, 7):
+                self.set(name, n, brightness=5, saturation=1.3)
+        self.assertEqual(self.state("copy", 1)["copy"][0], "all")
+        self.post(f"/api/develop?scan={B}", {"develop": "natural"})  # brightness is put by: Copy leaves it alone there
+        self.assertEqual(self.state("copy", 1)["copy"], ["some", "Same corrections as this frame: 6 of 12", "Strip 2: keep their own brightness, contrast and filters"])
+        self.set(B, 1, saturation=1.0)
+        self.assertEqual(self.state("copy", 1)["copy"][2:], ["Frame 7: corrected differently", "Frames 8-12: keep their own brightness, contrast and filters"])
+
+    def test_the_turn_and_the_noise_of_a_frame_are_its_own(self):
+        self.set(A, 2, rotation=90)
+        self.assertEqual(self.state("copy", 1)["copy"][0], "all")
+
+    def test_no_line_without_a_frame(self):
+        self.assertEqual((self.state("copy"), self.state("copy", 99)), ({}, {}))
 
 
 class Repair(Roll):
@@ -264,7 +287,7 @@ class Export(Roll):
 
 
 class Whole(Roll):
-    PARTS = "develop,colours,mould,repair,export"
+    PARTS = "develop,colours,copy,mould,repair,export"
 
     def test_looking_writes_nothing_and_opens_nothing(self):
         self.set(A, 1, brightness=4)
@@ -272,14 +295,14 @@ class Whole(Roll):
         self.export(A, [1])
         before = files(self.top)
         for _ in range(2):
-            self.state(self.PARTS)
+            self.state(self.PARTS, 1)
         with mock.patch.object(openscan.Scan, "load", side_effect=AssertionError("opened")), mock.patch.object(server.Handler, "desk", SimpleNamespace(of=lambda folder: None)):
-            self.assertEqual(self.ask("GET", f"/api/rolls/state?strip={A}&of={self.PARTS}")[0], 200)
+            self.assertEqual(self.ask("GET", f"/api/rolls/state?strip={A}&of={self.PARTS}&frame=1")[0], 200)
         self.assertEqual(files(self.top), before)
 
     def test_a_strip_that_was_never_opened_is_waited_for(self):
         self.make("20261222-190000")
-        said = rollstate.about(self.scans, {**self.doc(), "strips": [A, B, "20261222-190000"]}, server.Handler.desk, ["repair", "develop"])
+        said = rollstate.about(self.scans, {**self.doc(), "strips": [A, B, "20261222-190000"]}, server.Handler.desk, ["repair", "develop"], A)
         self.assertTrue(said["wait"])
         self.assertEqual(said["lines"]["repair"]["why"][-1], "Strip 3: still being opened")
 
@@ -386,12 +409,12 @@ class Page(unittest.TestCase):
     DUST = """globalThis.location = { pathname: "/dust.html" }; globalThis.innerWidth = 900; globalThis.optiscanMany = { active: true }; globalThis.optiscanStrip = { id: "s1" };"""
 
     def test_the_lines_of_edit_and_the_develop_of_the_frame_shown(self):
-        said = self.run_page(self.EDIT + 'answer = { lines: { natural: line("N", "some", "Strip 2: Classic"), classic: line("C", "none"), colours: line("S") } };', """
+        said = self.run_page(self.EDIT + 'answer = { lines: { natural: line("N", "some", "Strip 2: Classic"), classic: line("C", "none"), copy: line("S") } };', """
             await wait(40); said.push([...asked], lines());
             debug.state.frame = 1; dispatchEvent(new CustomEvent("optiscan:frame")); await wait(40); said.push(asked.length, lines()["state-develop"]);
             document.getElementById("develop-line").hidden = true; watching.at(-1)(); said.push("state-develop" in lines());""")
-        self.assertEqual(said[0], ["/api/rolls/state?strip=s1&of=develop,colours"])
-        self.assertEqual(said[1], {"state-develop": ["roll-state none", "C"], "state-colours": ["roll-state all", "S"]})
+        self.assertEqual(said[0], ["/api/rolls/state?strip=s1&of=develop,colours,copy&frame=2"])
+        self.assertEqual(said[1], {"state-develop": ["roll-state none", "C"], "state-copy": ["roll-state all", "S"]})  # colours: the roll has no start
         self.assertEqual(said[2:], [2, ["roll-state some", "N", "Strip 2: Classic"], False])
 
     def test_without_a_roll_nothing_is_asked_and_nothing_shown(self):
@@ -400,13 +423,13 @@ class Page(unittest.TestCase):
             self.assertEqual(said, [[], {}, ""])
 
     def test_a_roll_that_goes_takes_its_lines_along(self):
-        said = self.run_page(self.EDIT + 'answer = { lines: { colours: line("S") } };', "await wait(40); said.push(Object.keys(lines())); delete globalThis.optiscanMany; dispatchEvent(new Event('optiscan:row')); said.push(lines());")
-        self.assertEqual(said, [["state-colours"], {}])
+        said = self.run_page(self.EDIT + 'answer = { lines: { copy: line("S") } };', "await wait(40); said.push(Object.keys(lines())); delete globalThis.optiscanMany; dispatchEvent(new Event('optiscan:row')); said.push(lines());")
+        self.assertEqual(said, [["state-copy"], {}])
 
     def test_many_changes_together_are_asked_for_once_and_a_late_answer_does_not_count(self):
-        said = self.run_page(self.EDIT + 'answer = { lines: { colours: line("first") } };', """
+        said = self.run_page(self.EDIT + 'answer = { lines: { copy: line("first") } };', """
             await wait(40); for (let i = 0; i < 20; i++) optiscanRollState.ask(); said.push(document.body.className.includes("states-old")); await wait(300); said.push(asked.length, document.body.className.includes("states-old"));
-            late = 60; answer = { lines: { colours: line("late") } }; optiscanRollState.ask(0); await wait(20); late = 0; answer = { lines: { colours: line("new") } }; optiscanRollState.ask(0); await wait(100); said.push(lines()["state-colours"][1]);""")
+            late = 60; answer = { lines: { copy: line("late") } }; optiscanRollState.ask(0); await wait(20); late = 0; answer = { lines: { copy: line("new") } }; optiscanRollState.ask(0); await wait(100); said.push(lines()["state-copy"][1]);""")
         self.assertEqual(said, [True, 2, False, "new"])
 
     def test_a_slider_that_is_dragged_asks_only_when_it_rests(self):
@@ -417,7 +440,7 @@ class Page(unittest.TestCase):
     def test_the_export_window_asks_for_its_own_line(self):
         said = self.run_page(self.EDIT + 'document.getElementById("app").className = "tab-export"; answer = { lines: { export: line("Exported: all 4 frames") } };', """
             await wait(40); dispatchEvent(new Event("optiscan:exported")); await wait(40); said.push([...asked], lines());""")
-        self.assertEqual(said, [["/api/rolls/state?strip=s1&of=export"] * 2, {"state-export": ["roll-state all", "Exported: all 4 frames"]}])
+        self.assertEqual(said, [["/api/rolls/state?strip=s1&of=export&frame=2"] * 2, {"state-export": ["roll-state all", "Exported: all 4 frames"]}])
 
     def test_dust_the_sign_on_the_pictures_of_every_strip(self):
         said = self.run_page(self.DUST + """const card = (strip, own) => Object.assign(new El("div"), { dataset: strip ? { strip, own } : {} });
@@ -436,8 +459,8 @@ class Page(unittest.TestCase):
         self.assertEqual(said, [0, 1])
 
     def test_a_strip_still_being_opened_is_asked_for_again(self):
-        said = self.run_page(self.EDIT + 'globalThis.setTimeout = ((real) => (f, ms) => real(f, ms === 2000 ? 50 : ms))(setTimeout); answer = { wait: true, lines: { colours: line("x") } };', """
-            await wait(30); answer = { wait: false, lines: { colours: line("y") } }; await wait(200); said.push(asked.length, lines()["state-colours"][1]);""")
+        said = self.run_page(self.EDIT + 'globalThis.setTimeout = ((real) => (f, ms) => real(f, ms === 2000 ? 50 : ms))(setTimeout); answer = { wait: true, lines: { copy: line("x") } };', """
+            await wait(30); answer = { wait: false, lines: { copy: line("y") } }; await wait(200); said.push(asked.length, lines()["state-copy"][1]);""")
         self.assertEqual(said, [2, "y"])
 
 
@@ -452,6 +475,9 @@ class Files(unittest.TestCase):
         self.assertIn("rollstate.js", self.text("index.html"))
         self.assertIn("optiscanRollState?.ask()", self.text("rollwork.js"))
         self.assertIn('"optiscan:exported"', self.text("export.js"))
+
+    def test_the_question_of_copy_says_what_does_not_go_along(self):
+        self.assertIn("Brightness, contrast and filters do not go to", self.text("rollcopy.js"))
 
     def test_the_button_for_the_whole_roll_counts_only_strips_it_turns(self):
         self.assertIn("filter((o) => o.turns && o.develop !== here.develop)", self.text("rollstart.js"))

@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import colournoise  # noqa: E402  (app/colournoise.py)
 import dust  # noqa: E402  (app/dust.py)
 import framelist  # noqa: E402  (app/framelist.py)
 import joins  # noqa: E402  (app/joins.py)
@@ -31,6 +32,7 @@ import rolls  # noqa: E402  (app/rolls.py)
 import rollstart  # noqa: E402  (app/rollstart.py)
 from clearing import No  # noqa: E402
 from optiscan import models  # noqa: E402
+from optiscan.picture import chain  # noqa: E402
 
 YES = "yes"  # the control holds for the frame; any other word is why it does not, in the order in which they are said
 BY_HAND = "by hand"  # Repair: repaired, but only what the person marked: said, and counted
@@ -41,15 +43,16 @@ WHY = {
     "natural": {"classic": "Classic", **FILM},
     "classic": {"natural": "Natural", **FILM},
     "colours": {"measured": "on Measured", "own": "corrected by you, keeps its own start colours", **FILM, "bw": "black and white, not for Natural"},
+    "copy": {"differs": "corrected differently", "other": "keeps its own brightness, contrast and filters"},
     "mould": {"unread": "infrared not read yet", "new": "not switched on", "off": "you switched it off", "few": FEW, FEW_OFF: FEW, "dpi": "only for scans at 3600 dpi",
               "none": "no infrared picture", "bw": FILM["bw"], "positive": FILM["positive"], "cannot": "not on this computer"},
     "repair": {"failed": "failed", "changed": "colours or cut changed since", "mould": "Repair mould changed since", "marks": "marks changed since", "cut": "its marks are of another cut", "unread": "infrared not read yet", "yet": "not yet",
                BY_HAND: "only what you marked: infrared not read yet", "clean": "nothing marked"},
     "export": {"dng": "only the DNG, no picture", "changed": "changed since", "yet": "not yet"},
 }
-SAYS = {"natural": "Natural:", "classic": "Classic:", "colours": "Roll colours:", "mould": "On for", "repair": "Repaired:", "export": "Exported:"}
-PARTS = {"develop": ("natural", "classic"), **{k: (k,) for k in ("colours", "mould", "repair", "export")}}
-MANY = {"own": "corrected by you, keep their own start colours", "cut": "their marks are of another cut"}
+SAYS = {"natural": "Natural:", "classic": "Classic:", "colours": "Roll colours:", "copy": "Same corrections as this frame:", "mould": "On for", "repair": "Repaired:", "export": "Exported:"}
+PARTS = {"develop": ("natural", "classic"), **{k: (k,) for k in ("colours", "copy", "mould", "repair", "export")}}
+MANY = {"own": "corrected by you, keep their own start colours", "other": "keep their own brightness, contrast and filters", "cut": "their marks are of another cut"}
 _kept: dict = {}  # (folder, part) -> (what it was worked out from, the words of its frames)
 _working = threading.Lock()  # two pages that ask for the same: it is worked out once
 
@@ -170,6 +173,31 @@ def _colours(folder: Path, scan, count: int, start: dict) -> list:
     return [word(n) for n in range(1, count + 1)]
 
 
+BY_DEVELOP = ("brightness", "contrast", "cmy")  # what Copy leaves alone in a frame that is on the other develop (static/rollcopy.js)
+OF_THE_FRAME = ("patch", "rotation")  # and in every frame
+
+
+def _settings(folder: Path, scan, count: int) -> list:
+    if scan is not None:
+        return [scan.settings(n) for n in range(1, count + 1)]
+    edits, came = rollstart._edits(folder), {colournoise.KEY: colournoise.came(folder)}
+    return [chain.clean({**came, **(edits.get(str(n)) or {})}) for n in range(1, count + 1)]
+
+
+def _raw_develops(folder: Path, scan, count: int) -> list:
+    """The develops as Copy asks for them (rollstart.about): of the files, whatever the film is called."""
+    doc = _starts(folder, scan)
+    return [rollstart.develops(doc, rollstart.label(doc, n)) for n in range(1, count + 1)]
+
+
+def _copy(folder: Path, scan, count: int, chosen: dict, develop: str) -> list:
+    def word(s, d):
+        apart = d != develop
+        rest = lambda of: {k: v for k, v in of.items() if k not in OF_THE_FRAME and not (apart and k in BY_DEVELOP)}  # noqa: E731
+        return "differs" if rest(s) != rest(chosen) else "other" if apart else YES
+    return [word(s, d) for s, d in zip(_settings(folder, scan, count), _raw_develops(folder, scan, count))]
+
+
 def _mould(m: Look) -> list:
     if not mouldwork.able(m):
         scan = m.scan
@@ -286,7 +314,7 @@ def line(what: str, rows: list, waits=()) -> dict:
     roll or None, its word) of every frame; `waits`: the strips nothing is known of yet."""
     of, words = len(rows), WHY[what]
     yes = sum(1 for r in rows if r[3] in (YES, BY_HAND))
-    frames = " frame" if of == 1 else " frames"
+    frames = "" if what == "copy" else " frame" if of == 1 else " frames"  # that line says the word already
     why, order = [], [*words]
     if what == "mould" and not yes and not any(r[3] == "few" for r in rows) and not waits:  # nobody uses it: why is no question
         return {"text": f"Off for all {of}{frames}" if of > 1 else "Off", "why": [], "state": "none"}
@@ -304,8 +332,8 @@ def line(what: str, rows: list, waits=()) -> dict:
 
 
 # ---- the whole roll ----
-def about(scans: Path, roll: dict, desk, parts: list) -> dict:
-    """{"id", "lines": {what: `line`}, "mould": {strip: the frames it is used for}, "wait": something is not known yet}."""
+def about(scans: Path, roll: dict, desk, parts: list, strip: str | None = None, frame: int | None = None) -> dict:
+    """{"id", "lines": {what: `line`}, "mould": {strip: the frames it is used for}, "wait": something is not known yet}. `strip`, `frame`: the frame shown, for "copy"."""
     row, before = [], 0  # (its place in the roll, folder, the scan open of it or None, its frames or None, the number of the frame before its first or None)
     for k, name in enumerate(roll["strips"], 1):
         folder = (scans / name).resolve()
@@ -318,8 +346,9 @@ def about(scans: Path, roll: dict, desk, parts: list) -> dict:
         row.append((k, name, folder, scan, count, before))
         before = None if before is None or count is None else before + count
     lines, used, wait = {}, {}, any(count is None for *_, count, _ in row)
+    chosen = next((r for r in row if r[1] == strip and r[4] and frame and 1 <= frame <= r[4]), None)
     for what in [w for part in parts for w in PARTS[part]]:
-        if what == "colours" and not (isinstance(roll.get("start"), dict) and roll["start"].get("key")):
+        if what == "colours" and not (isinstance(roll.get("start"), dict) and roll["start"].get("key")) or what == "copy" and chosen is None:
             continue
         rows, waits = [], []
         for k, name, folder, scan, count, first in row:
@@ -331,6 +360,8 @@ def about(scans: Path, roll: dict, desk, parts: list) -> dict:
                     words = _develop(folder, scan, count, what)
                 elif what == "colours":
                     words = _colours(folder, scan, count, roll["start"])
+                elif what == "copy":
+                    words = _copy(folder, scan, count, _settings(*chosen[2:5])[frame - 1], _raw_develops(*chosen[2:5])[frame - 1])
                 else:
                     words = _of_marks(folder, scan, what)
             except (Waits, OSError):
@@ -347,11 +378,11 @@ def about(scans: Path, roll: dict, desk, parts: list) -> dict:
 
 
 def route(handler, method: str, query: dict, scans: Path) -> None:
-    """GET /api/rolls/state?strip=&of=develop,colours,mould,repair,export: `about` for the roll the strip is in, {"id": null} when it is in none."""
+    """GET /api/rolls/state?strip=&of=develop,colours,copy,mould,repair,export&frame=: `about` for the roll the strip is in, {"id": null} when it is in none."""
     parts = [p for p in query.get("of", "").split(",") if p]
     if method != "GET" or not parts or not all(p in PARTS for p in parts):
         raise No("Which lines?", 400)
     roll = rollfolder.roll_of(scans, query.get("strip"))
     if roll is None:
         return handler.json({"id": None})
-    return handler.json(about(scans, roll, handler.desk, parts))
+    return handler.json(about(scans, roll, handler.desk, parts, query["strip"], int(query["frame"]) if query.get("frame", "").isdigit() else None))

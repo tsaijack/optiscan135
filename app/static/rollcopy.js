@@ -63,11 +63,12 @@ button.onclick = async () => {
   if (!roll || !from.number || optiscanStrip.busy || (await window.optiscanSave?.()) === false) return;
   await roll.ready;
   if (ofThis(roll)) { back(); return; }
-  const chosen = await get(from), frames = [], n = roll.list.text(roll.list.of(from.strip, from.number));
+  const chosen = await get(from), frames = [], apart = [], n = roll.list.text(roll.list.of(from.strip, from.number));
   try {
     const { strips = {} } = await answer(await fetch(`/api/rolls/start?strip=${encodeURIComponent(from.strip)}`));  // which frames are Natural (rollstart.about)
     const natural = (p) => (strips[p.strip]?.develop === "natural") !== !!strips[p.strip]?.apart?.includes(p.number);
     for (const p of roll.list.row) if (p.strip !== from.strip || p.number !== from.number) {
+      if (natural(p) !== natural(from)) apart.push(strips[p.strip]?.turns === false ? "" : natural(p) ? "Natural" : "Classic");
       const before = await get(p), { brightness, contrast, cmy } = before;
       const after = clean({ ...chosen, ...(natural(p) === natural(from) ? {} : { brightness, contrast, cmy }), patch: before.patch, rotation: before.rotation });  // as Copy in main.js
       if (!same(before, after)) frames.push({ strip: p.strip, number: p.number, before, after });
@@ -75,7 +76,8 @@ button.onclick = async () => {
   } catch (e) { show("Copy to all frames of the roll?", [`The frames could not be read: ${e.message}`], "", null); return; }
   const lost = frames.filter((f) => !same(looks(f.before), looks({}))).length;
   show("Copy to all frames of the roll?", [`The corrections of frame ${n} go to the other ${roll.list.length - 1} frames of ${roll.name || "the roll"}, in ${roll.strips().length} strips`,
-    lost ? `${lost} of them ${lost === 1 ? "has" : "have"} corrections of ${lost === 1 ? "its" : "their"} own, which are replaced` : "None of them has corrections of its own yet", "The same button takes it back afterwards"], "Copy", async () => {
+    lost ? `${lost} of them ${lost === 1 ? "has" : "have"} corrections of ${lost === 1 ? "its" : "their"} own, which are replaced` : "None of them has corrections of its own yet",
+    ...(apart.length ? [`Brightness, contrast and filters do not go to ${apart.length} of them${apart.every((d) => d && d === apart[0]) ? `, which ${apart.length === 1 ? "is" : "are"} ${apart[0]}` : ""}: ${apart.length === 1 ? "it keeps its" : "they keep their"} own`] : []), "The same button takes it back afterwards"], "Copy", async () => {
     undo = { row: roll.strips(), frames: [] };
     for (const f of frames) { await put(f, f.after); undo.frames.push(f); }
   });
