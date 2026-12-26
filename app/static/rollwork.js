@@ -134,9 +134,7 @@ function ended(roll) {
     : [...some(all("read"), "read"), ...some(all("already"), "read before"), ...some(all("failed"), "failed")];
   const called = (strip) => `Strip ${place(strip)}`, rest = work.strips.length - work.done.length;
   const wrong = work.done.flatMap((d) => [...(d.error ? [`${called(d.strip)}: ${d.error}.`] : []), ...(d.batch?.failed || []).map((f) => `Frame ${roll.list.text(roll.list.of(d.strip, f.frame))}: ${f.why}.`)]);
-  const not = work.what === "repair" ? sum(left("read")) : 0;
-  return [`${work.what === "repair" ? "Repair" : "Reading"}${work.strips.length > 1 ? "" : ` of strip ${place(work.strips[0])}`}${work.stopped ? " was stopped" : ""}: ${parts.join(", ") || "nothing to do"}${rest > 0 ? `; ${rest} strip${plural(rest)} not begun` : ""}.`, ...wrong,
-    ...(not ? [`The infrared of ${not} frame${plural(not)} has not been read: only what you marked is repaired there.`] : [])].join(" ");
+  return [`${work.what === "repair" ? "Repair" : "Reading"}${work.strips.length > 1 ? "" : ` of strip ${place(work.strips[0])}`}${work.stopped ? " was stopped" : ""}: ${parts.join(", ") || "nothing to do"}${rest > 0 ? `; ${rest} strip${plural(rest)} not begun` : ""}.`, ...wrong].join(" ");
 }
 
 // ---------- the signs on the frames of the other strips ----------

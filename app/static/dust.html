@@ -491,7 +491,7 @@ async function read(all) { if (running() || asking || (!all && irRead !== false)
 async function showRead() { const turn = opening, n = frame; while (saving) await wait(50); if (turn != opening) return;
   const kept = await get('marks/' + n); if (turn != opening) return;
   take(kept); history = []; undone = []; trial = null; const k = marks.filter(m => m.ir).length;
-  note = k ? `${k} marks were put in from the infrared picture: rub out what is not dust, add what is missing, then Repair.` : 'No dust was found in the infrared picture of this frame.';
+  note = k ? `${k} marks were put in from the infrared picture${job?.running && job.what == 'repair' ? '; it is being repaired now' : ': rub out what is not dust, add what is missing, then Repair'}.` : 'No dust was found in the infrared picture of this frame.';
   openInfrared(n, turn); draw(); }
 async function openInfrared(n, turn) {
   try { await lingered(turn); } catch { return; }
