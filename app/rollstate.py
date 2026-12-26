@@ -28,6 +28,7 @@ import jsonfile  # noqa: E402  (app/jsonfile.py)
 import mouldwork  # noqa: E402  (app/mouldwork.py)
 import openscan  # noqa: E402  (app/openscan.py)
 import rollfolder  # noqa: E402  (app/rollfolder.py)
+import rollkeeps  # noqa: E402  (app/rollkeeps.py)
 import rolls  # noqa: E402  (app/rolls.py)
 import rollstart  # noqa: E402  (app/rollstart.py)
 from clearing import No  # noqa: E402
@@ -53,6 +54,7 @@ WHY = {
 }
 SAYS = {"natural": "Natural:", "classic": "Classic:", "colours": "Roll colours:", "copy": "Same corrections as this frame:", "mould": "On for", "repair": "Repaired:", "export": "Exported:"}
 PARTS = {"develop": ("natural", "classic"), **{k: (k,) for k in ("colours", "copy", "mould", "repair", "export")}}
+NEVER = ("dpi", "none", "bw", "positive", "cannot", FAILED)  # Repair mould is not for such a frame, whatever is pressed
 MANY = {"own": "corrected by you, keep their own start colours", "other": "keep their own brightness, contrast and filters", "cut": "their marks are of another cut"}
 _kept: dict = {}  # (folder, part) -> (what it was worked out from, the words of its frames)
 _working = threading.Lock()  # two pages that ask for the same: it is worked out once
@@ -214,7 +216,7 @@ def _mould(m: Look) -> list:
         on, touched = mouldwork.setting(m, n)["on"], "mould" in m.entry(n)
         if touched and mouldwork.few(m, n):
             return "few" if on else FEW_OFF
-        return YES if on else "off" if touched else "new" if m.infrared_read(n) else "unread"
+        return YES if on else "off" if not mouldwork.of_roll(m.entry(n)) else "new" if m.infrared_read(n) else "unread"
     return [word(n) for n in range(1, m.count + 1)]
 
 
@@ -322,14 +324,15 @@ def _where(rows: list, frames: list) -> tuple[str, bool]:
     return text[0].upper() + text[1:], len(whole) + len(single) == 1
 
 
-def line(what: str, rows: list, waits=(), failed=()) -> dict:
+def line(what: str, rows: list, waits=(), failed=(), later=False, note="") -> dict:
     """What the page writes for the control `what`: {"text", "why": [...], "state": "all", "some" or "none"}. `rows`: (strip, frame of it, its number in the
-    roll or None, its word) of every frame; `waits`: the strips nothing is known of yet; `failed`: those that could not be opened."""
+    roll or None, its word) of every frame; `waits`: the strips nothing is known of yet; `failed`: those that could not be opened. `later`, for "mould": the
+    roll uses it, so the frames that are not read get it with their infrared; `note`: what is said of the strips that come later, "note" of the answer."""
     of, words = len(rows), WHY[what]
     yes = sum(1 for r in rows if r[3] in (YES, BY_HAND))
     frames = "" if what == "copy" else " frame" if of == 1 else " frames"  # that line says the word already
     why, order = [], [*words]
-    if what == "mould" and not yes and not any(r[3] == "few" for r in rows) and not waits and not failed:  # nobody uses it: why is no question
+    if what == "mould" and not later and not yes and not any(r[3] == "few" for r in rows) and not waits and not failed:  # nobody uses it: why is no question
         return {"text": f"Off for all {of}{frames}" if of > 1 else "Off", "why": [], "state": "none"}
     given = {r[3] for r in rows} - {YES, WAIT, FAILED}
     for word in sorted(given, key=lambda w: (order.index(w.partition(":")[0]) if w.partition(":")[0] in order else -1, w)):
@@ -337,12 +340,47 @@ def line(what: str, rows: list, waits=(), failed=()) -> dict:
         if word == "yet" and len(there) == of or word == FEW_OFF and "few" in given:  # the first line says it all; said already
             continue
         where, one = _where(rows, there)
+        if later and word == "unread":
+            k = len(there)
+            why.append(f"{k}{' more' if yes else ''} when {'its' if k == 1 else 'their'} infrared is read" + (f": {where[0].lower()}{where[1:]}" if k < of else ""))
+            continue
         why.append(f"{where}: {MANY.get(word) if not one and word in MANY else words.get(word, word)}")
     for strips, said in ((sorted(failed), FAILED), (sorted(waits), WAIT)):
         if strips:
             why.append(f"Strip{'s' if len(strips) > 1 else ''} {spoken(strips)}: {said}")
     whole = yes == of and not waits and not failed
-    return {"text": f"{SAYS[what]} " + (f"all {of}{frames}" if whole and of > 1 else f"{yes} of {of}{frames}"), "why": why, "state": "all" if whole and BY_HAND not in given and of else "some" if yes else "none"}
+    return {"text": f"{SAYS[what]} " + (f"all {of}{frames}" if whole and of > 1 else f"{yes} of {of}{frames}"), "why": why,
+            "state": "all" if whole and BY_HAND not in given and of else "some" if yes or later and "unread" in given else "none", **({"note": note} if note else {})}
+
+
+COMES = "Also for strips that come later."
+
+
+def _coming(what: str, roll: dict) -> str:
+    """What the strips that come later have of the control `what`, where that is not a matter of course."""
+    if what == "mould":
+        return COMES if rollkeeps.mould(roll) else ""
+    if what in ("natural", "classic"):
+        begins = rollkeeps.develop(roll) or rollstart.NEW_DEVELOP
+        return f"Strips that come later: {begins.capitalize()}." if begins != what else COMES if rollkeeps.develop(roll) else ""
+    return ""
+
+
+def _again(row: list, to: str, failed: list) -> dict:
+    """What `Natural for the whole roll` or its fellow would cost: {"repaired": the frames in the other develop that are repaired and would have to be again, "wait"}."""
+    out = {"repaired": 0, "wait": False}
+    for k, name, folder, scan, count, first in row:
+        if count is None or k in failed or film_of(folder, scan):
+            continue
+        develops = _develops(folder, scan, count)
+        if all(d == to for d in develops):
+            continue
+        try:
+            words = _of_marks(folder, scan, "repair")
+            out["repaired"] += sum(1 for d, w in zip(develops, words) if d != to and w in (YES, BY_HAND))
+        except (Waits, OSError):
+            out["wait"] = True
+    return out
 
 
 # ---- the whole roll ----
@@ -353,7 +391,9 @@ def refused(folder: Path, opened) -> bool:
 
 
 def about(scans: Path, roll: dict, desk, parts: list, strip: str | None = None, frame: int | None = None) -> dict:
-    """{"id", "lines": {what: `line`}, "mould": {strip: the frames it is used for}, "wait": something is not known yet}. `strip`, `frame`: the frame shown, for "copy"."""
+    """{"id", "lines": {what: `line`}, "mould": {strip: the frames it is used for}, "wait": something is not known yet}. `strip`, `frame`: the frame shown, for "copy".
+    With "develop" also "again": `_again` for the develop of the strip shown; with "mould" "keeps", what the roll says (None: nothing), and "able", whether
+    there is a frame of the roll it is for, and "todo", how many are read and were not switched on."""
     row, before, failed, coming = [], 0, [], False  # (its place in the roll, folder, the scan open of it or None, its frames or None, the number of the frame before its first or None)
     for k, name in enumerate(roll["strips"], 1):
         folder = (scans / name).resolve()
@@ -369,12 +409,12 @@ def about(scans: Path, roll: dict, desk, parts: list, strip: str | None = None, 
             coming = True
         row.append((k, name, folder, scan, count, before))
         before = None if before is None or count is None else before + count
-    lines, used, wait = {}, {}, coming or any(r[4] is None and r[0] not in failed for r in row)
+    lines, used, more, wait = {}, {}, {}, coming or any(r[4] is None and r[0] not in failed for r in row)
     chosen = next((r for r in row if r[1] == strip and r[4] and frame and 1 <= frame <= r[4]), None)
     for what in [w for part in parts for w in PARTS[part]]:
         if what == "colours" and not (isinstance(roll.get("start"), dict) and roll["start"].get("key")) or what == "copy" and chosen is None:
             continue
-        rows, waits = [], []
+        rows, waits, coming_ = [], [], what == "mould" and rollkeeps.mould(roll) is True
         for k, name, folder, scan, count, first in row:
             words = None
             try:
@@ -398,8 +438,14 @@ def about(scans: Path, roll: dict, desk, parts: list, strip: str | None = None, 
             rows += [(k, n, None if first is None else first + n, w) for n, w in enumerate(words, 1)]
             if what == "mould":
                 used[name] = [n for n, w in enumerate(words, 1) if w == YES]
-        lines[what], wait = line(what, rows, waits, failed), wait or bool(waits)
-    return {"id": roll["id"], "lines": lines, **({"mould": used} if "mould" in parts else {}), "wait": wait}
+        lines[what], wait = line(what, rows, waits, failed, coming_, _coming(what, roll)), wait or bool(waits)
+        if what == "mould":
+            more = {"mould": used, "keeps": rollkeeps.mould(roll), "able": any(r[3] not in NEVER for r in rows), "todo": sum(1 for r in rows if r[3] == "new")}
+    shown = next((r for r in row if r[1] == strip and r[4]), None)
+    if "develop" in parts and shown is not None and not film_of(*shown[2:4]):
+        more["again"] = _again(row, _develops(*shown[2:5])[0], failed)
+        wait = wait or more["again"]["wait"]
+    return {"id": roll["id"], "lines": lines, **more, "wait": wait}
 
 
 def route(handler, method: str, query: dict, scans: Path) -> None:

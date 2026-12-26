@@ -152,7 +152,7 @@ class Route(Bed):
         self.assertEqual(self.ask("POST", "move", strips=["e", "b"], roll=roll, before="a")[1]["rolls"][0]["strips"], ["e", "b", "a"])
         status, doc = self.ask("GET")
         self.assertEqual((status, [s["name"] for s in doc["strips"]], doc["open"]), (200, list("edcba"), None))
-        self.assertEqual(self.ask("POST", "undo", id=roll)[1], {"rolls": []})
+        self.assertEqual(self.ask("POST", "undo", id=roll)[1], {"rolls": [], "begins": {}})
 
     def test_bad_names_are_refused_and_change_nothing(self):
         roll = self.ask("POST", "new", strips=["a"])[1]["id"]

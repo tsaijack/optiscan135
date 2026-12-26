@@ -901,6 +901,7 @@ class Marks:
             self.shared["latest"] = self
             with self.lock:
                 self.rehome()
+                self.follow_roll()
             return
         # held in this order when more than one is: mending, making(n), lock (the module's docstring says what each is for)
         self.lock, self.makings, self.mending = threading.Lock(), {}, threading.Lock()
@@ -924,6 +925,13 @@ class Marks:
                 pass
             self.data = {"frames": {}}
         self.rehome()
+        self.follow_roll()
+
+    def follow_roll(self) -> None:
+        """The frames of a strip that joined a roll while it was not open: `mouldwork.follow`. Local addition."""
+        with contextlib.suppress(Exception):  # it is asked again at the next opening, and must not hold this one up
+            if mouldwork.follow(self):
+                self.save()
 
     def rehome(self) -> None:
         """Marks follow their frame. After a frame was taken out or put in on the Cut table the frames that were
@@ -1538,6 +1546,7 @@ class Marks:
                 was = entry.get("infrared") or {}  # what the person set stays
                 entry["infrared"] = {"places": len(found), "window": now["window"], **{k: was[k] for k in ("level", "grow") if was.get(k) is not None}}
                 entry["infrared_version"] = irmarks.VERSION
+                mouldwork.follow(self, n)
                 self.save()
             return len(found)
 

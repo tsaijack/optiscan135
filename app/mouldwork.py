@@ -2,7 +2,8 @@
 2026-12-25), not upstream; app/dust.py has the hooks.
 
 The record of a frame (marks.json) has two things more, both the person's:
-    "mould": {"on": true, "strength": 100}      the switch, and percent of the strength measured on the frame
+    "mould": {"on": true, "strength": 100}      the switch, and percent of the strength measured on the frame;
+                                                 with "roll": true the switch is as the roll had it, the person has not set it here
     "spared": [{"r": 12, "points": [[x, y], ...], "all": true}]    where Erase went while it was on: the model paints nothing there;
                                                  with "all" the light is not given back either, the film stays as it is
 With the switch on the marks from the infrared are left where they are and not used: what the infrared shows is lifted, and the
@@ -59,9 +60,10 @@ def way(m, n: int) -> list:
 
 
 def put(entry: dict, body: dict) -> None:
-    """"mould" and "spared" of what the page sends into the record. A switch nobody touched is not written: `for_all` goes by that."""
+    """"mould" and "spared" of what the page sends into the record. A switch nobody touched is not written: `for_all` goes by that. "mould_set": false says
+    that the page only sends along what it had: the roll may have switched it since (`follow`)."""
     out = {}
-    if isinstance(body.get("mould"), dict):
+    if isinstance(body.get("mould"), dict) and body.get("mould_set") is not False:
         s = body["mould"].get("strength")
         out["mould"] = {"on": body["mould"].get("on") is True, "strength": int(min(MOST, max(0, s))) if isinstance(s, (int, float)) else 100}
     if isinstance(body.get("spared"), list):
@@ -69,7 +71,33 @@ def put(entry: dict, body: dict) -> None:
                          for s in body["spared"] if s.get("points")]
     for k, untouched in (("mould", {"on": False, "strength": 100}), ("spared", [])):
         if k in out and (k in entry or out[k] != untouched):
+            if k == "mould" and of_roll(entry) and "mould" in entry and entry["mould"].get("on") is out[k]["on"]:
+                out[k]["roll"] = True  # the strength alone was set
             entry[k] = out[k]
+
+
+# ---- the roll ----
+def of_roll(entry: dict) -> bool:
+    """Whether the switch of a frame is as nobody set it, or as the roll had it: then it goes with the roll."""
+    return "mould" not in entry or isinstance(entry["mould"], dict) and entry["mould"].get("roll") is True
+
+
+def _switch(entry: dict, state: bool) -> bool:
+    """The switch as the roll has it, with the strength the frame has; whether it was another."""
+    if not of_roll(entry) or (entry.get("mould") or {}).get("on") is state:
+        return False
+    entry["mould"] = {"on": state, "strength": (entry.get("mould") or {}).get("strength", 100), "roll": True}
+    return True
+
+
+def follow(m, n: int | None = None) -> bool:
+    """Frame n whose infrared was read just now, or (None) every frame that was read and has not heard of it, as when its strip joined the roll: Repair mould is
+    switched on when the roll uses it (rollkeeps.py) and nobody set it in the frame. With m.lock held; it saves nothing. Whether anything changed."""
+    import rollkeeps
+    entries = [m.data["frames"].get(str(k)) for k in ([n] if n else range(1, m.count + 1)) if n or m.infrared_read(k)]
+    if not any(isinstance(e, dict) and of_roll(e) and not (e.get("mould") or {}).get("on") for e in entries) or not able(m) or not rollkeeps.mould_for(m.dir):
+        return False
+    return any([_switch(e, True) for e in entries if isinstance(e, dict)])
 
 
 # ---- what is found in a frame ----
@@ -331,14 +359,13 @@ def places(m, n: int) -> bytes | None:
 
 
 def for_all(m, n: int | None, state: bool) -> list:
-    """The switch as frame n has it for every other frame of the scan (None: every frame) whose infrared was read and where it was never
-    touched. Returns their numbers."""
+    """The switch as frame n has it for every other frame of the scan (None: every frame) whose infrared was read and where nobody
+    set it. Returns their numbers."""
     done = []
     with m.lock:
         for k in range(1, m.count + 1):
             entry = m.data["frames"].get(str(k))
-            if k != n and entry is not None and "mould" not in entry and m.infrared_read(k):
-                entry["mould"] = {"on": state, "strength": 100}
+            if k != n and entry is not None and m.infrared_read(k) and _switch(entry, state):
                 done.append(k)
         if done:
             m.save()
@@ -347,7 +374,8 @@ def for_all(m, n: int | None, state: bool) -> list:
 
 def off_all(m, n: int | None) -> list:
     """Switches Repair mould off on every frame where it is on, but for frame n (None: every frame). Returns their numbers. A frame with the
-    strength it began with is as one never touched again, so that `for_all` can switch it on once more; a strength that was set is kept.
+    strength it began with is as one never touched again, so that `for_all` can switch it on once more; a strength that was set is kept, and the switch
+    is the roll's again.
     The records that wait for a cut to come back ("aside") too: a frame would take the switch from them (`Marks.follow`)."""
 
     def off(entry) -> bool:
@@ -356,7 +384,7 @@ def off_all(m, n: int | None) -> list:
         if entry["mould"].get("strength", 100) == 100:
             del entry["mould"]
         else:
-            entry["mould"] = {**entry["mould"], "on": False}
+            entry["mould"] = {**entry["mould"], "on": False, "roll": True}
         return True
     with m.lock:
         done = [k for k in range(1, m.count + 1) if k != n and off(m.data["frames"].get(str(k)))]
@@ -367,10 +395,10 @@ def off_all(m, n: int | None) -> list:
 
 
 def unread_count(m, n: int | None) -> int:
-    """Frames (except n) where mould is untouched and infrared has not been read yet."""
+    """Frames (except n) where nobody set the switch and the infrared has not been read yet."""
     with m.lock:
         return sum(1 for k in range(1, m.count + 1)
-                   if k != n and "mould" not in (m.data["frames"].get(str(k)) or {}) and not m.infrared_read(k))
+                   if k != n and of_roll(m.data["frames"].get(str(k)) or {}) and not m.infrared_read(k))
 
 
 def route(h, m, n: int, method: str, what: str, rest: list) -> bool:

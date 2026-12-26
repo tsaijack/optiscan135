@@ -114,8 +114,10 @@ class Roll(test_finish.Roll):
         with mock.patch.object(dust, "_open", None):
             rest = rollstate.about(self.scans, self.doc(), CLOSED, of.split(","), strip, frame)
         self.assertEqual(files(self.scans), before)
-        self.assertEqual({k: rest[k] for k in ("lines", "wait", *(["mould"] if "mould" in said else []))}, {k: said[k] for k in said if k != "id"})
+        self.assertEqual({k: rest[k] for k in ("lines", "wait", *(["mould"] if "mould" in said else []))}, {k: said[k] for k in said if k in ("lines", "wait", "mould")})
+        self.assertEqual({k: rest.get(k) for k in ("again", "keeps", "able")}, {k: said.get(k) for k in ("again", "keeps", "able")})
         rollstate._kept.clear()
+        self.notes = {k: v["note"] for k, v in said["lines"].items() if "note" in v}
         return {k: [v["state"], v["text"], *v["why"]] for k, v in said["lines"].items()}
 
     def settle(self):
