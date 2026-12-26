@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
@@ -42,7 +43,7 @@ FAR = 0.12  # density by which the base of a strip lies off the middle one of it
 NUMBERS = ("auto", "low", "high", "balance", "exposure")
 DEFAULT_METHOD = "measured"
 CLASSIC, NATURAL = "classic", "natural"
-NEW_DEVELOP = CLASSIC  # what a new scan of a colour negative starts with (`NATURAL` for the other): the one place that says it. Scans there are keep theirs
+NEW_DEVELOP = NATURAL  # what a new scan of a colour negative starts with (`CLASSIC` for the other): the one place that says it. Scans there are keep theirs
 OWN = "own-natural"  # the key of a strip's own start for Natural; "" is its own for Classic
 TONE = {"brightness": chain.DEFAULTS["brightness"], "contrast": chain.DEFAULTS["contrast"]}  # what belongs to a develop, beside the filters
 _acting = threading.RLock()  # one change of a start at a time
@@ -425,8 +426,11 @@ def _merged(first: dict, more: dict) -> dict:
 
 def first(folder: Path) -> dict:
     """What roll-start.json would say of a strip that has none yet: something for a new scan that begins with Natural alone."""
-    said = jsonfile.read(folder / "scan.json")
-    return {"version": VERSION, "roll": OWN, "stay": {}, "starts": {OWN: _blank()}, "cmy": {}} if said.get("develop") == NATURAL and said.get("film", "colour") == "colour" else {}
+    if jsonfile.read(folder / "scan.json").get("develop") != NATURAL:
+        return {}
+    import openscan
+    film = openscan.Scan._film(SimpleNamespace(dir=folder))  # a new scan does not say its film: it is the one last chosen in the page
+    return {"version": VERSION, "roll": OWN, "stay": {}, "starts": {OWN: _blank()}, "cmy": {}} if film == "colour" else {}
 
 
 def _blank() -> dict:
