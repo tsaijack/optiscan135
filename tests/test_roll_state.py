@@ -83,6 +83,15 @@ class Words(unittest.TestCase):
         self.assertEqual((said["state"], said["text"], said["why"]), ("some", "Repaired: 2 of 2 frames", ["Strip 2: could not be opened"]))
         said = rollstate.line("repair", [(1, 1, 1, "yet"), (2, 1, 2, rollstate.FAILED)], [3], [2])
         self.assertEqual((said["state"], said["text"], said["why"]), ("none", "Repaired: 0 of 2 frames", ["Strip 1: not yet", "Strip 2: could not be opened", "Strip 3: still being opened"]))
+        later = lambda words, **more: list(rollstate.line("mould", [(1, n, n, w) for n, w in enumerate(words, 1)], later=True, **more).values())  # noqa: E731
+        used = "Used in each frame when it is repaired"
+        for words, said in ((["unread"] * 3, ["On for the whole roll", [used], "all"]), ([YES, "unread"], ["On for the whole roll", [used], "all"]),
+                            ([YES, "unread", "off"], ["On for the whole roll", [used, "Frame 3: you switched it off"], "some"]), ([YES, YES], ["On for all 2 frames", [], "all"])):
+            self.assertEqual(later(words), said)
+        self.assertEqual(later(["unread"], waits=[2])[2], "some")
+        reads = "ot repaired yet. Repair reads the infrared first"
+        self.assertEqual(self.line("repair", ["unread"] * 2), ["none", "Repaired: 0 of 2 frames", "N" + reads])
+        self.assertEqual(self.line("repair", [YES, "unread", "unread"]), ["some", "Repaired: 1 of 3 frames", "Frames 2, 3: n" + reads])
         self.assertEqual(rollstate.line("mould", [(1, 1, 1, "new")], failed=[2])["text"], "On for 0 of 1 frame")  # not "off": who knows
 
     def test_every_word_a_control_can_give_has_its_text(self):

@@ -307,7 +307,7 @@ class Mould(Open):
         self.read(B, 1, 2)
         rolls.note(self.scans, self.roll, mould=True)  # as if it had joined while closed: `state` compares the files alone with the open strips
         dust.marks_of(self.held(B)).follow_roll()
-        self.assertEqual(self.state("mould")["mould"][1], "On for 2 of 12 frames")
+        self.assertEqual((self.state("mould")["mould"][1], self.on(B)), ("On for the whole roll", [1, 2]))
 
     def test_a_press_and_a_reading_at_the_same_time_miss_no_frame(self):
         for _ in range(4):
@@ -342,7 +342,7 @@ class Mould(Open):
         self.read(A, 1, 2)
         self.assertEqual((self.state("mould")["mould"], self.notes), (["none", "Off for all 12 frames"], {}))
         self.switch(True)
-        self.assertEqual((self.state("mould")["mould"][:3], self.notes), (["some", "On for 2 of 12 frames", "10 more when their infrared is read: strip 2 and frames 3-6"], {"mould": "Also for strips that come later."}))
+        self.assertEqual((self.state("mould")["mould"][:3], self.notes), (["all", "On for the whole roll", "Used in each frame when it is repaired"], {"mould": "Also for strips that come later."}))
 
     def test_nonsense_from_the_page_is_refused(self):
         for body in ({}, {"strip": A}, {"strip": "none", "on": True}, {"strip": A, "on": "yes"}):

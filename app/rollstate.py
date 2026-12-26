@@ -48,7 +48,7 @@ WHY = {
     "copy": {"differs": "corrected differently", "other": "keeps its own brightness, contrast and filters"},
     "mould": {"unread": "infrared not read yet", "new": "not switched on", "off": "you switched it off", "few": FEW, FEW_OFF: FEW, "dpi": "only for scans at 3600 dpi",
               "none": "no infrared picture", "bw": FILM["bw"], "positive": FILM["positive"], "cannot": "not on this computer"},
-    "repair": {"failed": "failed", "changed": "colours or cut changed since", "mould": "Repair mould changed since", "marks": "marks changed since", "cut": "its marks are of another cut", "unread": "infrared not read yet", "yet": "not yet",
+    "repair": {"failed": "failed", "changed": "colours or cut changed since", "mould": "Repair mould changed since", "marks": "marks changed since", "cut": "its marks are of another cut", "unread": "not repaired yet. Repair reads the infrared first", "yet": "not yet",
                BY_HAND: "only what you marked: infrared not read yet", "clean": "nothing marked"},
     "export": {"dng": "only the DNG, no picture", "changed": "changed since", "yet": "not yet"},
 }
@@ -342,14 +342,18 @@ def line(what: str, rows: list, waits=(), failed=(), later=False, note="") -> di
             continue
         where, one = _where(rows, there)
         if later and word == "unread":
-            k = len(there)
-            why.append(f"{k}{' more' if yes else ''} when {'its' if k == 1 else 'their'} infrared is read" + (f": {where[0].lower()}{where[1:]}" if k < of else ""))
+            why.append("Used in each frame when it is repaired")
+            continue
+        if what == "repair" and word == "unread" and len(there) == of:
+            why.append(words[word][0].upper() + words[word][1:])
             continue
         why.append(f"{where}: {MANY.get(word) if not one and word in MANY else words.get(word, word)}")
     for strips, said in ((sorted(failed), FAILED), (sorted(waits), WAIT)):
         if strips:
             why.append(f"Strip{'s' if len(strips) > 1 else ''} {spoken(strips)}: {said}")
     whole = yes == of and not waits and not failed
+    if later and "unread" in given:  # it is on for all of them, though a frame has it only with its infrared: "0 of 6" would read as if nothing had happened
+        return {"text": "On for the whole roll", "why": why, "state": "some" if given - {"unread"} or waits or failed else "all", **({"note": note} if note else {})}
     return {"text": f"{SAYS[what]} " + (f"all {of}{frames}" if whole and of > 1 else f"{yes} of {of}{frames}"), "why": why,
             "state": "all" if whole and BY_HAND not in given and of else "some" if yes or later and "unread" in given else "none", **({"note": note} if note else {})}
 
