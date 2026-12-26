@@ -128,7 +128,7 @@ def targets(scans: Path) -> list:
 def may_be(folder: Path, scans: Path) -> None:
     """`No` when the exports of a roll cannot go to `folder`."""
     if not folder.is_absolute() or not folder.is_dir():
-        raise No(f"The folder for the rolls is not there: {folder}. Choose another.", 400)
+        raise No(f"The folder for the rolls is not there: {folder}. Connect its disk, or choose another.", 400)
     if within(folder, scans):
         raise No("This folder lies in the scans folder, and the pictures would go when the scans go. Choose one outside it.", 400)
 

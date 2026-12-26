@@ -121,7 +121,7 @@ function choose(l) {
   });
   show(`Archive ${l.name}`, [list, chips, note("Click a number to leave that frame out."),
     where("Pictures: finished pictures (JPEG) and a contact sheet", l, "roll-exports", ["Default", "Back to the folder beside the scans folder"], l),
-    where("Archive: negatives (DNG), infrared, darkroom notes, settings and dust marks", l.archive, "roll-archive", ["Same as the pictures", "The archive goes into the folder of the pictures"], l),
+    where("Archive: negatives (DNG), infrared, notes, settings, dust marks", l.archive, "roll-archive", ["Same as the pictures", "The archive goes into the folder of the pictures"], l),
     make("label", { className: "finish-keep" }, tick, ` Keep the original scans too${s?.bytes ? ` (${size(s.bytes)}, in the archive)` : ""}`),
     ...(s ? [s.refused ? note(s.refused, true) : note("With them the roll can be opened and edited here again.")] : []),
     ...(s?.missing.length ? [note(`The preview ${s.missing.join(", ")} is not there any more and cannot be kept: the colours of its scan may begin otherwise.`, true)] : []),
