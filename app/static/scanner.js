@@ -25,7 +25,8 @@ const tell = (name, detail) => window.dispatchEvent(new CustomEvent(name, { deta
 
 // ---------- after an Eject: the preview is dropped, the scanned strip stays ----------
 // When the holder comes out the frames of the preview and its picture go (the next step is Preview again); the scan
-// open and the frames scanned so far stay, and the next scans add to them. New strip is the one way to an empty strip.
+// open stays. The next Preview begins a new strip, unless the person says that it is the same again (nextstrip.js; local addition):
+// then the next scans add to the frames scanned so far. New strip empties the windows too.
 function dropPreview(s, before) {
   if (before && before.holder !== false && s.holder === false && !s.busy) {
     loadPlan();
@@ -148,7 +149,7 @@ function putSide() {
   const hand = byHand(), last = (hand ? kept.sideByHand : kept.side) ?? (hand ? "down" : "up");
   $("sc-side").value = openScan && openScan.hand === hand ? sideOf(openScan.mirror, hand) : last;
 }
-async function press(name, body) {
+export async function press(name, body) {
   const { data } = await post(`/api/scanner/${name}`, body);
   apply(data);
   schedule(true);
@@ -327,14 +328,15 @@ function framesNote() {
 const keepPicks = () => {
   if (!plan) return;
   const rows = frameRows();
-  sessionStorage.setItem("optiscan-frame-picks", JSON.stringify({ name: plan.name,
+  sessionStorage.setItem("optiscan-frame-picks", JSON.stringify({ name: plan.name, film: snap?.film,
     picks: wanted().map((w, i) => ({ ...w, set: +rows[i].querySelector(".exp").value, own: +rows[i].querySelector(".exp").value !== plan.frames[i].advised })) }));
 };
-function restorePicks() {
+function restorePicks(film) {  // `film`: the strip in the scanner (snapshot): what was chosen for one is not for the next (local addition)
   let was = null;
   try { was = JSON.parse(sessionStorage.getItem("optiscan-frame-picks")); } catch (e) { /* none */ }
   if (!was || was.picks?.length !== plan.frames.length) return;
   const same = was.name === plan.name;
+  if (!same && was.film !== film) return;
   frameRows().forEach((r, i) => {
     const w = was.picks[i], box = r.querySelector(".colours");
     r.querySelector(".on").checked = !!w.exposure;
@@ -359,10 +361,11 @@ function emptyTable() {
 // `same`: a table that already shows this very plan is left as it is, with what the person has set in it since.
 async function loadPlan(same = false) {
   let got;
-  try { got = (await get("/api/scanner/plan")).data; } catch (e) { got = null; }
+  let film = null;
+  try { got = (await get("/api/scanner/plan")).data; film = (await get("/api/scanner")).data.film; } catch (e) { got = null; }
   if (same && plan && JSON.stringify(got) === JSON.stringify(plan)) return;
   plan = got;
-  if (!plan || plan.error || !plan.frames?.length) { plan = null; emptyTable(); return; }
+  if (!plan || plan.error || !plan.frames?.length) { plan = null; emptyTable(); paintButtons(); return; }
   const list = $("sc-frame-list"), by135 = plan.not_measured?.length ? ". Worked out with a 135's numbers: the sensor of this model was not measured" : "";
   list.replaceChildren();
   // a table: a row per frame, a column per choice, and a button that scans that frame alone
@@ -383,7 +386,7 @@ async function loadPlan(same = false) {
     row.querySelector(".one").onclick = () => scanFrames(f.number);
     list.append(row);
   }
-  restorePicks();
+  restorePicks(film);
   job.done = new Set();  // a new plan: the marks of the job before do not belong to it
   markFrames(null);
   const head = $("sc-frames").querySelector("h3"), at = `${plan.name.slice(9, 11)}:${plan.name.slice(11, 13)}`;
@@ -609,10 +612,11 @@ function apply(s) {
   if (opening) {
     seenLast = s.last_scan;
     seenFrames = s.last_frames;
+    if (before?.next_strip === "new" && s.next_strip === null) optiscanStrip.laid();  // the preview of another strip comes: the one before is still the one edited
     if (s.by_hand) inPlace = true;  // the picture of the frame stays till its scan is there, also while an infrared pass goes on
     // the page stays with a strip being edited, which is told of the new one (strip.js)
     if (optiscanStrip.made(lastPart(s.last_scan), (s.pass || before?.pass)?.dpi === 300)) { inPlace = false; hideLive(); }
-    else pullRows().then(() => openOnServer({ name: lastPart(s.last_scan) })).then(() => openInPlace(s.by_hand && s.last_frames || 1)).catch(() => location.reload());
+    else pullRows().then(() => optiscanStrip.settling).then(() => openOnServer({ name: lastPart(s.last_scan) })).then(() => openInPlace(s.by_hand && s.last_frames || 1)).catch(() => location.reload());
   }
 }
 

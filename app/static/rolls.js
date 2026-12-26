@@ -46,9 +46,9 @@ function worksOn() {
   const mine = there(roll);
   return { roll, strip: [chosen.of[roll.id], open, mine[0]].find((n) => mine.includes(n)) || null };
 }
-function choose({ strip = null, roll = null }) {
+function choose({ strip = null, roll = null }, held = true) {  // `held`: by hand, on this page
   if (strip) { const r = rollOf(strip); if (r) chosen.of[r.id] = strip; }
-  chosen.strip = strip; chosen.roll = roll;
+  Object.assign(chosen, { strip, roll, held });
   keep();
   view = "sheet";
   mark(); right();
@@ -62,6 +62,14 @@ function row(now = !app.classList.contains("tab-rolls") || view === "frame") {
   setRow(roll ? roll.strips : [], roll?.name);
 }
 const working = () => !["tab-rolls", "tab-scan"].some((c) => app.classList.contains(c));  // Cut, Edit, Dust or Export is shown
+/** The strip shown is in the roll that new strips go to: the windows have that whole roll, and those that come later are seen there. What
+    was chosen here by hand stays: a roll, or that strip alone. */
+function follow() {
+  const r = open && rollOf(open), byHand = chosen.held && (!rollNow() || there(rollNow()).length > 0 || app.classList.contains("tab-rolls"));
+  if (!r || r.id !== pref("rolls", {})?.into || byHand || chosen.roll === r.id) return;
+  Object.assign(chosen, { strip: null, roll: r.id, held: false });
+  keep();
+}
 /** The page shows the strip `name` now (null: none). */
 function shows(name) {
   if (name === open) return false;
@@ -69,8 +77,11 @@ function shows(name) {
   const r = open && rollOf(open);
   if (r) chosen.of[r.id] = open;
   // the next strip of the roll is on its way through the scanner: the roll stays chosen, and is worked on meanwhile
-  if (!(rollNow() && (!open || rows.get(open)?.preview)) && (!r || chosen.roll !== r.id)) Object.assign(chosen, { strip: open, roll: null });
+  if (!(rollNow() && (chosen.held || !open || rows.get(open)?.preview)) && (!r || chosen.roll !== r.id)) {
+    Object.assign(chosen, { strip: open, roll: null, held: !!chosen.held && !chosen.roll && chosen.strip === open });  // chosen by hand, and opened now
+  }
   keep();
+  follow();
   return true;
 }
 const shownStrip = (told) => (rows.has(optiscanStrip.id) ? optiscanStrip.id : told);  // the page may have gone on to another since the server was asked
@@ -116,7 +127,7 @@ async function openStrip(name, frame = 1, aside = false) {
   if (!ok) {
     say(optiscanStrip.why || "Could not open that strip", true);
     const { roll } = worksOn();  // the windows still work on that one, and the bar at the top says so
-    if (roll?.strips.includes(open)) { chosen.of[roll.id] = open; keep(); mark(); right(); } else if (rows.has(open)) choose({ strip: open });
+    if (roll?.strips.includes(open)) { chosen.of[roll.id] = open; keep(); mark(); right(); } else if (rows.has(open)) choose({ strip: open }, false);
     row();
   }
   window.dispatchEvent(new Event("optiscan:strip"));
@@ -138,9 +149,10 @@ window.optiscanEnter = async (tab) => {
   await optiscanStrip.settling;  // the frame clicked last is the one the next window begins with
   if (tab === "rolls") { await window.optiscanSave?.(); load(); return; }  // with the colours as they are now
   if (tab === "scan") return;
-  const { roll, strip } = worksOn();
+  const { roll, strip } = worksOn(), left = roll && app.classList.contains("tab-scan") && optiscanStrip.place;
+  const to = left && there(roll).includes(left.id) ? left : { id: strip, frame: 1 };  // back from Scan: the picture the person was at
   row(true);
-  if (strip && strip !== open) await openStrip(strip, 1, !!roll);
+  if (to.id && to.id !== open) await openStrip(to.id, to.frame, !!roll);
 };
 window.optiscanAway = () => rolls.length > 0 && !app.classList.contains("tab-scan");  // scanner.js: a finished scan waits, and takes nobody off the window he works in
 
@@ -212,6 +224,7 @@ const inOrder = (names) => [...left.querySelectorAll(".film-strip")].map((e) => 
 const framesIn = (r) => there(r).reduce((sum, n) => sum + (rows.get(n).places.length || rows.get(n).frames.length), 0);
 
 function draw() {
+  follow();
   for (const n of [...marked]) if (!rows.has(n)) marked.delete(n);
   if (chosen.roll && (!rollNow() || (working() && rows.has(open) && !rows.get(open).preview && !rollNow().strips.includes(open)))) {  // undone, or the strip that is worked on was taken out of it
     Object.assign(chosen, { strip: rows.has(open) ? open : null, roll: null });
@@ -235,7 +248,16 @@ function draw() {
   if (field && document.activeElement !== field) { field.focus(); field.select(); }
   destination();
   mark(); right(); row();
+  optiscanStrip.paint();  // the line at the top says the number of the strip in its roll
 }
+/** For that line (nextstrip.js): where the scan `name` lies, or one still to come: a scan more of the preview `of`, else the next strip.
+    {number, roll, shown: the windows have that roll}; null: in no roll. */
+window.optiscanInRoll = (name, of) => {
+  const here = (n) => (name ? n === name : !!of && rows.get(n)?.of === of), r = rolls.find((r) => r.strips.some(here));
+  if (r) return { number: r.strips.findIndex(here) + 1, roll: r.name, shown: chosen.roll === r.id };
+  const to = !name && rolls.find((r) => r.id === pref("rolls", {})?.into);
+  return to ? { number: to.strips.length + 1, roll: to.name, shown: chosen.roll === to.id } : null;
+};
 /** What is chosen, shown: the classes at the left and the name in the bar at the top. Nothing is made anew. */
 function mark() {
   const { roll, strip: now } = worksOn();
@@ -588,7 +610,11 @@ sheet.addEventListener("wheel", (e) => {
 // ---------- the Scan window: where new strips go ----------
 const goes = make("select", "rolls-into", {});
 $("sc-options").after(make("label", "rolls-into-row", { className: "field", title: "A strip that is scanned joins this roll by itself. A strip scanned further stays in the roll it is in. A preview joins none" }, make("span", "", { textContent: "New strips go to" }), goes));
-const into = (id) => { setPref("rolls", { ...pref("rolls", {}), into: id }); destination(); };
+const into = (id) => {  // chosen after what was chosen on this page: the strips that come are followed
+  setPref("rolls", { ...pref("rolls", {}), into: id });
+  chosen.held = false;
+  keep(); draw();
+};
 function destination() {
   const now = pref("rolls", {})?.into;
   goes.replaceChildren(new Option("No roll", ""), ...rolls.map((r) => new Option(r.name, r.id)), new Option("New roll", "new"));
@@ -597,7 +623,7 @@ function destination() {
 goes.onchange = async () => {
   if (goes.value !== "new") { into(goes.value || null); return; }
   const got = await ask("/new", {});
-  if (got) { rolls = got.rolls; into(got.id); draw(); } else destination();
+  if (got) { rolls = got.rolls; into(got.id); } else destination();
 };
 
 // ---------- what makes the lists anew ----------

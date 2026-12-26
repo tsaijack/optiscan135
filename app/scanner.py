@@ -38,6 +38,7 @@ from optiscan import editor8200i  # noqa: E402
 from optiscan.picture import defects, fill, infrared, negative, wide  # noqa: E402  (numpy, like the rest of the station)
 import newscan  # noqa: E402  (app/newscan.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
+import nextstrip  # noqa: E402  (app/nextstrip.py)
 from ahead import Ahead  # noqa: E402
 from framesjob import PLAN_SCALE, FramesJob, FramesView, put_together  # noqa: E402
 from joins import (CUT_FILE, EXPOSURES, carry_settings, film_base, frames_text, join_hand, made_at, model_of, scale_for,  # noqa: E402
@@ -217,7 +218,7 @@ class Station(LivePicture):
         self._last_frames = None  # by hand: the frames the last scan holds (it grows with each frame, its folder stays)
         self._folder = None  # the folder the last job wrote (or writes) its files into
         self._scanned: dict = {}  # dpi of a scan of frames -> the numbers of the frames scanned in this strip at it (a new scan of one replaces it)
-        self._strip_root = None  # the preview the frames scanned so far in this strip go back to: scans after an Eject add to them
+        self._strip_root = None  # the preview the frames scanned so far in this strip go back to: scans after an Eject add to them, when it is the same strip (_film_now)
         self._ejected = False  # after the eject: the holder pushed in again is loaded by itself, as the vendor's driver does
         self.awake, self._awake_now = None, False  # fn(bool): keeps the computer from going to sleep (desktop.Awake.keep), and what it was told last
         self.on_lines_in = None  # called with the folder of a pass when its last line is on the disk, before the holder is back
@@ -248,6 +249,7 @@ class Station(LivePicture):
         self._film: dict = {}  # dpi -> the scan of this film its next frame at that dpi adds to, the one scanned into last at the end (Station.frame)
         self._picture = None  # HandPicture of the colour pass under way, or made last
         self._held = False  # the folders of the scans are being tidied: no job begins (holding; local addition)
+        self._film_now = nextstrip.Film(self)  # whether the next preview is of another strip; local addition
         self._told_new: set = set()  # the resolutions of which the person was told that no recording has them (_first_of_its_kind)
 
     # ---- what the page asks ----
@@ -294,6 +296,7 @@ class Station(LivePicture):
                     "hand_picture": self._picture.about() if self._picture else None,  # its rows: hand_rows
                     "notes": list(self._notes), "stopping": self._stopping and self._busy is not None,
                     "inside": self._inside,  # the holder is left somewhere inside, and Eject is what comes next
+                    **self._film_now.said(),  # whether the next preview begins a new strip; local addition
                     "folder": str(self._folder) if self._folder else None, "folder_text": home_text(self._folder) if self._folder else None}
 
     # ---- the buttons: each returns False if a job is running ----
@@ -321,8 +324,9 @@ class Station(LivePicture):
 
     def _drop_preview(self) -> None:
         """The holder is out: the preview and its frames are dropped (the next step is Preview again). The scanned strip
-        stays: the next frames scanned add to it (_strip_root)."""
+        stays, till the next preview: a new strip, unless the person says that it is the same (app/nextstrip.py)."""
         with self._lock:
+            self._film_now.went_out()
             self._plan, self._loaded_at = None, time.time()  # (_previewed stays: it is where the next frames add up)
 
     def new_strip(self) -> bool:
@@ -332,6 +336,7 @@ class Station(LivePicture):
         with self._lock:
             if self._busy or self._held:
                 return False
+            self._film_now.forget()
             out = self._holder is False  # what was said after the eject knows whether the driver loads the next one by itself
             next_one = NEXT_BY_ITSELF if out and self._message in (OUT_BY_ITSELF, NEXT_BY_ITSELF) else NEXT_BY_CONNECT if out else None
             self._plan, self._previewed, self._strip_root, self._scanned, self._loaded_at = None, {}, None, {}, time.time()
@@ -343,6 +348,12 @@ class Station(LivePicture):
                              else next_one or "New strip: Preview finds its frames.")
             self._film, self._advice, self._seen, self._picture, self._notes = {}, None, None, None, []
         return True
+
+    def same_strip(self, same: bool) -> bool:
+        """After an Eject, before the next Preview: the film is the same strip again (False: another one after all). False when
+        there is nothing to choose. Local addition."""
+        with self._lock:
+            return self._film_now.say(same)
 
     # ---- strips taken away from the disk (app/strips.py; local addition) ----
     @contextlib.contextmanager
@@ -1132,6 +1143,8 @@ class Station(LivePicture):
                                   + ("Press Eject." if stage == "cold" else self._way_out()))
         elif stage == "cold_no_holder":
             self._holder, self._inside = False, False
+            with self._lock:
+                self._film_now.went_out()
             self._fail("refused", "No holder in the slot.")
         elif stage in ("cold", "started"):
             started = self._call("start", lambda d: d.start(), "Started.") if stage == "cold" else {}
@@ -1595,6 +1608,7 @@ class Station(LivePicture):
         """After a holder load: its frames are found by a new preview."""
         with self._lock:
             self._holder, self._loaded_here, self._loads, self._ejected = True, True, self._loads + 1, False
+            self._film_now.went_in()
             self._plan, self._loaded_at = None, time.time()
 
     def _load_after_eject(self, wait_seconds: float = 0.0) -> None:
@@ -1649,6 +1663,8 @@ class Station(LivePicture):
                 self._say("Holder out. Connect loads it again.")
         elif stage == "cold_no_holder":
             self._inside, self._holder = False, False
+            with self._lock:
+                self._film_now.went_out()
             self._fail("refused", "No holder at the slot: nothing to eject.")
         elif stage == "started":  # after the start-up move: the same move again (optiscan/start.py, OutMove)
             r = self._call("out", lambda d: d.out_move(), "Moved out.")
@@ -1852,6 +1868,8 @@ class Station(LivePicture):
         elif result is not None:
             with self._lock:
                 self._last_scan = str(out)
+                if dpi == framescan.PREVIEW_DPI:
+                    self._film_now.begin()
                 self._message = ("Scan done." if not one_way else "Preview done: the holder is home." if back
                                  else "Preview done: the holder waits at the far end for the scan.")
 
@@ -1972,6 +1990,8 @@ class Station(LivePicture):
         # scanned now are laid over it, the others stay as they are there (a strip rescanned frame by frame adds up)
         name = self._strip_of(name) if name else name
         with self._lock:
+            if self._film_now.out:  # its preview did not come to its end but is whole: these frames are never laid over the strip before
+                self._film_now.begin()
             root = self._strip_root
         if name and not preview and root and root != name and (self.scans / root).is_dir():
             name = root  # a new preview of the same film (after an Eject): the frames add to the strip scanned so far

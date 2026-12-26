@@ -956,13 +956,14 @@ class FrameByFrame(Frames):
         self.assertEqual(json.loads((out / "edit.json").read_text())["frames"], {"1": {"rotation": 90}, "3": {"rotation": 180}})
         self.assertEqual(json.loads((out / "turns.json").read_text()), {"3": "hand"})
 
-    def test_after_an_eject_frames_of_a_new_preview_add_to_the_strip_scanned(self):
+    def test_after_an_eject_frames_of_a_new_preview_add_to_the_strip_the_person_says_it_is(self):  # local addition: says (test_next_strip.py)
         json = __import__("json")
         station = self.station()
         station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}); first = Path(wait(station)["last_scan"])
         station.eject(); wait(station)
         self.assertEqual(station.snapshot()["scanned"], {"3600": [1]})
         station.prepare(); wait(station)
+        self.assertTrue(station.same_strip(True))
         (self.scans / "preview").mkdir(parents=True, exist_ok=True)  # the preview the strip began from is on the disk
         station.plan = lambda folder: {"name": "preview-again", "frames": self.FRAMES}
         time.sleep(1.1)

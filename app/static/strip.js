@@ -7,7 +7,7 @@
 // strip is the one in its address). Local addition (Film-scanner, 2026-12-24), not upstream: docs/several-strips.md.
 (() => {
   const NOTHING = "-";  // no strip, after New strip (desk.NOTHING)
-  const KEY = { mine: "optiscan-strip", edit: "optiscan-strip-edit", before: "optiscan-strip-before", scanner: "optiscan-strip-scanner", ready: "optiscan-strip-ready", seen: "optiscan-strip-seen" };
+  const KEY = { mine: "optiscan-strip", edit: "optiscan-strip-edit", before: "optiscan-strip-before", scanner: "optiscan-strip-scanner", ready: "optiscan-strip-ready", seen: "optiscan-strip-seen", place: "optiscan-strip-place" };  // place: {id, frame} looked at when Scan was gone to
   const read = (k) => { try { return JSON.parse(sessionStorage.getItem(KEY[k])); } catch { return null; } };
   const write = (k, v) => { try { v ? sessionStorage.setItem(KEY[k], JSON.stringify(v)) : sessionStorage.removeItem(KEY[k]); } catch { /* until the page is left */ } };
   const fixed = location.pathname.endsWith("dust.html"), named = new URLSearchParams(location.search).get("scan");
@@ -77,13 +77,18 @@
       const s = await said();
       if (s.id && (!mine || (mine.id === s.id && mine.label !== s.label))) pin(s);
     } else if (method === "POST" && path === "/api/scanner/new-strip") {  // the strip scanned last can be edited while the next one is made
-      if (scanned(mine) && read("edit")?.id !== mine.id) { write("before", read("edit")); write("edit", mine); }
+      laid();
       write("ready", null);
       pin({ id: NOTHING });
     } else if (method === "POST" && path === "/api/project/delete") {
       for (const k of ["edit", "before", "scanner", "ready"]) if (read(k)?.id === mine?.id) write(k, null);
       pin({ id: NOTHING });
     }
+  }
+
+  /** Another strip takes the place of this one in the scanner: this one is the strip being edited. */
+  function laid() {
+    if (scanned(mine) && read("edit")?.id !== mine.id) { write("before", read("edit")); write("edit", mine); }
   }
 
   // ---------- from one strip to the other ----------
@@ -99,14 +104,14 @@
   // Another strip into the page without loading it anew, `frame` of it shown (manystrips.js, rolls.js). Asked again while one is on
   // its way (a click on a third frame), the one asked for last is the one shown. Its answer: true once the page has `id`; false when
   // that could not be, and `why` says it; null when another was asked for after it. `aside`: the strip shown now is the
-  // next one, in the scanner: the Scan window brings it back.
+  // next one, in the scanner: the Scan window brings it back. `earlier`: false for one the scanner has just made.
   const UNSAVED = "Not saved yet: the program did not take the last change. Try again.";
   let last = null, bringing = null, going = false;
   let arriving = 0;  // 2: the strip is open and its frames are not in the page yet; 1: they are, and the Dust page is not there yet. Till then a click is asked of `swap`
   const arrived = () => { if (arriving === 1) arriving = 0; };  // tabs.js: Dust is shown, or left
-  function swap(id, frame, aside = false) {
+  function swap(id, frame, aside = false, earlier = true) {
     if (going) return Promise.resolve(false);
-    const mineOne = last = { id, frame, aside };
+    const mineOne = last = { id, frame, aside, earlier };
     bringing ??= bring().finally(() => { bringing = null; });
     return bringing.then((ok) => (last === mineOne ? ok : null));
   }
@@ -125,10 +130,10 @@
           await window.optiscanSave?.();  // one made while the last was sent
           if (to !== last) continue;
         }
-        const r = await openIt(to.id, { earlier: true }), now = await r.json();  // closing the app does not ask whether to delete it
+        const r = await openIt(to.id, to.earlier ? { earlier: true } : {}), now = await r.json();  // closing the app does not ask whether to delete it
         if (to !== last) continue;  // open in the program and not shown
-        if (!r.ok) return no(`Strip ${to.id}: ${now.error || "it could not be opened"}`);
-        if (to.aside && mine && !scanned(mine)) write("scanner", mine);
+        if (!r.ok) { for (const k of ["scanner", "ready", "place"]) if (read(k)?.id === to.id) write(k, null); return no(`Strip ${to.id}: ${now.error || "it could not be opened"}`); }
+        if (to.aside && real(mine) && (!scanned(mine) || inside(mine.id))) write("scanner", mine);
         if ((to.aside || tab() !== "scan") && !now.preview) write("edit", about(now));  // of one roll: the one before is not offered
         pin(now);
         const come = (e) => {  // its first frame is shown: the Dust page is loaded for it
@@ -171,19 +176,24 @@
       location.reload();
     } catch { say("The program does not answer."); } finally { going = false; }
   }
-  // A click on a window: true when it brings another strip, and the page is loaded anew for it.
-  function turn(to, from) {
-    if (to === from) return false;
-    if (to === "scan") {
-      const s = read("ready") || read("scanner");
-      if (!s || s.id === mine?.id) return false;
-      go(s, to);
-      return true;
-    }
-    const s = read("edit");
-    if (from !== "scan" || !s || scanned(mine) || s.id === mine?.id) return false;
-    go(s, to);
-    return true;
+  const inside = (id) => !!window.optiscanStrip.scanner?.inside(id);  // the scan `id` is of the strip in the scanner now (nextstrip.js)
+  // A click on a window, before it is shown. To Scan: the frame looked at is kept, for the way back. From Scan with the preview of the next
+  // strip: the strip being edited comes in place first, on that frame. False: the window is not shown.
+  async function turn(to, from) {
+    if (to === from) return true;
+    if (to === "scan") { if (scanned(mine)) write("place", { id: mine.id, frame: shown() }); return true; }
+    const s = read("edit"), at = read("place");
+    if (from !== "scan" || !s || scanned(mine) || s.id === mine?.id) return true;
+    if (real(mine)) return swap(s.id, at?.id === s.id ? at.frame : 1, true);
+    go(s, to);  // the page is empty, after New strip: it is loaded anew
+    return false;
+  }
+  // The Scan window is shown: the strip the scanner has made meanwhile, or the one in it, comes in place.
+  async function come() {
+    const s = read("ready") || read("scanner");
+    if (!real(s) || s.id === mine?.id) return;
+    if (scanned(s) && s.id !== read("ready")?.id && !inside(s.id)) { write("scanner", null); return; }  // it is out by now
+    if (await swap(s.id, 1, false, false)) window.dispatchEvent(new Event("optiscan:strip"));
   }
   // The scanner has made `name`: true when the page stays with its strip and the line offers the new one.
   function made(name, preview) {
@@ -201,25 +211,32 @@
   }
 
   // ---------- the line in the bar ----------
-  let line = null, words = "", why = "";  // why: the last of them, for a window that says it in a place of its own (rolls.js)
+  let line = null, drawn = "", words = "", why = "";  // why: the last of them, for a window that says it in a place of its own (rolls.js)
   function say(text) { why = words = text; paint(); setTimeout(() => { if (words === text) { words = ""; paint(); } }, 8000); }
   function paint() {
     if (fixed || !line) return;
-    const to = tab(), ready = read("ready"), before = read("before");
-    let text = words, name = "", act = null, drop = null;
-    if (!text && ready && to !== "scan") {
+    const to = tab(), ready = read("ready"), before = read("before"), says = words ? null : window.optiscanStrip.scanner?.says(to, ready);
+    let text = words, name = "", act = null, drop = null, state = "", tip = "";
+    if (says) {  // what the scanner does, or what is next there (nextstrip.js): the button shows the Scan window, and nothing is loaded anew
+      ({ text, name, state, tip = "" } = says);
+      act = name && (() => document.querySelector('#tabs [data-tab="scan"]').click());
+    } else if (!text && ready && to !== "scan") {
       [text, name] = ready.preview ? ["The preview of the next strip is ready", "Choose frames"] : ["The new strip is ready", "Open"];
-      act = () => go(ready, "scan");
+      act = () => document.querySelector('#tabs [data-tab="scan"]').click();
       drop = "ready";
-    } else if (!text && to !== "scan" && read("scanner") && scanned(mine)) {
+    } else if (!text && to !== "scan" && read("scanner") && !scanned(read("scanner")) && scanned(mine)) {
       text = `Editing strip ${mine.label}. The next one is in Scan`;
-    } else if (!text && to !== "scan" && before && before.id !== mine?.id) {
+    } else if (!text && to !== "scan" && before && before.id !== mine?.id && !window.optiscanMany?.strips().includes(before.id)) {
       [text, name, act, drop] = [`Strip ${before.label} is open too`, "Open", () => go(before, to), "before"];
     }
+    const key = JSON.stringify([text, name, drop, state, tip, before?.id]);
+    if (key === drawn) return;  // asked twice a second: the button stays the same one
+    drawn = key;
     line.hidden = !text;
+    line.className = state;
     line.replaceChildren();
     if (!text) return;
-    line.append(Object.assign(document.createElement("span"), { textContent: text }));
+    line.append(Object.assign(document.createElement("span"), { textContent: text, title: tip }));
     if (act) line.append(Object.assign(document.createElement("button"), { textContent: name, onclick: act }));
     if (drop) line.append(Object.assign(document.createElement("button"), { textContent: "\u00d7", className: "drop", title: "Hide this. The strip stays on the Rolls page", onclick: () => { write(drop, null); paint(); } }));
   }
@@ -240,5 +257,5 @@
     return !!r?.ok;
   }
 
-  window.optiscanStrip = { swap, hold, url, turn, made, missed, settle, get id() { return mine?.id; }, get why() { return why; }, arrived, get busy() { return !!bringing || arriving > 0; }, get settling() { return bringing; } };
+  window.optiscanStrip = { swap, hold, url, turn, come, laid, paint, made, missed, settle, get place() { return read("place"); }, get id() { return mine?.id; }, get why() { return why; }, arrived, get busy() { return !!bringing || arriving > 0; }, get settling() { return bringing; } };
 })();

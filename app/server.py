@@ -620,6 +620,9 @@ class Handler(BaseHTTPRequestHandler):
                     Handler.desk.look()
                     Handler.scan = Handler.early = None
                 return self.json(station.snapshot())
+            if parts[0] == "same-strip":  # {"same": the strip that was ejected goes in again}, before its Preview; local addition
+                taken = station.same_strip((self.asked("same-strip", self.body()) or {}).get("same") is not False)
+                return self.json(station.snapshot(), 200 if taken else 409)
             jobs = {"connect": station.connect, "prepare": station.prepare, "start": station.start, "load": station.load, "eject": station.eject,
                     "calibrate": station.calibrate}
             if parts[0] == "scan":
