@@ -58,6 +58,8 @@ class Words(unittest.TestCase):
 
     def test_the_words_go_with_one_frame_and_with_many(self):
         self.assertEqual(self.line("colours", ["own", YES, YES])[2:], ["Frame 1: corrected by you, keeps its own start colours"])
+        self.assertEqual(self.line("copy", ["other"] * 2, [YES] * 2)[2:], ["Strip 1: keeps its own brightness, contrast and filters"])  # one strip, of whatever many frames
+        self.assertEqual(self.line("copy", ["other"] * 2, ["other"] * 2, [YES] * 2)[2:], ["Strips 1, 2: keep their own brightness, contrast and filters"])
         self.assertEqual(self.line("colours", ["own", "own", YES])[2:], ["Frames 1, 2: corrected by you, keep their own start colours"])
         self.assertEqual(self.line("repair", [YES]), ["all", "Repaired: 1 of 1 frame"])
 
@@ -182,7 +184,7 @@ class Copy(Roll):
                 self.set(name, n, brightness=5, saturation=1.3)
         self.assertEqual(self.state("copy", 1)["copy"][0], "all")
         self.post(f"/api/develop?scan={B}", {"develop": "natural"})  # brightness is put by: Copy leaves it alone there
-        self.assertEqual(self.state("copy", 1)["copy"], ["some", "Same corrections as this frame: 6 of 12", "Strip 2: keep their own brightness, contrast and filters"])
+        self.assertEqual(self.state("copy", 1)["copy"], ["some", "Same corrections as this frame: 6 of 12", "Strip 2: keeps its own brightness, contrast and filters"])
         self.set(B, 1, saturation=1.0)
         self.assertEqual(self.state("copy", 1)["copy"][2:], ["Frame 7: corrected differently", "Frames 8-12: keep their own brightness, contrast and filters"])
 

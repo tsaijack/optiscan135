@@ -299,10 +299,11 @@ def spoken(numbers: list) -> str:
     return finish.spoken(numbers)
 
 
-def _where(rows: list, frames: list) -> str:
-    """What `frames`, some of `rows`, are called: whole strips of a roll together, single frames by their numbers in it."""
+def _where(rows: list, frames: list) -> tuple[str, bool]:
+    """What `frames`, some of `rows`, are called: whole strips of a roll together, single frames by their numbers in it; and whether that is one thing, a
+    strip or a frame, so that the words go with "it"."""
     if len(frames) == len(rows) and len(rows) > 1:
-        return "All frames"
+        return "All frames", False
     several, whole, single = len({r[0] for r in rows}) > 1, set(), []
     for k in sorted({f[0] for f in frames}):
         mine = [f for f in frames if f[0] == k]
@@ -317,7 +318,7 @@ def _where(rows: list, frames: list) -> str:
     for k in sorted({f[0] for f in single if not f[2]}):  # a strip before it is not known yet: its number in the roll neither
         out.append(f"strip {k}, " + called("frame", [f[1] for f in single if f[0] == k and not f[2]]))
     text = " and ".join(out)
-    return text[0].upper() + text[1:]
+    return text[0].upper() + text[1:], len(whole) + len(single) == 1
 
 
 def line(what: str, rows: list, waits=(), failed=()) -> dict:
@@ -334,7 +335,8 @@ def line(what: str, rows: list, waits=(), failed=()) -> dict:
         there = [r for r in rows if words.get(r[3], r[3]) == words.get(word, word)]
         if word == "yet" and len(there) == of or word == FEW_OFF and "few" in given:  # the first line says it all; said already
             continue
-        why.append(f"{_where(rows, there)}: {MANY.get(word) if len(there) > 1 and word in MANY else words.get(word, word)}")
+        where, one = _where(rows, there)
+        why.append(f"{where}: {MANY.get(word) if not one and word in MANY else words.get(word, word)}")
     for strips, said in ((sorted(failed), FAILED), (sorted(waits), WAIT)):
         if strips:
             why.append(f"Strip{'s' if len(strips) > 1 else ''} {spoken(strips)}: {said}")
