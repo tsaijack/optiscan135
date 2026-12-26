@@ -372,7 +372,7 @@ def _change(folder: Path, does) -> bool:
         new, cmy = said
         new = dict(new)
         now = new.pop("line")
-        loose = {"undo": None, "back": None, "left": None}
+        loose = {"undo": None, "back": None, "left": None, "with_roll": None}
         if {**new, **loose} == {**doc, **loose} and not cmy and now == line:  # no picture changes: noted, and that is all
             if new != doc:
                 atomic.write(folder / FILE, json.dumps(new, indent=1))
@@ -502,8 +502,11 @@ def _turned(doc: dict, edits: dict, to: str, more: dict) -> tuple | None:
     return {**{k: v for k, v in new.items() if k not in ("back", "undo", "with_roll")}, **there, "left": was}, changes
 
 
-def _with_roll(said: tuple | None) -> tuple | None:
-    """What `_turned` gives, of a strip that goes with its roll."""
+def _with_roll(said: tuple | None, doc: dict | None = None) -> tuple | None:
+    """What `_turned` gives, of a strip that goes with its roll. `doc`: the strip as it is, when a press for the whole roll finds it in that develop already: put
+    there by a press for it alone, it goes with the roll from now on like the others."""
+    if said is None and doc and doc.get("left") and doc.get("with_roll") is not True:
+        said = doc, {}
     return said and ({**said[0], "with_roll": True}, said[1])
 
 
@@ -630,8 +633,8 @@ def turn(scans: Path, folders: list, to: str, roll: dict | None = None, every: b
         if every:
             start = _facing(start, to) if start else start
             rolls.note(scans, roll["id"], develop=to, start=start)
-        of_roll = _with_roll if every else lambda said: said
-        return any([_change(f, lambda doc, edits: of_roll(_turned(doc, edits, to, _entries(start) if start else {}))) for f in folders])
+        of_roll = _with_roll if every else lambda said, doc: said
+        return any([_change(f, lambda doc, edits: of_roll(_turned(doc, edits, to, _entries(start) if start else {}), doc)) for f in folders])
 
 
 def _now(scans: Path, roll: dict) -> dict:

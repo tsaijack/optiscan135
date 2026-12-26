@@ -18,7 +18,7 @@ A strip scanned after the roll was set up came with the settings of a new scan, 
 | a strip that joins | Natural or Classic, with the start of the roll of that develop | a frame was corrected, or the strip was put on another develop or start by hand (`rollstart.untouched`) |
 | a frame whose infrared has just been read, and the frames read before in a strip that joins | Repair mould, on or off | the person moved the switch in that frame |
 
-- `"with_roll": true` in `roll-start.json`: the develop came from the roll, so the strip still counts as one nobody worked on, and goes with the next roll it comes into.
+- `"with_roll": true` in `roll-start.json`: the develop came from the roll, or the strip was in it already, tried by itself, when it was said for the whole roll, so the strip still counts as one nobody worked on, and goes with the next roll it comes into.
 - `"roll": true` in the `mould` of a frame (`marks.json`): the switch is as the roll had it. The page always sends the switch along with the marks; `mould_set` says what the person did
   (`mouldwork.put`): `false` nothing, so a page that was opened before the press does not switch it back; `true` moved the switch; `"strength"` moved the strength alone, the switch stays as it is kept;
   `"none"`, `"roll"` an Undo gave the switch back to nobody or to the roll, which then has it as it says by now. The page is told whose it is (`"by"` in `marks/N`), and takes the switch anew whenever it

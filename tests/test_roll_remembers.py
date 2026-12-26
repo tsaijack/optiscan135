@@ -118,6 +118,24 @@ class Develop(switch.Files):
         rolls.move(self.scans, ["c"], other)
         self.assertEqual((self.develops("c"), self.state("c")[0][2]), ([NATURAL], 3))
 
+    def test_a_strip_tried_by_itself_before_the_press_for_the_roll_goes_with_it_like_the_others(self):
+        self.fresh("c", "d", "e")
+        self.join("c", "d", "e")
+        rollstart.turn(self.scans, [self.scans / "c"], CLASSIC, self.now())
+        self.set("e", 2, brightness=3)
+        rollstart.turn(self.scans, [self.scans / "e"], CLASSIC, self.now())
+        before = {n: self.state(n) for n in "ce"}
+        self.whole(CLASSIC)
+        self.assertEqual((self.develops("c", "d", "e"), {n: self.state(n) for n in "ce"}), ([CLASSIC] * 3, before))
+        other = rolls.new(self.scans, "N")
+        rolls.note(self.scans, other, develop=NATURAL)
+        rolls.move(self.scans, ["c", "d", "e"], other)
+        self.assertEqual(self.develops("c", "d", "e"), [NATURAL, NATURAL, CLASSIC])  # a frame of e was corrected
+        rollstart.turn(self.scans, [self.scans / "c"], CLASSIC, None)  # by hand after it: its own again
+        rolls.move(self.scans, ["c"], None)
+        rolls.move(self.scans, ["c"], other)
+        self.assertEqual(self.develops("c"), [CLASSIC])
+
     def test_a_roll_of_one_strip_can_say_it(self):
         self.roll = rolls.new(self.scans, "One", ["d"])
         self.assertTrue(self.whole(NATURAL))
@@ -497,6 +515,18 @@ class Beside(Open):
 
 
 class Again(Open):
+    def test_a_strip_that_is_in_the_develop_already_is_not_developed_again(self):
+        self.post(f"/api/develop?scan={A}", {"develop": "natural"})
+        self.settle()
+        self.assertEqual(self.ask("PUT", f"/api/dust/marks/1?scan={A}", state.MARKS)[0], 200)
+        dust.marks_of(self.held(A)).repair(1)
+        scan = self.held(A)
+        key = scan.frame_key(1, scan.settings(1))
+        self.post(f"/api/develop?scan={A}", {"develop": "natural", "roll": True})
+        self.settle()
+        self.assertIs(self.held(A), scan)  # nor opened anew
+        self.assertEqual((scan.frame_key(1, scan.settings(1)), dust.marks_of(scan).is_current(1), scan.start.doc.get("with_roll")), (key, True, True))
+
     def test_how_many_repaired_frames_a_press_would_cost(self):
         for name, n in ((A, 1), (A, 2), (B, 3)):
             self.assertEqual(self.ask("PUT", f"/api/dust/marks/{n}?scan={name}", state.MARKS)[0], 200)
