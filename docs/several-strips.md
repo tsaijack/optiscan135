@@ -17,6 +17,12 @@ Local addition (Film-scanner, 2026-12-24), not upstream. Made and measured with 
 - **The marks of every strip that is open** are kept (`dust.open_still`): one record, one set of locks and one job for a folder.
 - **A pass that ends** while another strip is edited only shows a line in the bar at the top, with a button. In the Scan window it opens in place, as before.
 - **New strip** no longer closes the strip that was scanned: it stays open for editing.
+- **After an Eject the next Preview begins a new strip** (`app/nextstrip.py`, `Station._film_now`; 2026-12-26). Until that preview is made *Same strip again*, below Preview,
+  says that it is the same one: its frames then add to the strip as before. It holds for every way out of the scanner: the button of the page or of the scanner, a holder
+  found gone, a holder loaded anew. Only what the next frames add to changes; no strip is closed and the page is not loaded anew. A scanner fed by hand has no part in it.
+- **The windows follow the scanner's roll** (`follow` in rolls.js): a strip shown that is in the roll of "New strips go to" brings that whole roll, but not over a roll, or a
+  strip alone, that was chosen on the Rolls page. Back from Scan the frame looked at before is shown again (`optiscanStrip.place`).
+- **The bar says what the scanner does** (`static/nextstrip.js`); its button shows Scan and brings the strip in the scanner in place (`optiscanStrip.come`).
 - **Frames of several strips in one row**: `app/framelist.py` (`GET /api/frames?strips=a,b,c`) and `static/framelist.js`. A frame is its strip and
   its number there; the number in the row, 1 to 42, is only for showing, since it moves when a strip before it is cut anew.
 
@@ -82,4 +88,3 @@ was run under this load.
 ## Left as it was
 
 - Straighten, and deleting a strip, still wait until the scanner is at rest.
-- The scanner adds frames to the strip before until **New strip** is pressed (`Station._strip_root`).

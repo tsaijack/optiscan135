@@ -318,6 +318,14 @@ class Mixed(Files):
                 rolls.move(self.scans, [name], self.roll)
         self.assertEqual((self.labels("c"), self.doc("d"), self.labels("e")), (["K1"] * 4, {}, ["NK1"] * 4))
 
+    def test_a_new_strip_nobody_has_opened_yet_is_said_to_be_natural(self):
+        """It came into the roll while another strip is worked on: the line in Edit counts the strips of the other develop."""
+        (self.scans / "a" / "scan.json").write_text(json.dumps(newscan.said()))
+        with mock.patch.object(scanner, "SCANS", self.scans):
+            said = rollstart.about(self.scans, self.now())["strips"]
+        self.assertEqual((said["a"]["develop"], said["b"]["develop"]), (NATURAL, CLASSIC))
+        self.assertEqual(self.doc("a"), {})  # and nothing was written for it
+
     # ---- the second look of agy: a black and white film, and what the other side is told ----
     def test_a_black_and_white_strip_of_the_roll_stays_as_it_is(self):
         self.edit("b", {})
