@@ -25,6 +25,7 @@ A strip scanned after the roll was set up came with the settings of a new scan, 
   is shown again, the row of strips changed or the whole roll was switched; the steps before that in its Undo then have it as it is now.
 - A search for the threads that is stopped is no word of the person: only a switch they had just turned on goes back to how it was.
 - A strip that is repaired or exported at the moment it joins follows when that has ended (tried every 3 s for 20 minutes), unless it was changed by hand meanwhile.
+  Till then the file of the roll has it under `"late"`, with what its `roll-start.json` was, and the next start of the program looks there first (`rollstart.late`): so it follows after the program was closed too.
 - Black and white and slides have no Natural and no Repair mould. A film that is called colour only after it joined does not go to the develop of the roll by itself.
 - A strip that joins while its frames are read or repaired: the frames read from then on have Repair mould as the new roll, the others follow when the work has ended, and those that were repaired the
   other way are said to be repaired again.
