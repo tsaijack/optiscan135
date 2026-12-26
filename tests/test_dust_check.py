@@ -196,6 +196,9 @@ class Reason(unittest.TestCase):
                         (FileNotFoundError(2, "No such file or directory", "/home/x/scans/a/pass.raw"), "No such file or directory: pass.raw"),
                         (ValueError(r"cannot read C:\scans\a b\pass.raw: too short"), "cannot read pass.raw: too short"),
                         (ValueError(r"\\server\share\scans\pass.raw is gone"), "pass.raw is gone"),
+                        (dust.NotRepaired(r"no model at C:\Users\some one\scan (2)\local\lama.onnx (lama.onnx of huggingface.co/Carve/LaMa-ONNX)"), "no model at lama.onnx (lama.onnx of huggingface.co/Carve/LaMa-ONNX)"),
+                        (dust.NotRepaired("no model at /home/x/local/lama.onnx (lama.onnx of huggingface.co/Carve/LaMa-ONNX)"), "no model at lama.onnx (lama.onnx of huggingface.co/Carve/LaMa-ONNX)"),
+                        (ValueError("C:/Program Files (x86)/scan/a.raw, see https://example.org/a/b"), "a.raw, see https://example.org/a/b"),
                         (ValueError("dust and/or scratches at 1/2 of 3.5 px"), "dust and/or scratches at 1/2 of 3.5 px"),
                         (dust.NotRepaired("the frame was cut anew"), "the frame was cut anew"), (KeyError(), "KeyError")):
             self.assertEqual(dust.reason(e), said)

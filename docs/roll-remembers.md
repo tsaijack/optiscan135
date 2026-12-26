@@ -22,12 +22,13 @@ A strip scanned after the roll was set up came with the settings of a new scan, 
 - `"roll": true` in the `mould` of a frame (`marks.json`): the switch is as the roll had it. The page always sends the switch along with the marks; `mould_set` says what the person did
   (`mouldwork.put`): `false` nothing, so a page that was opened before the press does not switch it back; `true` moved the switch; `"strength"` moved the strength alone, the switch stays as it is kept;
   `"none"`, `"roll"` an Undo gave the switch back to nobody or to the roll, which then has it as it says by now. The page is told whose it is (`"by"` in `marks/N`), and takes the switch anew whenever it
-  is shown again, the row of strips changed or the whole roll was switched; the steps before that in its Undo then have it as it is now.
-- A search for the threads that is stopped is no word of the person: only a switch they had just turned on goes back to how it was.
+  is shown again, the row of strips changed or the whole roll was switched; the steps before that in its Undo then have it as it is now. Where only an Undo gave it back, the steps in which the person had set it keep that, for Redo.
+- A search for the threads that is stopped is no word of the person: only a switch they had just turned on goes back to how it was, also in the steps of Undo made while it ran (the strength, a mark).
 - A strip that is repaired or exported at the moment it joins follows when that has ended (tried every 3 s for 20 minutes), unless it was changed by hand meanwhile.
+  Till then the file of the roll has it under `"late"`, with what its `roll-start.json` was, and the next start of the program looks there first (`rollstart.late`): so it follows after the program was closed too.
 - Black and white and slides have no Natural and no Repair mould. A film that is called colour only after it joined does not go to the develop of the roll by itself.
 - A strip that joins while its frames are read or repaired: the frames read from then on have Repair mould as the new roll, the others follow when the work has ended, and those that were repaired the
-  other way are said to be repaired again.
+  other way are said to be repaired again. All of them the old way till the end would be no gain: then every one would have to be repaired again. The page takes the switch anew when the work has ended.
 - `Use for whole roll` and `Turn off whole roll` cannot be pressed while frames of the roll are read or repaired, and the program refuses it too (409): one half would be done one way and one half the other.
   Nor does a reading or repair begin while they are at work (`mouldwork.pressing`).
 - Order of the locks: written at `rolls._changing`, the last of them. A press writes the roll first and then takes the marks of each strip; a reading asks the roll with its marks held. So none of the two
@@ -37,7 +38,7 @@ A strip scanned after the roll was set up came with the settings of a new scan, 
 ## What the page says
 - Scan, below `New strips go to`: `They start with: Natural · roll colours · Repair mould`, only what is the case; nothing for slides, and no Repair mould where no infrared is scanned.
 - Edit: the button for the whole roll is there when a strip differs or the roll has not been told yet, so also with one strip. Below it, before the press: `6 repaired frames will have to be repaired again.`
-- The lines of state (`docs/roll-state.md`) end with `Also for strips that come later.`, and Repair mould says `On for the whole roll`, `Used in each frame when it is repaired`, as long as frames of it are not read: a count of those that have it already would read
+- The lines of state (`docs/roll-state.md`) end with `Also for strips that come later.`, and Repair mould says `On for the whole roll`, `Used in each frame when it is repaired`, or, below the frames that are named because they do not have it, `Used in the other frames when they are repaired`, as long as frames of it are not read: a count of those that have it already would read
   as if the press had done nothing. Of frames that are not read `Repaired` says `Not repaired yet. Repair reads the infrared first`, so that nobody thinks `Read` has to be pressed before.
 
 ## One button repairs
