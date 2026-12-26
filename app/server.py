@@ -386,10 +386,35 @@ class Handler(BaseHTTPRequestHandler):
             left = rollstart.leave(scan.dir)  # the start of its roll, which opens the strip anew
             if left:
                 scan = Handler.now(scan)
-            anew = scan.set_own_line(own)
+            # the two grey lines are Classic's; what edit.json holds counts, not what is shown: the film may be called black and white for now
+            anew = rollstart.developed(scan.start.doc or rollstart.first(scan.dir)) != rollstart.NATURAL and scan.set_own_line(own)
             if anew:
                 self.recut(scan)
             anew = anew or left
+        return self.json({"anew": anew})
+
+    def develop(self, query: dict):
+        """Natural or Classic for the strip open, or for all of its roll ("roll"). Local addition: rollstart.turn."""
+        body, scans = self.body(), scanner.SCANS.resolve()
+        to, scan = body.get("develop"), Handler.now(self.scan)
+        if to not in (rollstart.CLASSIC, rollstart.NATURAL):
+            return self.json({"error": "develop: natural or classic"}, 400)
+        if scan is None or not scan.ready:
+            return self.json({"error": "Open a scan first."}, 409)
+        if scan.film != "colour" or scan.by_hand:
+            return self.json({"error": "Only for a colour negative."}, 400)
+        roll = lambda: next((r for r in rolls.listed(scans) if scan.dir.name in r["strips"]), None) if scan.dir.parent == scans else None  # noqa: E731
+        if (of := roll()) and (body.get("roll") is True or rollstart.follows(scan.dir, of)):
+            rollstart.both(scans, of, self.desk)
+        with Handler.cut_lock:
+            scan = Handler.now(self.scan)
+            if scan is None or not scan.ready or strips.in_use(scan):
+                return self.json({"error": "An export or a dust repair is running."}, 409)
+            of, every = roll(), body.get("roll") is True
+            try:
+                anew = rollstart.turn(scans, rollstart._folders(scans, of) if every and of else [scan.dir], to, of, every)
+            except rollstart.Busy as e:
+                return self.json({"error": str(e)}, 409)
         return self.json({"anew": anew})
 
     # ---- what it asks of the scan open ----
@@ -429,13 +454,13 @@ class Handler(BaseHTTPRequestHandler):
                 d, rect = scan.density_crop(n, *(float(v) for v in query["crop"].split(",")[:4]), quiet=scan.quiet_of(n, query.get("noise")))
             except (TypeError, ValueError) as e:
                 return self.json({"error": str(e)}, 400)
-            body = np.round(np.clip(d, 0, 1) * 65535).astype("<u2").tobytes()
-            return self.send(body, "application/octet-stream", headers={"X-Width": d.shape[1], "X-Height": d.shape[0], "X-Rect": ",".join(repr(v) for v in rect)})
+            body, said = scan.packed(n, d)
+            return self.send(body, "application/octet-stream", headers={**said, "X-Rect": ",".join(repr(v) for v in rect)})
         if what == "density":  # noise: how far the colour noise is taken out of it (without: as the settings of the frame say)
             quiet = scan.quiet_of(n, query.get("noise"))
             d = scan.level(n, qint(query, "level", 0, 0, 3), quiet)
-            body = np.round(d * 65535).astype("<u2").tobytes()
-            return self.send(body, "application/octet-stream", headers={"X-Width": d.shape[1], "X-Height": d.shape[0], "X-Noise": quiet})
+            body, said = scan.packed(n, d)
+            return self.send(body, "application/octet-stream", headers={**said, "X-Noise": quiet})
         if what == "sharpness":
             return self.json(scan.sharpness(n))
         if what == "optisave":  # how large OptiSave would write the frame
@@ -1064,6 +1089,7 @@ PROGRAM = {
     ("POST", "calibration", "from-scan"): lambda h, query: h.calibrate_from(h.body()),
     ("POST", "film"): Handler.film,
     ("POST", "film-line"): Handler.film_line,
+    ("POST", "develop"): Handler.develop,
     ("POST", "open"): lambda h, query: h.open(h.body()),
     ("POST", "open-folder"): lambda h, query: h.open_folder(h.body()),
     ("POST", "export-folder"): lambda h, query: h.export_folder(h.body()),

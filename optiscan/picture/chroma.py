@@ -13,16 +13,16 @@ it: a button, lips far away). The radius is given at 3600 dpi and scaled with th
 Two ways in, one filter:
   smooth   the finished picture, 16 bit or 0..1, sRGB or ProPhoto RGB: what an export writes, after the dust repair, so that a kept
            repair is not made again when the slider moves and no colour of a speck runs into the film round it
-  density  the balanced density that the page's shader renders: the same shares, found in the picture at the settings every frame starts
-           with, on the differences between the three densities; every pixel keeps the light it had. So the
-           sliders and the cells of Edit cost what they did, and only the slider of the colour noise asks for the picture again
+  density  the balanced density that the page's shader renders (`film` for that of the Natural develop): the same shares, found in the
+           picture at the settings every frame starts with, on the differences between the three densities; every pixel keeps the light
+           it had. So the sliders and the cells of Edit cost what they did, and only the slider of the colour noise asks for the picture again
 Local addition (Film-scanner, 2026-12-26), not upstream. numpy only."""
 
 from __future__ import annotations
 
 import numpy as np
 
-from . import chain, colour, detail
+from . import chain, colour, detail, natural
 from .threads import in_order
 
 KEY = "colour_noise"   # the setting of a frame, 0..100 (chain.LIMITS)
@@ -166,15 +166,10 @@ def density(d: np.ndarray, amount: float, pitch: float, exposure: float, black: 
     r = radius(amount, pitch)
     if not r:
         return d
-    m, (height, width) = margin(r), d.shape[:2]
-    out, usual, to_xyz = np.empty(d.shape, np.float32), chain.clean(None), _matrix(None)
+    usual, to_xyz = chain.clean(None), _matrix(None)
     spread = np.float32(3.0 * chain.PURITY)
 
-    def one(at):
-        first, left = at
-        last, right = min(height, first + BLOCK), min(width, left + BLOCK)
-        r0, r1, c0, c1 = max(0, first - m), min(height, last + m), max(0, left - m), min(width, right + m)
-        p = np.array(d[r0:r1, c0:c1], np.float32)
+    def work(p):
         lin = colour.linear(chain.render(p, usual, exposure, black, white, pivot)).astype(np.float32)
         _, _, a, b = _lab(lin, to_xyz)
         p += spread * (p - p.mean(axis=-1, keepdims=True))  # as the chain spreads them: from here on each is the light of its colour
@@ -183,7 +178,50 @@ def density(d: np.ndarray, amount: float, pitch: float, exposure: float, black: 
         light = lambda v: np.power(np.float32(10.0), np.float32(chain.RANGE) * v) @ chain.LUMA  # noqa: E731
         q += (np.log10(light(p) / light(q)) / np.float32(chain.RANGE))[..., None]  # the light the pixel had
         q = (q + spread * q.mean(axis=-1, keepdims=True)) / (1.0 + spread)
-        out[first:last, left:right] = np.clip(q, 0.0, 1.0)[first - r0 : last - r0, left - c0 : right - c0]
+        return np.clip(q, 0.0, 1.0)
+
+    return _tiles(d, margin(r), work)
+
+
+def film(g: np.ndarray, amount: float, pitch: float, roll: dict, frame: dict) -> np.ndarray:
+    """The same for the density of the Natural develop (natural.on_film), with the numbers of the frame as natural.print_of takes them."""
+    r = radius(amount, pitch)
+    if not r:
+        return g
+    usual, to_xyz, h = chain.clean(None), _matrix(None), np.float32(0.02)
+
+    def light(e):  # of the file: pressed into sRGB, which makes a strong colour lighter or darker (a dark blue by 0.6 L* and more)
+        return np.log(np.maximum(colour.compress(natural.printed(e, frame, usual)) @ natural.LUMA, np.float32(1e-5)))
+
+    def work(p):
+        e = natural.exposed(p, roll, frame, usual)
+        _, _, a, b = _lab(np.clip(natural.printed(e, frame, usual), 0.0, 1.0), to_xyz)
+        red, blue = _smoothed(a, b, r, (p[..., 0] - p[..., 1], p[..., 2] - p[..., 1]))
+        q = np.stack([red, np.zeros_like(red), blue], axis=-1) + p[..., 1:2]
+        # the light the pixel had: near enough by the three densities, then two steps along the curve of the print (one is not enough where
+        # the three lie on quite different parts of it)
+        q += ((p - q) @ natural.LUMA)[..., None]
+        want = light(e)
+        for _ in range(2):
+            f = natural.exposed(q, roll, frame, usual)
+            now = light(f)
+            rise = light(f + h) - now
+            q += np.where(rise > 1e-3, np.clip((want - now) / np.maximum(rise, 1e-3), -10.0, 10.0) * h, 0.0)[..., None]
+        return q
+
+    return _tiles(g, margin(r), work)
+
+
+def _tiles(d: np.ndarray, m: int, work) -> np.ndarray:
+    """`work` of a part of `d` that reaches `m` further on every side, for all of it, on threads."""
+    height, width = d.shape[:2]
+    out = np.empty(d.shape, np.float32)
+
+    def one(at):
+        first, left = at
+        last, right = min(height, first + BLOCK), min(width, left + BLOCK)
+        r0, r1, c0, c1 = max(0, first - m), min(height, last + m), max(0, left - m), min(width, right + m)
+        out[first:last, left:right] = work(np.array(d[r0:r1, c0:c1], np.float32))[first - r0 : last - r0, left - c0 : right - c0]
 
     for _ in in_order(one, [(y, x) for y in range(0, height, BLOCK) for x in range(0, width, BLOCK)]):
         pass
