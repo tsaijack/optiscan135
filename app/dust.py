@@ -1306,12 +1306,20 @@ class Marks:
         return {n: self.repair_state(n) for n in range(1, self.count + 1)}
 
     def left_to_repair(self, states: dict) -> list:
-        """The frames "Repair all" would repair now: marked, and not repaired as they are marked and developed now. Not one whose marks
-        are of another cut (`fit` says so, and this writes nothing). `states`: `repair_states`. Local addition."""
+        """The frames "Repair all" would take in hand now: marked, and not repaired as they are marked and developed now, or with an infrared picture that
+        nobody has read. Not one whose marks are of another cut (`fit` says so, and this writes nothing). `states`: `repair_states`. Local addition."""
         def of_now(n):
             window = self.entry(n).get("window")
             return window is None or list(window) == self.geometry(n)["window"]
-        return [n for n, state in states.items() if state != "current" and self.marked(n) and of_now(n)]
+        return [n for n, state in states.items() if (state != "current" and self.marked(n) and of_now(n)) or self.to_read(n)]
+
+    def to_read(self, n: int) -> bool:
+        """Whether "Repair all" reads the infrared of frame n first: it was not read for the cut of now. Not where marks of another cut would have to be put
+        aside for it: that is for the person to do, with Read. Local addition."""
+        if self.infrared_read(n) is not False:
+            return False
+        window = self.entry(n).get("window")
+        return window is None or not marked_in(self.entry(n)) or list(window) == self.geometry(n)["window"]
 
     def kept(self, n: int) -> dict:
         s = self.settings(n)
@@ -1908,12 +1916,17 @@ class Marks:
 
     def _failed(self, numbers: list, e: Exception) -> None:
         with contextlib.suppress(Exception):  # the disk is full, perhaps: what is raised says so
-            of = {str(n): self.patch_key(n, self.settings(n))[1] for n in numbers if self.marked(n)}
+            of = {str(n): self.to_do_key(n) for n in numbers if self.marked(n) or self.to_read(n)}
+            now = {n: self.geometry(int(n)) for n in of}
             with self.lock:
                 for n in of:
-                    self.data["frames"][n]["repair_failed"] = {"why": reason(e), "of": of[n]}
+                    self.data["frames"].setdefault(n, {**now[n], "marks": []})["repair_failed"] = {"why": reason(e), "of": of[n]}
                 if of:
                     self.save()
+
+    def to_do_key(self, n: int) -> str:
+        """What a failed repair of frame n was of: its marks as they are developed now, or the reading of its infrared, in this cut."""
+        return f"infrared {self.geometry(n)['window']}" if self.to_read(n) else self.patch_key(n, self.settings(n))[1]
 
     def _repair(self, n: int) -> None:
         """The Repair of the page: the frame as it is developed now with its patch laid in, as repaired-N.tif and
@@ -1989,11 +2002,11 @@ class Marks:
                 add("failed", {"frame": n, "why": reason(e)})
 
     def repair_all(self) -> None:
-        """The "Repair all" of the page: `repair` for every frame in its order, but those that are repaired as they are
-        marked now. Only what is marked is repaired: the infrared is never read here (the person's choice, 2026-12-22), so a
-        frame with nothing marked is passed over, and marks of another cut are not put aside. A frame that cannot be
-        repaired is noted and the next one is gone on to. `job["batch"]` says how far it is (BATCH; always a new dict: the
-        page reads it meanwhile). Local addition."""
+        """The "Repair all" of the page: every frame in its order, but those that are repaired as they are marked now. The infrared of one that nobody has
+        read is read first (`to_read`; the person's choice, 2026-12-26), which puts its marks in and switches Repair mould on when the roll uses it, then
+        `repair`. A frame with nothing marked then is passed over, and marks of another cut are not put aside. A frame that cannot be read or
+        repaired is noted and the next one is gone on to. What was read stays read, whatever comes after. `job["batch"]` says how far it is (BATCH;
+        always a new dict: the page reads it meanwhile). Local addition."""
         def say(**now):
             self.job["batch"] = {**self.job["batch"], **now}
 
@@ -2004,7 +2017,7 @@ class Marks:
         todo = []
         for n in range(1, self.count + 1):
             self.halt()
-            if self.is_current(n):
+            if self.is_current(n) and not self.to_read(n):
                 add("already", n)
             else:
                 todo.append(n)
@@ -2026,6 +2039,19 @@ class Marks:
                 if n > marks.count:
                     raise NotRepaired("the film was cut anew meanwhile: this frame is no more")
                 marks.fit(n)
+                if marks.to_read(n):
+                    self.step("infrared")
+                    try:
+                        marks.infrared_once(n, asked=True)
+                    except Exception as e:
+                        marks._failed([n], e)
+                        raise
+                    add("read", n)
+                    self.halt()
+                    self.step("developing")
+                if marks.is_current(n):  # by hand before, and the infrared shows nothing more
+                    add("already", n)
+                    continue
                 if not marks.marked(n):
                     add("unmarked", n)
                     continue

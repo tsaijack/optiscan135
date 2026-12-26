@@ -135,18 +135,53 @@ class Reading(Bed):
 
 
 class RepairAll(Bed):
-    def test_it_reads_nothing_and_repairs_only_what_is_marked(self):
+    """One button repairs: it reads the infrared first where nobody has."""
+
+    def left(self):
+        return self.marks.left_to_repair(self.marks.repair_states())
+
+    def test_it_reads_what_is_not_read_and_repairs_all_that_is_marked_then(self):
         m = self.marks
         m.infrared_once(2)
         m.put(3, {"marks": [HAND], "read": False})
-        m.put(4, {"marks": [HAND], "read": False})
         m.repair(3)  # by hand only
+        m.infrared_once(6)
+        m.put(6, {"marks": [], "read": True})  # rubbed out
+        self.assertEqual(self.left(), [1, 2, 3, 4, 5])
         self.looked.clear()
         m.start_all()
         batch = self.ended()["batch"]
-        self.assertEqual((batch["read"], batch["repaired"], batch["already"], batch["unmarked"], self.looked), ([], [2, 4], [3], [1, 5, 6], []))
-        self.assertEqual((m.entry(3)["marks"], m.entry(4)["marks"]), ([HAND], [HAND]))
-        self.assertEqual(self.read(), [False, True, False, False, False, False])
+        self.assertEqual((batch["of"], batch["read"], batch["repaired"], batch["already"], batch["unmarked"], self.looked), (6, [1, 3, 4, 5], [1, 2, 3, 4, 5], [], [6], [1, 3, 4, 5]))
+        self.assertEqual((m.entry(3)["marks"], m.entry(4)["marks"], m.entry(6)["marks"]), ([HAND, FOUND], [FOUND], []))
+        self.assertEqual((self.read(), self.left()), ([True] * 6, []))
+        m.start_all()
+        self.assertEqual((self.ended()["batch"]["already"], self.looked), ([1, 2, 3, 4, 5], [1, 3, 4, 5]))
+
+    def test_what_was_read_stays_read_when_it_is_stopped(self):
+        self.while_looking = lambda n: self.ask("POST", "stop") if n == 3 else None
+        self.marks.start_all()
+        job = self.ended()
+        self.assertEqual((job["stopped"], job["batch"]["read"], job["batch"]["repaired"]), (True, [1, 2, 3], [1, 2]))
+        self.assertEqual((self.read(), self.left()), ([True] * 3 + [False] * 3, [3, 4, 5, 6]))
+        self.while_looking = lambda n: None
+        self.marks.start_all()
+        self.assertEqual((self.ended()["batch"]["repaired"], self.left()), ([3, 4, 5, 6], []))
+
+    def test_a_frame_whose_infrared_cannot_be_read_stops_no_other_and_the_reason_stays(self):
+        def broken(n):
+            if n == 2:
+                raise OSError(13, "Permission denied", "C:\\Users\\some one\\scans\\20260101-101010\\infrared.raw")
+        self.while_looking = broken
+        with mock.patch("traceback.print_exc"):
+            self.marks.start_all()
+            batch = self.ended()["batch"]
+        why = "Permission denied: infrared.raw"
+        self.assertEqual((batch["repaired"], batch["failed"], self.left()), ([1, 3, 4, 5, 6], [{"frame": 2, "why": why}], [2]))
+        self.assertEqual(json.loads(self.marks.file.read_text())["frames"]["2"]["repair_failed"]["why"], why)
+        self.while_looking = lambda n: None
+        self.marks.start_all()
+        self.ended()
+        self.assertEqual((self.left(), "repair_failed" in self.marks.entry(2)), ([], False))
 
     def test_hand_marks_of_a_frame_that_was_cut_anew_are_not_put_aside_by_it(self):
         m = self.marks
@@ -156,7 +191,7 @@ class RepairAll(Bed):
         with mock.patch.object(dust.Marks, "geometry", lambda m, n, s=None: {**now(n, s), "window": [v + 40 for v in now(n, s)["window"]]}):
             m.start_all()
             batch = self.ended()["batch"]
-        self.assertEqual(([f["frame"] for f in batch["failed"]], self.looked), ([2], []))
+        self.assertEqual(([f["frame"] for f in batch["failed"]], self.looked), ([2], [1, 3, 4, 5, 6]))
         self.assertIn("cut anew", batch["failed"][0]["why"])
         self.assertEqual(json.dumps(m.entry(2)), was)
 

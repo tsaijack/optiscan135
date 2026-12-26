@@ -223,14 +223,15 @@ def _repair(m: Look) -> list:
         unread = m.infrared_read(n) is False
         if m.cut_since(n):
             return "cut"
+        failed = m.entry(n).get("repair_failed")
+        if isinstance(failed, dict) and (unread or m.marked(n) and not m.is_current(n)) and failed.get("of") == m.to_do_key(n):
+            return f"failed: {failed.get('why') or 'no reason was given'}"
         if not m.marked(n):
             return "unread" if unread else "clean"
         if m.is_current(n):
             return BY_HAND if unread and not mouldwork.on(m, n) else YES
-        s, done, failed = m.settings(n), m.entry(n).get("repaired"), m.entry(n).get("repair_failed")
+        s, done = m.settings(n), m.entry(n).get("repaired")
         frame, of = m.scan.frame_key(n, s), m.patch_key(n, s)[1]
-        if isinstance(failed, dict) and failed.get("of") == of:
-            return f"failed: {failed.get('why') or 'no reason was given'}"
         if not isinstance(done, dict):
             return "yet"
         if done.get("frame") != frame:
