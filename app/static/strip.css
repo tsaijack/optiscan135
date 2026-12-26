@@ -80,6 +80,7 @@ body.roll-works :is(#stop-row, #ir-stop-row) { display: none; }
 .roll-state i, .fcard[data-mould]::after, .mates .mate[data-mould]::after { padding: 0 4px; border-radius: 3px; background: #35b7ff; color: #04202f; font-size: 10px; font-style: normal; font-weight: 700; line-height: 13px; }
 .roll-state i { display: inline-block; margin-left: 6px; }
 .fcard[data-mould]::after, .mates .mate[data-mould]::after { content: "M"; position: absolute; right: 3px; bottom: 20px; }
+#app.tab-export .roll-state { margin-top: 6px; }
 #develop-roll { margin: -4px 0 8px 14px; }
 #develop-roll button { padding: 1px 7px; font-size: 11px; }
 .states-old .roll-state { opacity: .5; transition: opacity .2s .4s; }

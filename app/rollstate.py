@@ -4,8 +4,8 @@ differently; the page (static/rollstate.js) shows the words as they come. Local 
 
 It is worked out from the files of the strips, each time it is asked: nothing remembers that a button was pressed. So it is right after the page
 is loaded anew, after the program was started again and when a strip joins. Nothing is written and no strip is opened for it: one that is open is
-asked, of any other the files are read (`at_rest`). What takes long, the keys of the repairs, is kept until a file it hangs on is another
-(`_kept`). The judgement is not made here: it is dust.Marks.repair_state, as for Repair all."""
+asked, of any other the files are read (`at_rest`). What takes long, the keys of the repairs and of the exports, is kept until a file it hangs on is another
+(`_kept`). The judgements are not made here: Repair all's is dust.Marks.repair_state, that of Archive roll rollfolder.judged."""
 
 from __future__ import annotations
 
@@ -45,9 +45,10 @@ WHY = {
               "none": "no infrared picture", "bw": FILM["bw"], "positive": FILM["positive"], "cannot": "not on this computer"},
     "repair": {"failed": "failed", "changed": "colours or cut changed since", "mould": "Repair mould changed since", "marks": "marks changed since", "cut": "its marks are of another cut", "unread": "infrared not read yet", "yet": "not yet",
                BY_HAND: "only what you marked: infrared not read yet", "clean": "nothing marked"},
+    "export": {"dng": "only the DNG, no picture", "changed": "changed since", "yet": "not yet"},
 }
-SAYS = {"natural": "Natural:", "classic": "Classic:", "colours": "Roll colours:", "mould": "On for", "repair": "Repaired:"}
-PARTS = {"develop": ("natural", "classic"), **{k: (k,) for k in ("colours", "mould", "repair")}}
+SAYS = {"natural": "Natural:", "classic": "Classic:", "colours": "Roll colours:", "mould": "On for", "repair": "Repaired:", "export": "Exported:"}
+PARTS = {"develop": ("natural", "classic"), **{k: (k,) for k in ("colours", "mould", "repair", "export")}}
 MANY = {"own": "corrected by you, keep their own start colours", "cut": "their marks are of another cut"}
 _kept: dict = {}  # (folder, part) -> (what it was worked out from, the words of its frames)
 _working = threading.Lock()  # two pages that ask for the same: it is worked out once
@@ -59,7 +60,7 @@ class Waits(Exception):
 
 # ---- a strip that is not open ----
 def at_rest(folder: Path) -> openscan.Scan:
-    """The strip as its files say, with all that its keys hang on (Scan.frame_key) and none of its pictures. `Scan._cached` would read
+    """The strip as its files say, with all that its keys hang on (Scan.frame_key, rollfolder.key) and none of its pictures. `Scan._cached` would read
     these too, 22 MB a frame, and measure and write what is missing; here that is `Waits`."""
     if "set" in rollstart.read(folder):  # cut off in the middle of a change: to be mended by an opening
         raise Waits
@@ -205,6 +206,15 @@ def _repair(m: Look) -> list:
     return [word(n) for n in range(1, m.count + 1)]
 
 
+def _export(m: Look, files: list) -> list:
+    def word(n):
+        now = rollfolder.judged(m.scan, n, files, m)
+        if now["state"] == "exported":
+            return YES
+        return "dng" if any(f["format"] == "dng" and f["key"] == now["key"] for f in files) else "changed" if now["state"] == "changed" else "yet"
+    return [word(n) for n in range(1, m.count + 1)]
+
+
 # ---- kept while no file of it changed ----
 FILES = ("pass.raw", "infrared.raw", "scan.json", "cut.json", "edit.json", "film-line.json", "roll-start.json")
 MADE = re.compile(r"marks\.json|(patch|mould)-\d+\.npz|repaired-\d+\.jpg")
@@ -232,12 +242,13 @@ def scan_prefs() -> Path:
 
 
 def _of_marks(folder: Path, scan, part: str) -> list:
-    """The words of `part` that hang on the marks of the strip: "mould" or "repair"."""
+    """The words of `part` that hang on the marks of the strip: "mould", "repair" or "export"."""
+    files = rollfolder.there(folder) if part == "export" else None
     with _working:
-        stamp = _stamp(folder, scan)  # before anything is read: a change meanwhile gives another
+        stamp = (_stamp(folder, scan), None if files is None else [(f["path"], f["key"]) for f in files])  # before anything is read: a change meanwhile gives another
         if _kept.get((folder, part), (None,))[0] != stamp:
             m = Look(scan if scan is not None else at_rest(folder))
-            got = _mould(m) if part == "mould" else _repair(m)
+            got = _mould(m) if part == "mould" else _repair(m) if part == "repair" else _export(m, files)
             _kept[folder, part] = (stamp, got)
         return _kept[folder, part][1]
 
@@ -336,7 +347,7 @@ def about(scans: Path, roll: dict, desk, parts: list) -> dict:
 
 
 def route(handler, method: str, query: dict, scans: Path) -> None:
-    """GET /api/rolls/state?strip=&of=develop,colours,mould,repair: `about` for the roll the strip is in, {"id": null} when it is in none."""
+    """GET /api/rolls/state?strip=&of=develop,colours,mould,repair,export: `about` for the roll the strip is in, {"id": null} when it is in none."""
     parts = [p for p in query.get("of", "").split(",") if p]
     if method != "GET" or not parts or not all(p in PARTS for p in parts):
         raise No("Which lines?", 400)

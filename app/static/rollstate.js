@@ -1,6 +1,6 @@
 // With a roll chosen, every control that acts on all of it has a line that says on how many of its frames it holds, and which of them it does not
 // hold for and why. It is there all the time, not only after the press. The words are the program's, worked out from the files (app/rollstate.py):
-// so they are right after the page is loaded anew and when a strip joins. This only puts them beside their controls, in Edit and, in
+// so they are right after the page is loaded anew and when a strip joins. This only puts them beside their controls, in Edit and Export and, in
 // the page of its own, in Dust, where the frames Repair mould is used for have a blue M besides. It asks for what the window shown needs, when
 // something of it may have changed. Without a roll nothing of this is on the page. Local addition (Film-scanner, 2026-12-26), not upstream: docs/roll-state.md.
 const $ = (id) => document.getElementById(id), make = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
@@ -16,8 +16,8 @@ const beside = (what, after, control = after) => {
   return { line, control };
 };
 const LINES = inDust ? { mould: beside("mould", $("mould-all-row"), $("mould-on")), repair: beside("repair", $("repair-all").parentNode) }
-  : { develop: beside("develop", $("develop-line")), colours: beside("colours", $("film-line")) };
-const WINDOWS = { edit: ["develop", "colours"] };
+  : { develop: beside("develop", $("develop-line")), colours: beside("colours", $("film-line")), export: beside("export", $("ex-go").parentNode.previousElementSibling, $("ex-go")) };
+const WINDOWS = { edit: ["develop", "colours"], export: ["export"] };
 const wanted = () => (inDust ? (innerWidth ? ["mould", "repair"] : []) : WINDOWS[Object.keys(WINDOWS).find((w) => $("app").classList.contains(`tab-${w}`))] || []);
 const shown = () => window.debug?.state, strip = () => (inDust ? optiscanStrip.id : window.optiscanShows?.());
 
@@ -68,6 +68,7 @@ if (inDust) {
 } else {
   window.addEventListener("optiscan:frame", (e) => { paint(); ask(e.detail?.saved ? SOON : 0); });
   window.addEventListener("optiscan:opened", () => ask());
+  window.addEventListener("optiscan:exported", () => ask(0));
   new MutationObserver(() => ask(0)).observe($("app"), { attributes: true, attributeFilter: ["class"] });
   new MutationObserver(paint).observe($("develop-line"), { attributes: true, attributeFilter: ["hidden"] });  // slides and black and white have neither develop
 }

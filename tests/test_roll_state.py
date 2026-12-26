@@ -46,12 +46,12 @@ class Words(unittest.TestCase):
     def test_all_some_and_none(self):
         self.assertEqual(self.line("repair", [YES] * 3, [YES] * 3), ["all", "Repaired: all 6 frames"])
         self.assertEqual(self.line("repair", [YES, "yet", YES], [YES] * 3), ["some", "Repaired: 5 of 6 frames", "Frame 2: not yet"])
-        self.assertEqual(self.line("repair", ["yet"] * 3, ["yet"] * 3), ["none", "Repaired: 0 of 6 frames"])  # the first line says it all
+        self.assertEqual(self.line("export", ["yet"] * 3, ["yet"] * 3), ["none", "Exported: 0 of 6 frames"])  # the first line says it all
         self.assertEqual(self.line("mould", ["new"] * 3, ["unread"] * 3), ["none", "Off for all 6 frames"])
 
     def test_whole_strips_and_single_frames(self):
-        self.assertEqual(self.line("repair", ["changed"] * 2, ["changed"] * 2, [YES, "changed", "yet"], ["yet"] * 2)[2:],
-                         ["Strips 1, 2 and frame 6: colours or cut changed since", "Strip 4 and frame 7: not yet"])
+        self.assertEqual(self.line("export", ["changed"] * 2, ["changed"] * 2, [YES, "changed", "yet"], ["yet"] * 2)[2:],
+                         ["Strips 1, 2 and frame 6: changed since", "Strip 4 and frame 7: not yet"])
         self.assertEqual(self.line("natural", ["classic"] * 2, ["classic"] * 2)[1:], ["Natural: 0 of 4 frames", "All frames: Classic"])
         self.assertEqual(self.line("repair", ["yet", "yet", YES])[2:], ["Frames 1, 2: not yet"])  # of a roll with one strip never "strip 1"
 
@@ -239,8 +239,32 @@ class Repair(Roll):
         self.assertEqual(words, [rollstate.BY_HAND, "yet", "clean", "unread", "unread", "unread"])
 
 
+class Export(Roll):
+    def test_the_judgement_is_that_of_archive_roll(self):
+        self.assertEqual(self.state("export")["export"], ["none", "Exported: 0 of 12 frames"])
+        self.export(A, [1, 2, 3])
+        self.export(B, [1], [{"format": "dng"}])
+        self.set(A, 2, brightness=0.25)
+        self.assertEqual(self.state("export")["export"], ["some", "Exported: 2 of 12 frames", "Frame 7: only the DNG, no picture", "Frame 2: changed since", "Frames 4-6, 8-12: not yet"])
+        archive = self.states()  # what the window of Archive roll says of each frame
+        of = {}
+        for name in (A, B):
+            words = rollstate._of_marks(self.scans.resolve() / name, self.held(name), "export")
+            of |= {(name, n): "exported" if w == YES else "changed" if w == "changed" else "none" for n, w in enumerate(words, 1)}
+        self.assertEqual({k: v for k, v in archive.items() if k != (B, 1)}, {k: v for k, v in of.items() if k != (B, 1)})
+        self.set(A, 2, brightness=0)
+        self.assertEqual(self.state("export")["export"][1], "Exported: 3 of 12 frames")
+        (self.folder / "jpeg" / f"{A}-frame-1.jpg").unlink()
+        self.assertEqual(self.state("export")["export"][1], "Exported: 2 of 12 frames")
+
+    def test_dust_marked_or_repaired_since(self):
+        self.export(A, [1, 2])
+        self.mark(A, 1)
+        self.assertEqual(self.state("export")["export"][2], "Frame 1: changed since")
+
+
 class Whole(Roll):
-    PARTS = "develop,colours,mould,repair"
+    PARTS = "develop,colours,mould,repair,export"
 
     def test_looking_writes_nothing_and_opens_nothing(self):
         self.set(A, 1, brightness=4)
@@ -390,6 +414,11 @@ class Page(unittest.TestCase):
             await wait(40); for (let i = 0; i < 12; i++) { dispatchEvent(new CustomEvent("optiscan:frame", { detail: { saved: true } })); await wait(30); } said.push(asked.length); await wait(300); said.push(asked.length);""")
         self.assertEqual(said, [1, 2])
 
+    def test_the_export_window_asks_for_its_own_line(self):
+        said = self.run_page(self.EDIT + 'document.getElementById("app").className = "tab-export"; answer = { lines: { export: line("Exported: all 4 frames") } };', """
+            await wait(40); dispatchEvent(new Event("optiscan:exported")); await wait(40); said.push([...asked], lines());""")
+        self.assertEqual(said, [["/api/rolls/state?strip=s1&of=export"] * 2, {"state-export": ["roll-state all", "Exported: all 4 frames"]}])
+
     def test_dust_the_sign_on_the_pictures_of_every_strip(self):
         said = self.run_page(self.DUST + """const card = (strip, own) => Object.assign(new El("div"), { dataset: strip ? { strip, own } : {} });
             document.getElementById("cards").kids = [card(), card()]; mates.push(card("s2", "1"), card("s2", "2"));
@@ -422,6 +451,7 @@ class Files(unittest.TestCase):
         self.assertIn('src="rollstate.js"', self.text("dust.html"))
         self.assertIn("rollstate.js", self.text("index.html"))
         self.assertIn("optiscanRollState?.ask()", self.text("rollwork.js"))
+        self.assertIn('"optiscan:exported"', self.text("export.js"))
 
     def test_the_button_for_the_whole_roll_counts_only_strips_it_turns(self):
         self.assertIn("filter((o) => o.turns && o.develop !== here.develop)", self.text("rollstart.js"))
