@@ -10,7 +10,7 @@ these controls has one line below it for as long as a roll is shown: a dot, on h
 | Edit, below `Develop` | `Natural: all 36 frames` / `Classic: 30 of 36 frames`, of the develop the frame shown has |
 | Edit, below `Start colours` | `Roll colours: 34 of 36 frames`; not there while the roll has no start |
 | Edit, below the copy buttons | `Same corrections as this frame: 36 of 36` |
-| Dust, below `Repair mould` | `On for 30 of 36 frames`, and a blue `M` on the pictures of those frames, of every strip |
+| Dust, below `Repair mould` | `On for 30 of 36 frames`, or `On for the whole roll` while some are not read yet (`docs/roll-remembers.md`), and a blue `M` on the pictures of those frames, of every strip |
 | Dust, below `Repair all` | `Repaired: 34 of 36 frames` |
 | Export, above `Export` | `Exported: 34 of 36 frames` |
 
