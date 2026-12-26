@@ -55,7 +55,8 @@ is what `develop` looks at.
   is put by for Classic and leaves the filters in use alone.
 - Nothing is written for a strip nobody has turned: Classic without `roll-start.json` is the same to the byte, and so are the names of what is kept (`frame_key`, `Scan.read_by`).
 - `Auto neutral` (0 to 100, 50) is a setting of the frame like the others, for Natural only.
-- **What a new scan starts with is one constant, `rollstart.NEW_DEVELOP`** (Classic). With Natural there, `scan.json` of a new scan says so (`newscan.py`); older scans stay.
+- **What a new scan starts with is one constant, `rollstart.NEW_DEVELOP`** (Natural since 2026-12-26). `scan.json` of a new scan says so (`newscan.py`), whatever film it is; only a colour
+  negative is developed with it (`first`). A scan without that line is Classic: all those from before stay as they are.
 - Slides and black and white film take neither: the row is not shown, and what was chosen is kept for when the film is colour again.
 - The page gets the density of Natural as 16 bit over `natural.SENT` with the place of the frame in it (`Scan.packed`, header `X-Span`); `gl.js` does the rest, checked by `/?check`.
 - The plots show the three greys the line was drawn through (a hollow one had hardly any grey and was not counted), the line of the film without them (dashed), and a `!` on frames that stand apart from the others.
