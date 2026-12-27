@@ -47,7 +47,7 @@ def about(strip: str, scan=None) -> dict:
 
 
 def route(handler, query: dict):
-    """GET /api/frames?strips=a,b,c (the names percent-encoded): the strips in that order, `about` each; "new" with one nobody has looked at yet (rolls.unseen)."""""
+    """GET /api/frames?strips=a,b,c (the names percent-encoded): the strips in that order, `about` each; "new" with one nobody has looked at yet (rolls.unseen)."""
     names = [n for n in handler.path.partition("strips=")[2].partition("&")[0].split(",") if n]
     from urllib.parse import unquote
     import rolls  # app/rolls.py

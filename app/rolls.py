@@ -405,7 +405,7 @@ def _changed(scans: Path, what: str, body: dict) -> dict:
 def route(handler, method: str, parts: list, query: dict, scans: Path, entries) -> None:
     """GET /api/rolls: the rolls and the strips; "open" is the strip that the page which asks shows (`handler.scan`: of several that
     are open the one it names). GET frame.jpg?name=&n=&size=: a frame of a strip, 404 where its cache
-    has none (the strip whole, small: /api/strips/picture.jpg). POST new, change, move, order, undo: the rolls after it. POST looked {"strip"}."""""
+    has none (the strip whole, small: /api/strips/picture.jpg). POST new, change, move, order, undo: the rolls after it. POST looked {"strip"}."""
     scans = scans.resolve()
     if parts[:1] == ["work"]:  # the dust of a whole roll
         return rollwork.route(handler, method, parts[1:])
