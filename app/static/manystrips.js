@@ -95,7 +95,12 @@ function draw() {
     };
     list.strips.forEach((s, k) => {
       const later = k > at, to = later ? after : before;
-      if (list.strips.length > 1) to.push(plain("strip-edge", inDust ? `Strip ${k + 1}` : k + 1, later, `Strip ${k + 1} of ${name || "the roll"}: ${s.label}`));
+      if (list.strips.length > 1) {
+        const edge = plain("strip-edge", inDust ? `Strip ${k + 1}` : k + 1, later, `Strip ${k + 1} of ${name || "the roll"}: ${s.label}`);
+        edge.dataset.strip = s.id;
+        if (!inDust && s.new && !s.missing && !looked.has(s.id)) edge.append(Object.assign(document.createElement("b"), { textContent: " new", title: "No frame of this strip has been looked at yet" }));
+        to.push(edge);  // in Dust its word is what is left to repair (rollwork.js)
+      }
       if (k === at) return;  // the page has these frames itself
       if (s.missing) to.push(plain("mate-gone", `Strip ${s.label} is missing`, later));
       list.row.forEach((p, i) => { if (p.strip === s.id) to.push(mate(p, i, later)); });
@@ -118,6 +123,26 @@ function number() {
     const text = n && !(scan && card.classList.contains("win")) ? n : old;
     if (span.textContent !== text) span.textContent = text;
   }
+}
+
+// ---------- "new" on a strip nobody has looked at yet ----------
+// The program keeps which ones are (app/rolls.py unseen). Looked at: a frame of it is shown large, in Edit, Cut, Dust or on the Rolls page. Not in Scan, where
+// a scan just made comes by itself while the person may be at another strip.
+const looked = new Map();  // strip -> whether the program knows it
+function unmark() { for (const e of document.querySelectorAll(".strip-edge")) if (looked.has(e.dataset.strip)) e.querySelector("b")?.remove(); }
+async function look() {
+  const id = window.optiscanShows?.(), on = (c) => $("app").classList.contains(c);
+  if (!id || looked.get(id) || on("tab-scan") || on("tab-export") || (on("tab-rolls") && !on("rolls-frame"))) return;
+  looked.set(id, true);
+  unmark();
+  const r = await fetch("/api/rolls/looked", { method: "POST", body: JSON.stringify({ strip: id }) }).catch(() => null);
+  if (r?.ok) windows.postMessage(id); else looked.set(id, false);  // told again with the next frame
+}
+const windows = inDust ? null : new BroadcastChannel("optiscan-looked");  // the other windows of the editor
+if (!inDust) {
+  windows.onmessage = (e) => { looked.set(e.data, true); unmark(); };
+  window.addEventListener("optiscan:frame", look);
+  new MutationObserver(look).observe($("app"), { attributes: true, attributeFilter: ["class"] });
 }
 
 // ---------- another strip in the place of this one ----------
