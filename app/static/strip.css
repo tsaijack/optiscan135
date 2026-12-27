@@ -15,6 +15,12 @@
 /* Where a strip begins in the row, with its number in the roll */
 .strip-edge { flex: none; align-self: center; height: 88px; padding-left: 4px; border-left: 1px solid var(--dim); font-size: 11px; line-height: 14px; color: var(--text); cursor: default; }
 .mates .strip-edge { grid-column: 1 / -1; height: auto; padding: 2px 0 0; border-left: 0; border-top: 1px solid var(--dim); }
+/* Its word: what is next there in this window. In Edit it stands upright below the number, in the gap before the first frame, so that nothing moves when it goes. */
+.strip-edge b { font-weight: 600; color: var(--accent); white-space: pre; }
+.strip-edge b[role=img] { color: #4cd964; }
+#filmstrip .strip-edge { position: relative; }
+#filmstrip .strip-edge b { position: absolute; left: 4px; top: 18px; writing-mode: vertical-rl; white-space: nowrap; }
+#app:not(.tab-edit) #filmstrip .strip-edge b { display: none; }
 /* Cut: the frames of the strip that is cut lie on a lighter ground */
 #app.tab-cut #filmstrip.of-roll .card { box-shadow: -4px 0 0 4px var(--track), 4px 0 0 4px var(--track); }
 .mates { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }

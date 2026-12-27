@@ -70,6 +70,20 @@ function buttons() {
     if (what === "read") el("ir-read-all-row").hidden = known && !Object.keys(now).some((s) => Object.values(told(s).infrared_read).some((v) => v !== null));  // no infrared picture in any of them
     else b.classList.toggle("primary", !!n && !busy);
   }
+  labels();
+}
+/** The word on the label of each strip in the grid (manystrips.js): its part of the number on the button. No tick where a frame was not read, or where nobody
+    could look for dust and nothing is repaired; no word while it is not known. */
+function labels() {
+  const repair = left("repair"), read = left("read");
+  for (const edge of document.querySelectorAll(".strip-edge")) {
+    const s = edge.dataset.strip, n = repair[s]?.length, now = told(s);
+    const done = n === 0 && !read[s].length && (Object.values(now.states).includes("current") || Object.values(now.infrared_read).includes(true));
+    const text = n ? ` \u00b7 ${n} to repair` : done ? " \u00b7 \u2713" : "", old = edge.querySelector("b");
+    if ((old?.textContent || "") === text) continue;
+    old?.remove();
+    if (text) edge.append(Object.assign(document.createElement("b"), { textContent: text, title: n ? "" : "Nothing is left to repair", ...(done ? { role: "img", ariaLabel: "nothing left to repair" } : {}) }));
+  }
 }
 function say(b, text, title) { if (b.textContent !== text) b.textContent = text; if (b.title !== title) b.title = title; }
 for (const [what, b] of Object.entries(own)) b.addEventListener("click", (e) => {  // before the page's own answer to it

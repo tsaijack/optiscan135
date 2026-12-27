@@ -185,6 +185,37 @@ def forget(scans: Path, name: str) -> None:
         print(f"{name} is still named by its roll: {e}", file=sys.stderr, flush=True)
 
 
+# ---- the strips nobody has looked at yet ----
+UNSEEN = "new-strips.json"  # in the scans folder: {"strips": [names]}. Of no scan and of no roll: an archive of either stays right when one is looked at
+_looking = threading.Lock()
+
+
+def unseen(scans: Path, read=jsonfile.read) -> list:
+    """The scans made since there is such a file, of which no window has shown a frame. One that is older is not in it."""
+    said = read(scans / UNSEEN).get("strips")
+    return [n for n in said if scanner.plain_name(n)] if isinstance(said, list) else []
+
+
+def _made(scans: Path, name: str) -> None:
+    """The scan `name` was just made. Never an error: it is only a word on its label."""
+    try:
+        with _looking:
+            there = [n for n in unseen(scans, jsonfile.look) if n != name and (scans / n).is_dir()]
+            jsonfile.change(scans / UNSEEN, strips=[*there, name])
+    except OSError as e:
+        print(f"{name} is not marked as new: {e}", file=sys.stderr, flush=True)
+
+
+def looked(scans: Path, name) -> None:
+    """A frame of the scan `name` was shown. Nothing is written for one that is not new."""
+    if scanner.away(scans):
+        raise No(scanner.GONE, 503)
+    with _looking:
+        new = unseen(scans, jsonfile.look)
+        if name in new:
+            jsonfile.change(scans / UNSEEN, strips=[n for n in new if n != name])
+
+
 # ---- a finished scan joins its roll ----
 def join(scans: Path, name: str) -> str | None:
     """The scan `name` into the roll chosen on the Scan page (editor.json "rolls": {"into": id}): the id of its roll, None when it
@@ -193,6 +224,7 @@ def join(scans: Path, name: str) -> str | None:
     about, made = jsonfile.read(scans / name / "scan.json"), jsonfile.read(scans / name / "pass.json")
     if not (scans / name / "pass.raw").is_file() or (made.get("dpi") or about.get("dpi")) == scanner.meter.PRESCAN_DPI:
         return None
+    _made(scans, name)
     with _changing:
         rolls = listed(scans)
         dpi_of = lambda n: jsonfile.read(scans / n / "pass.json").get("dpi") or jsonfile.read(scans / n / "scan.json").get("dpi")  # noqa: E731
@@ -373,7 +405,7 @@ def _changed(scans: Path, what: str, body: dict) -> dict:
 def route(handler, method: str, parts: list, query: dict, scans: Path, entries) -> None:
     """GET /api/rolls: the rolls and the strips; "open" is the strip that the page which asks shows (`handler.scan`: of several that
     are open the one it names). GET frame.jpg?name=&n=&size=: a frame of a strip, 404 where its cache
-    has none (the strip whole, small: /api/strips/picture.jpg). POST new, change, move, order, undo: the rolls after it."""
+    has none (the strip whole, small: /api/strips/picture.jpg). POST new, change, move, order, undo: the rolls after it. POST looked {"strip"}."""""
     scans = scans.resolve()
     if parts[:1] == ["work"]:  # the dust of a whole roll
         return rollwork.route(handler, method, parts[1:])
@@ -396,6 +428,9 @@ def route(handler, method: str, parts: list, query: dict, scans: Path, entries) 
             return handler.json(everything(scans, entries(), handler.scan.dir.name if handler.scan is not None and handler.scan.dir.parent == scans else None))
         if method == "POST" and len(parts) == 1 and parts[0] in ("new", "change", "move", "order", "undo"):
             return handler.json(_changed(scans, parts[0], handler.body()))
+        if method == "POST" and parts == ["looked"]:
+            looked(scans, handler.body().get("strip"))
+            return handler.json({})
         if method == "GET" and parts == ["frame.jpg"]:
             folder = clearing.folder_of(scans, query.get("name"))
             n, size = query.get("n", ""), query.get("size", str(sheets.SIZE))
