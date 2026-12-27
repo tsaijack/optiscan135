@@ -51,6 +51,7 @@ class FramesJob:
     kept_rows: dict = field(default_factory=dict)  # its rows for the live picture, {lines between rows: [rows]}
     ahead: object = None  # app/ahead.py: makes the frames while the next ones are scanned
     notes: list = field(default_factory=list)  # what the person should know of this scan, a sentence each
+    film: str = "colour"  # what was chosen when it began (app/filmkind.py; local addition)
     swings: bool = False  # a 135i: its holder swings where it turns round (optiscan/picture/drift.py)
 
     def __post_init__(self) -> None:
