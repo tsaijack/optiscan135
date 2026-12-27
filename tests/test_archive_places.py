@@ -352,6 +352,21 @@ class Faults(Folders):
         self.put(f"{S}/edit.json", "{}")
         (self.scans / T / "cut.json").unlink(missing_ok=True)
 
+    def test_a_longer_file_takes_its_place_while_it_is_read(self):
+        """As the editor saves its settings: the file that is open ends before the one that has the name now. That is a change, and no sick disk."""
+        real, done, path = rollfolder.pieces, [], self.scans / S / "edit.json"
+
+        def pieces(p):
+            for piece in real(p):
+                if Path(p) == path and not done:
+                    done.append(1)
+                    scankeep.atomic.write(path, json.dumps({"frames": {"1": {"brightness": 0.5, "contrast": 0.25}}}))
+                yield piece
+        with mock.patch.object(rollfolder, "pieces", pieces):
+            folder = self.copy()[1]
+        self.assertEqual(done, [1])
+        self.right(folder)
+
     def test_changed_again_and_again(self):
         with self.assertRaisesRegex(No, "being changed meanwhile"):
             self.copy(lambda size: (self.scans / S / "edit.json").write_bytes(os.urandom(9)))

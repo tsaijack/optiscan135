@@ -263,7 +263,12 @@ class Copy:
     def _source(self, path: Path) -> str:
         at = stamp(path)
         if self.known.get(path, (None,))[0] != at:
-            self.known[path] = at, rollfolder.digest(path)
+            try:
+                self.known[path] = at, rollfolder.digest(path)
+            except OSError:
+                if stamp(path) != at:  # another file took its place while it was read
+                    raise Changed() from None
+                raise
         if stamp(path) != at:
             raise Changed()
         return self.known[path][1]
