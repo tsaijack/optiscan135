@@ -451,6 +451,48 @@ class Back(Folders):
         self.assertEqual(self.copy()[1], folder)
         self.assertEqual(everything(folder), had)
 
+    def test_a_list_that_cannot_be_read_now_is_not_passed_over(self):
+        """The one before it is of an earlier time: the roll would come back as it was then, or that one would be taken for the newest."""
+        self.archived()
+        first = scankeep.listed(self.top)[0][1]
+        self.put(f"{S}/edit.json", '{"frames": {"1": {"brightness": 0.75}}}')
+        self.archived()
+        last = scankeep.listed(self.top)[0][0]
+        self.assertEqual(last.name, "archive-v2.json")
+        had = self.away()
+        with before.out_of_reach(last):
+            self.assertRaises(OSError, self.back)
+            self.assertRaises(OSError, scankeep.note, self.top, {k: v for k, v in first.items() if k != "made"}, "2026-12-28 05:00")
+            self.assertEqual(scankeep.found(self.top.parent, self.scans), [])
+        self.assertEqual((list(self.scans.iterdir()), len(scankeep.listed(self.top))), ([], 2))
+        self.back()
+        self.assertEqual((self.scans / S / "edit.json").read_bytes(), had[f"{S}/edit.json"][0])
+
+    def test_a_roll_that_cannot_be_read_now(self):
+        """It may have a strip in it, or be this very roll: nothing is taken out of it, and no second one is made."""
+        self.archived()
+        shutil.rmtree(self.scans / T)
+        other = rolls.new(self.scans, "Best of", [S])
+        for roll in (other, self.roll):
+            had = everything(self.scans)
+            with before.out_of_reach(self.scans / "rolls" / f"{roll}.json"):
+                self.assertRaises(OSError, self.back)
+            self.assertEqual(everything(self.scans), had)
+            if roll == other:
+                rolls.undo(self.scans, other)
+                rolls.move(self.scans, [S], self.roll)
+        self.back()
+        self.assertEqual([(r["id"], r["strips"]) for r in rolls.listed(self.scans)], [(self.roll, [S, T])])
+
+    def test_the_file_of_the_roll_cannot_be_read_when_its_strips_are_gone(self):
+        path = self.scans / "rolls" / f"{self.roll}.json"
+        made = {"roll": self.roll, "folders": self.folders, "with": [], "record": finish.Finish._said(rolls.listed(self.scans)[0])}
+        with before.out_of_reach(path):
+            self.assertIn("cannot be read", finish.Finish()._undone(self.scans, made))
+        self.assertTrue(path.exists())
+        self.assertIsNone(finish.Finish()._undone(self.scans, made))
+        self.assertFalse(path.exists())
+
     def test_a_damaged_archive(self):
         folder = self.archived()
         self.away()
@@ -751,6 +793,14 @@ class Two(before.Roll):
         self.assertEqual((self.trashed, g["previews"], g["stayed"]), ([A, B], [], [[P, "the scanner may still scan from it"]]))
         self.assertTrue((self.scans / P / "pass.raw").exists())
 
+    def test_a_preview_when_a_roll_cannot_be_read(self):
+        self.newer()
+        roll = self.ask("POST", "/api/rolls/new", {"name": "Other", "strips": [P]})[1]["id"]
+        self.made()
+        with before.out_of_reach(self.scans.resolve() / "rolls" / f"{roll}.json"):  # it may be in that one
+            self.assertIn("in use", self.does("remove", confirm=[A, B], previews=[P])["error"])
+        self.assertEqual(self.trashed, [])
+
     def test_a_preview_goes_only_as_it_was_copied_and_when_it_was_asked_about(self):
         self.newer()
         self.made()
@@ -1044,6 +1094,10 @@ class Infrared(unittest.TestCase):
         cv2 = irmarks._cv2()
         if cv2 is None:
             self.skipTest("no cv2 here")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name) / "20200101-110000"
+        folder.mkdir()
         lines, width = 1500, 5184
         ir = cv2.GaussianBlur(np.random.default_rng(4).integers(20000, 50000, (lines, width), "<u2"), (0, 0), 2)
         where = {"dy": [40.3, 3.1, -1.2, 0.8], "dx": [-7.7, 0.4, 1.9, -0.3], "tiles": 3}
@@ -1052,11 +1106,13 @@ class Infrared(unittest.TestCase):
             size, (ry, rx) = (region[1] - region[0], region[3] - region[2]), irmarks.REACH
             at = np.arange(0, size[0] + 15, 15.0)
             bent = np.stack([np.interp(np.arange(size[0]), at, np.random.default_rng(c).uniform(-3, 3, len(at))) for c in range(4)], 1).astype(np.float32)
-            scan = types.SimpleNamespace(windows=[window], dpi=3600, width=width, mirror=True, labels=["5"], dir=Path("20200101-110000"), pass_lines=lambda: lines, with_pass=lambda does: does(None, None))
+            scan = types.SimpleNamespace(windows=[window], dpi=3600, width=width, mirror=True, labels=["5"], dir=folder, pass_lines=lambda: lines, with_pass=lambda does: does(None, None))
             for how in (None, bent):
                 with self.subTest(window=window, bent=how is not None), mock.patch.object(parcel.dust, "marks_of", lambda scan: types.SimpleNamespace(infrared_map=lambda: ir)), \
                         mock.patch.object(irmarks, "look", return_value={"place": where, "bent": how}), mock.patch.object(parcel.frames, "shift", return_value=(0, 12, 24)):
                     data = parcel.infrared_tiff(scan, 1, {"rotation": 0}, "a")
+                    with before.out_of_reach(folder / "infrared.json"), self.assertRaises(OSError):  # how it was scanned is not left out without a word
+                        parcel.infrared_tiff(scan, 1, {"rotation": 0}, "a")
                     parcel.check_infrared(data, parcel.infrared_samples(scan, 1)[0])
                     raw = irmarks._around(cv2, ir, region[0] - ry, region[1] + ry, region[2] - rx, region[3] + rx).astype(np.float32)
                     want = irmarks._laid(cv2, raw, where, size, irmarks.REACH, bent=how)[window[0] - region[0]:window[1] - region[0], window[2] - region[2]:window[3] - region[2]]

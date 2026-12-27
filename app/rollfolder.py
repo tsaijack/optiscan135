@@ -104,7 +104,8 @@ def usual(scans: Path) -> Path:
 
 
 def chosen(scans: Path) -> dict:
-    kept = jsonfile.read(scans / scanner.PREFS_FILE).get(PREF)
+    """OSError when what the person chose cannot be read now (jsonfile.look): the files would go to another place, without a word."""
+    kept = jsonfile.look(scans / scanner.PREFS_FILE).get(PREF)
     kept = kept if isinstance(kept, dict) else {}
     folder = kept.get("folder")
     return {"folder": Path(folder) if isinstance(folder, str) and folder and Path(folder).is_absolute() else None,
@@ -112,15 +113,15 @@ def chosen(scans: Path) -> dict:
 
 
 def archive_place(scans: Path) -> Path | None:
-    """The folder the person chose for the archives; None: they go where the exports go."""
-    kept = jsonfile.read(scans / scanner.PREFS_FILE).get(ARCHIVE)
+    """The folder the person chose for the archives; None: they go where the exports go. OSError as in `chosen`."""
+    kept = jsonfile.look(scans / scanner.PREFS_FILE).get(ARCHIVE)
     folder = kept.get("folder") if isinstance(kept, dict) else None
     return Path(folder) if isinstance(folder, str) and folder and Path(folder).is_absolute() else None
 
 
 def targets(scans: Path) -> list:
-    """The folders the person chose for single formats in the Export window."""
-    kept = jsonfile.read(scans / scanner.PREFS_FILE).get("export")
+    """The folders the person chose for single formats in the Export window. OSError when that cannot be read now: one may lie in a strip that is to go."""
+    kept = jsonfile.look(scans / scanner.PREFS_FILE).get("export")
     of = kept.get("targets") if isinstance(kept, dict) else None
     return [Path(t["folder"]) for t in of if isinstance(t, dict) and isinstance(t.get("folder"), str) and t["folder"]] if isinstance(of, list) else []
 
@@ -305,8 +306,9 @@ def checksum(data: bytes) -> str:
 
 # ---- what is remembered ----
 def remember(folder: Path, entry: dict) -> None:
+    """OSError when what is remembered already cannot be read now: it is not written over."""
     with _writing:
-        files = [f for f in record(folder) if f["path"] != entry["path"]] + [entry]
+        files = [f for f in record(folder, jsonfile.kept) if f["path"] != entry["path"]] + [entry]
         atomic.write(folder / RECORD, json.dumps({"version": 1, "files": files}, indent=1))
 
 

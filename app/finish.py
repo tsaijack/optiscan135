@@ -215,9 +215,9 @@ class Finish:
     @staticmethod
     def _place(scans: Path, roll: str, archive: bool) -> dict:
         """Where the pictures or the archive of the roll go: {"folder", "cloud", "chosen", "problem": why that cannot be}."""
-        chosen = rollfolder.archive_place(scans) if archive else rollfolder.chosen(scans)["folder"]
-        out = {"folder": None, "cloud": None, "chosen": chosen is not None, "problem": None}
+        out, folder = {"folder": None, "cloud": None, "chosen": False, "problem": None}, scans
         try:
+            out["chosen"] = (rollfolder.archive_place(scans) if archive else rollfolder.chosen(scans)["folder"]) is not None
             folder = rollfolder.folder_for(scans, roll, archive=archive)
             scankeep.nearest(folder)
         except No as e:
@@ -565,7 +565,7 @@ class Finish:
         """Of the `previews` that were copied: (those that go with the strips `folders`, [(another, why it stays)])."""
         rows = [r for r in rows if (scans / r["name"] / "pass.raw").is_file()]
         needs, newest, held, by = clearing.needed_by(scans), clearing.newest_previews(rows, scans), station.built_on(), {r["name"]: r for r in rows}
-        others = {n: r["name"] for r in rolls.listed(scans) if r["id"] != roll for n in r["strips"]}
+        others = {n: r["name"] for r in scankeep.every_roll(scans) if r["id"] != roll for n in r["strips"]}
         go, stay = list(previews), []
 
         def why(p: Path) -> str | None:
@@ -712,7 +712,7 @@ class Finish:
         with rolls._changing:
             now = next((r for r in rolls.listed(scans) if r["id"] == made["roll"]), None)
             if now is None:
-                return None
+                return "its file cannot be read just now" if (scans / rolls.FOLDER / f"{made['roll']}.json").exists() else None
             if rest(now) != rest(made["record"]):
                 return "it was changed while its strips went"
             try:

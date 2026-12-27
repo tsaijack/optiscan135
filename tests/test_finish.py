@@ -2,6 +2,7 @@
 nothing goes to the Recycle Bin when anything of the parcel or of the strips is not as it has to be. The Recycle Bin is a folder here. Here all is in one
 place and the original scans are not kept; for those and for two places see test_archive_places.py."""
 
+import contextlib
 import errno
 import io
 import json
@@ -34,6 +35,19 @@ from optiscan.picture import irjpeg, irtiff
 bed = several.bed
 A, B = several.OLD, several.NEW
 JPEG = [{"format": "jpeg"}]
+
+
+@contextlib.contextmanager
+def out_of_reach(path: Path):
+    """The file is there and cannot be read now, as when something holds it or its disk sleeps."""
+    real = Path.read_text
+
+    def read(p, *a, **k):
+        if p == path:
+            raise PermissionError(errno.EACCES, "in use", str(p))
+        return real(p, *a, **k)
+    with mock.patch.object(atomic, "WAITS", ()), mock.patch.object(Path, "read_text", read):
+        yield
 
 
 def junction(link: Path, to: Path) -> bool:
@@ -159,6 +173,30 @@ class Exported(Roll):
         self.assertEqual(self.export(A, [1])[0].name, f"{A}-frame-1-v2.jpg")
         self.assertEqual(one.read_bytes(), kept)
         self.assertFalse((self.scans / A / "export").exists())
+
+    def test_what_is_remembered_is_not_written_over_when_it_cannot_be_read(self):
+        self.export(A, [1])
+        path = self.scans.resolve() / A / "exports.json"
+        was, frames = path.read_bytes(), lambda: [f["n"] for f in json.loads(path.read_text())["files"]]
+        with out_of_reach(path):
+            self.assertTrue(self.export(A, [2])[0].exists())  # the picture is written: it only counts as not exported
+        self.assertEqual(path.read_bytes(), was)
+        self.export(A, [3])
+        self.assertEqual(frames(), [1, 3])
+        path.write_text("{half")
+        self.export(A, [4])
+        self.assertEqual(([p.read_text() for p in path.parent.glob("exports-unreadable-*.json")], frames()), (["{half"], [4]))
+
+    def test_no_other_place_when_the_choice_cannot_be_read(self):
+        place = self.top / "pictures"
+        place.mkdir()
+        jsonfile.change(self.scans / "editor.json", **{rollfolder.PREF: {"folder": str(place)}})
+        with out_of_reach(self.scans.resolve() / "editor.json"):
+            self.assertNotEqual(self.ask("POST", f"/api/export?scan={A}", {"frames": [1], "targets": JPEG})[0], 200)
+            look = self.does("look")["look"]
+            self.assertEqual(("in use" in look["problem"], "in use" in look["archive"]["problem"]), (True, True))
+            self.assertIn("in use", self.does("make", leave=[], scans=self.keep)["error"])
+        self.assertFalse((self.top / "scans exports").exists())
 
     def test_a_strip_in_no_roll_as_before(self):
         self.ask("POST", "/api/rolls/move", {"strips": [A], "roll": None})
@@ -499,6 +537,11 @@ class NothingGoes(Roll):
         jsonfile.change(self.scans / "editor.json", export={"targets": [{"format": "jpeg", "folder": str(self.scans / A / "mine")}]})
         self.assertIn("chosen for exports lies inside", self.made()["refused"])
         self.stay("chosen for exports lies inside")
+
+    def test_the_folders_chosen_for_exports_cannot_be_read(self):
+        self.made()
+        with out_of_reach(self.scans.resolve() / "editor.json"):
+            self.stay("in use")  # one of them may lie in a strip
 
     def test_a_strip_on_its_way_is_not_opened(self):
         with mock.patch.object(finish, "GOING", {self.scans.resolve() / A}):

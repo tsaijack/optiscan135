@@ -39,11 +39,14 @@ those written down. Every file of the strips, and of the previews when they were
 less, whether the scans are kept or not: so a repair, a mark or a frame looked at since is noticed too. A change in `app-cache` and in `dust-marks/infrared-N.*` does not
 count, these are made anew whenever they do not fit; but `auto-crop*` does, and `meta-*` and `preview-*` where they would come out otherwise (a strip whose preview is
 gone, `clearing.remakeable`). The file of the roll (name, notes, order of the strips...) must say what it said when it was archived. It is asked once more before the roll is
-taken from the list: changed while the strips went, it stays, empty.
+taken from the list: changed while the strips went, it stays, with what came into it since.
 
 The previews that were copied go with the strips, after them. One stays when another scan needs it, when the scanner may still scan from it (`Station.built_on`, or it is the newest
 one), when it is in another roll, or when exported files lie in it; the page says which and why. When the original scans are not kept, no preview goes: it is in no archive.
 "Delete old previews" takes it later, as before.
+
+A file that cannot be read just now (something holds it, its disk is away) is not an empty one (`jsonfile.look`, `jsonfile.kept`). The chosen folders in `editor.json`:
+nothing is exported or archived to another place instead. The file of a roll: no preview goes that may be in it. `exports.json`: it is not written over.
 
 ## Opened again
 
@@ -52,6 +55,7 @@ list, and only then renamed to their places, previews first. A strip that is the
 preview that is there with the same pass is taken as it is, and the page says when it was worked on since. While this goes on nobody can delete a preview or strip of the
 archive, and all have to be there at the end. A strip that is in another roll by now is not taken out of it: the opening is refused and names the roll. When the roll itself is still in the
 list, since only a part of its strips had gone, they come into it, and its name and notes stay as they are now. The roll says "from the archive" (`"archived"` in its file).
+When the newest `archive….json` cannot be read just now, the one before it is not taken instead; nor is a roll opened while the file of any roll cannot be read, since a strip might be in it.
 The archive is only read. Archived again, what is the same is only checked. While a roll is archived or brought back, another scans folder cannot be chosen.
 
 ## The infrared

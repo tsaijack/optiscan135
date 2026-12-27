@@ -62,7 +62,7 @@ def infrared_tiff(scan, n: int, s: dict, name: str) -> bytes:
     """The infrared of frame `n` for the parcel: its samples, and beside them the numbers by which `laid` puts them on the negative."""
     window, dpi, (got, first) = [int(v) for v in scan.windows[n - 1]], scan.dpi, infrared_samples(scan, n)
     about = {"program": "NordicLab OptiScan 135", "infrared": 2, "of": name, "scan": scan.dir.name, "frame": scan.labels[n - 1], "dpi": dpi, "window": window, "first": first,
-             "mirror": bool(scan.mirror), "rotation": int(s["rotation"]), "colour_lines": [int(v) for v in frames.shift(dpi)], "place": None, "bent": None, "scanned": jsonfile.read(scan.dir / "infrared.json") or None}
+             "mirror": bool(scan.mirror), "rotation": int(s["rotation"]), "colour_lines": [int(v) for v in frames.shift(dpi)], "place": None, "bent": None, "scanned": jsonfile.look(scan.dir / "infrared.json") or None}
     if irmarks.usable(dpi, scan.width):
         ir = dust.marks_of(scan).infrared_map()
         where = scan.with_pass(lambda _, data: irmarks.look(data, ir, window, dpi, frames.shift(dpi)))

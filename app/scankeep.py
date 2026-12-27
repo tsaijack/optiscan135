@@ -358,8 +358,9 @@ def _lists(folder: Path) -> dict:
 
 
 def listed(folder: Path) -> list:
-    """What they say, the newest first: [(its path, what it says)]. One that cannot be read counts as none."""
-    return [(p, doc) for p in reversed(_lists(folder).values()) if (doc := jsonfile.read(p))]
+    """What they say, the newest first: [(its path, what it says)]. A damaged one counts as none. One that cannot be read now raises OSError: the one before it
+    says how the roll was at an earlier time."""
+    return [(p, doc) for p in reversed(_lists(folder).values()) if (doc := jsonfile.look(p))]
 
 
 def note(folder: Path, doc: dict, made: str) -> Path:
@@ -412,7 +413,7 @@ def found(place: Path, scans: Path) -> list:
     for folder in inside:
         try:
             a = _of(folder)
-        except No:
+        except (No, OSError):
             continue
         out.append({"folder": str(folder), "name": str(a["roll"]["name"]), "made": a["made"], "strips": len(a["strips"]), "bytes": sum(f["bytes"] for f in a["files"].values()),
                     "here": _here(scans, a, rolled)})
@@ -420,6 +421,14 @@ def found(place: Path, scans: Path) -> list:
 
 
 # ---- and back ----
+def every_roll(scans: Path) -> list:
+    """rolls.listed, but OSError when the file of a roll cannot be read now: whoever asks here takes a strip that no roll names for one that is in none."""
+    with rolls._changing:
+        for path in (scans / rolls.FOLDER).glob("*.json"):
+            jsonfile.look(path)
+        return rolls.listed(scans)
+
+
 def _in_rolls(a: dict, every: list) -> dict:
     """{strip of the archive: the roll it is in now}."""
     return {n: r for r in every for n in r["strips"] if n in a["strips"]}
@@ -475,7 +484,7 @@ def back(folder: Path, scans: Path, room, go_on=_nothing, about=_nothing) -> dic
 
 
 def _back(folder: Path, a: dict, scans: Path, room, go_on, about) -> dict:
-    every = rolls.listed(scans)
+    every = every_roll(scans)
     if _here(scans, a, every):
         others = sorted({r["name"] for r in _in_rolls(a, every).values() if r["id"] != a["roll"].get("id")})
         raise No(f"{a['roll']['name']} is in the scans folder already" + (f": its strips are in the roll {', '.join(others)}." if others else "."))
@@ -551,7 +560,7 @@ def _rolled(scans: Path, a: dict, folder: Path) -> tuple[str, str]:
     """The roll itself, with a word that it comes from an archive: (its id, its name). When it is there still, since only a part of its strips had gone, they come
     into it, and its name and its notes stay as they are now."""
     with rolls._changing:
-        every, wanted = rolls.listed(scans), str(a["roll"].get("id"))
+        every, wanted = every_roll(scans), str(a["roll"].get("id"))
         _of_another(a, every)  # once more: minutes have gone by
         named = {n for r in every if r["id"] != wanted for n in r["strips"]}  # a preview may be in another roll: it stays there
         there = a["roll"].get("strips") if isinstance(a["roll"].get("strips"), list) else []
