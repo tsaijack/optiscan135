@@ -11,6 +11,8 @@
 #finish-ask { width: 520px; max-height: calc(100vh - 40px); overflow-y: auto; }
 #finish-ask li { overflow-wrap: anywhere; }
 #finish-ask progress { width: 100%; }
+#finish-ask > .row:has(> button:nth-child(4)) { flex-wrap: wrap; }  /* four in one line would be cut off */
+#finish-ask > .row:has(> button:nth-child(4)) button { flex: 1 1 45%; }
 #finish-ask .finish-question { font-size: 15px; color: var(--text-hi); }
 .finish-frames { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 2px; }
 .finish-frames button { flex: none; min-width: 34px; padding: 2px 6px; border: 1px solid transparent; }
