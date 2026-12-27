@@ -29,18 +29,18 @@ SETTINGS = {"brightness": 0.25}
 class Several(bed.Bed):
     """The editor's server over HTTP, with the strip OLD open in it."""
 
+    with_film = False
+
     def setUp(self):
         super().setUp()
-        shutil.rmtree(self.folder)
         for target, name, value in ((server.Handler, "scan", None), (server.Handler, "early", None),
                                     (server.Handler, "desk", desk.Desk(lambda: server.Handler.scan)),
                                     (server.Handler, "station", None)):
             p = mock.patch.object(target, name, value, create=True)
             p.start()
             self.addCleanup(p.stop)
-        self.station = scanner.Station(lambda report: simulated.SimulatedDriver(self.stored, report, 0.4, 0.05), self.scans)
         self.stored = Path(self.tmp.name) / "stored.raw"
-        self.stored.write_bytes(bed.dusty_pass())
+        self.station = scanner.Station(self._driver, self.scans)
         self.httpd = server.editor(self.station)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -48,6 +48,11 @@ class Several(bed.Bed):
         self.addCleanup(self.httpd.shutdown)
         self.make(OLD)
         self.open_strip(OLD)
+
+    def _driver(self, report):
+        if not self.stored.exists():
+            self.stored.write_bytes(bed.dusty_pass())
+        return simulated.SimulatedDriver(self.stored, report, 0.4, 0.05)
 
     def make(self, name):
         (self.scans / name).mkdir()

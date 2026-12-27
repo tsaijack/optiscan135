@@ -77,13 +77,14 @@ class Handler:
 
 
 class Bed(unittest.TestCase):
+    with_film = True  # local addition: subclasses that make their own strips skip the unused "film"
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.scans = Path(self.tmp.name) / "scans"
+        self.scans.mkdir(parents=True)
         self.folder = self.scans / "film"
-        self.folder.mkdir(parents=True)
-        (self.folder / "pass.raw").write_bytes(dusty_pass())
         self.lama = mock.Mock(side_effect=AssertionError("the model was asked for"))
         for target, name, value in ((scanner, "SCANS", self.scans), (dust, "SIDE", 128), (dust, "INNER", 16), (dust, "TOGETHER", 1), (dust, "lama", self.lama), (dust, "_open", None),
                                     (develop, "srgb_profile", mock.Mock(return_value=PROFILE))):
@@ -91,7 +92,10 @@ class Bed(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.calls = 0
-        self.scan = self.open()
+        if self.with_film:
+            self.folder.mkdir(parents=True)
+            (self.folder / "pass.raw").write_bytes(dusty_pass())
+            self.scan = self.open()
 
     def open(self, mirror=False):
         scan = openscan.Scan(self.folder, mirror)
