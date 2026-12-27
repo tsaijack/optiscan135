@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import shutil
 import sys
 import threading
@@ -619,8 +620,8 @@ class Handler(BaseHTTPRequestHandler):
                              headers={"X-Id": picture.id if picture else 0, "X-First": first, "X-Rows": len(rows), "X-Width": rows.shape[1]})
         if method == "POST" and len(parts) == 1:
             if parts[0] == "cancel":  # {"eject": true}: the holder comes out after the stopped pass (the Eject button)
-                station.cancel(eject=(self.asked("cancel", self.body()) or {}).get("eject") is True)
-                return self.json(station.snapshot(), 202)
+                taken = station.cancel(eject=(self.asked("cancel", self.body()) or {}).get("eject") is True)
+                return self.json(station.snapshot(), 202 if taken else 409)  # 409: too late to stop it (Station.cancel)
             if parts[0] == "new-strip":  # the scan open is put away too: the windows start empty
                 self.asked("new-strip")
                 if not station.new_strip():
@@ -1194,6 +1195,25 @@ def simulation(model: str, pass_raw: Path, preview_raw: Path | None = None):
     return make
 
 
+def leave(server: Server, station) -> None:
+    """Ctrl+C in the terminal: the scanner is brought to rest first, as the application does it (Station.release: a pass is stopped, the frames
+    read whole are put together, the holder comes out), and the page goes on showing it. A second Ctrl+C ends at once. Local addition."""
+    try:
+        s = station.snapshot()
+        if s["busy"] or s["connected"] and s["holder"] and not s["by_hand"]:
+            now = f" ({s['activity']['text']})" if s["activity"] else ""
+            print(f"Closing{now}: the frames read are put together first, and the holder comes out. Please wait. "
+                  "Ctrl+C again ends at once, and the holder may stay inside.", flush=True)
+            threading.Thread(target=server.serve_forever, daemon=True, name="last looks").start()
+        station.release()
+        s = station.snapshot()
+        if s["holder"] and not s["by_hand"]:
+            print(f"The holder is still inside. {(s['error'] or {}).get('text') or s['to_do'] or s['message']}", flush=True)
+    except KeyboardInterrupt:
+        print("Ended at once.", flush=True)
+        os._exit(1)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("scan", type=Path, nargs="?", help="scan directory with pass.raw (none: the page offers a list)")
@@ -1234,7 +1254,7 @@ def main(argv=None) -> int:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        leave(server, station)
     return 0
 
 
