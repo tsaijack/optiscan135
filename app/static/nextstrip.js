@@ -39,7 +39,8 @@ function line(tab, ready) {
     if (there && !at) return null;
     // how far it is, by the lines read: after a preview the last frame of the strip is scanned first, and its number would count down
     const k = n && Math.min(n, 1 + Math.floor((n * (s.pass.got || 0)) / (s.pass.total || Infinity)));
-    const does = s.activity?.stage === "joining" ? "putting the frames together" : s.activity?.stage === "ejecting" ? "holder coming out" : !s.pass || s.pass.before ? "getting ready"  // the pass is still that of the job before
+    const does = s.activity?.stage === "joining" ? "putting the frames together" : s.activity?.stage === "ejecting" || s.finishing && s.activity?.stage === "returning" ? "holder coming out"
+      : !s.pass || s.pass.before ? "getting ready"  // the pass is still that of the job before
       : s.pass.dpi === 300 ? "preview" : n ? `frame ${k} of ${n}` : s.pass.got ? "scanning" : "getting ready";
     return { text: `Scanner: ${at ? `strip ${at.number}, ` : ""}${does}`, name, state: "run" };
   }
