@@ -56,6 +56,7 @@ preview that is there with the same pass is taken as it is, and the page says wh
 archive, and all have to be there at the end. A strip that is in another roll by now is not taken out of it: the opening is refused and names the roll. When the roll itself is still in the
 list, since only a part of its strips had gone, they come into it, and its name and notes stay as they are now. The roll says "from the archive" (`"archived"` in its file).
 When the newest `archive….json` cannot be read just now, the one before it is not taken instead; nor is a roll opened while the file of any roll cannot be read, since a strip might be in it.
+A single strip in an archive is not opened, by `Folder…`, by its path or for the repair of a roll (`places.refused`): edits, marks and repairs would be written into the archive.
 The archive is only read. Archived again, what is the same is only checked. While a roll is archived or brought back, another scans folder cannot be chosen.
 
 ## The infrared

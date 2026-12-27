@@ -236,7 +236,7 @@
     line.className = state;
     line.replaceChildren();
     if (!text) return;
-    line.append(Object.assign(document.createElement("span"), { textContent: text, title: tip }));
+    line.append(Object.assign(document.createElement("span"), { textContent: text, title: tip || text }));
     if (act) line.append(Object.assign(document.createElement("button"), { textContent: name, onclick: act }));
     if (drop) line.append(Object.assign(document.createElement("button"), { textContent: "\u00d7", className: "drop", title: "Hide this. The strip stays on the Rolls page", onclick: () => { write(drop, null); paint(); } }));
   }

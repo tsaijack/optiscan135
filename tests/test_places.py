@@ -5,16 +5,19 @@ opens without the disk of the scans. Every disk is a folder of the test; one tha
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import quote
 
 import test_server  # it sets the path to app/
 from test_disk_away import Disk
 import desk
 import places
 import rolls
+import rollwork
 import scanner
 import server
 
@@ -64,6 +67,19 @@ class Base(unittest.TestCase):
         said = json.loads(said)
         self.assertEqual(status, expect, said)
         return said
+
+    def at_probe(self, then):
+        """What happens at the very moment a change of the folder tries whether it can write there, so after its first looks."""
+        real = Path.write_bytes
+
+        def write(path, data):
+            if path.name == ".optiscan-write-test":
+                then()
+            return real(path, data)
+        p = mock.patch.object(Path, "write_bytes", write)
+        p.start()
+        self.addCleanup(p.stop)
+        return p
 
     def about(self):
         return json.loads(self.ask("GET", "/api/scans/folder")[1])
@@ -261,6 +277,252 @@ class WithoutTheDisk(Base):
                 self.file.write_text(text)
                 self.assertEqual(server.main(["--scans-file", str(self.file)]), 2)
                 self.assertIn("one whole path", told.call_args[0][0])
+
+
+class NotTaken(Base):
+    """A change that is refused leaves everything as it was, also that the folder was used and is away."""
+
+    def setUp(self):
+        super().setUp()
+        self.filled(self.d, step=5)
+        self.file.write_text(self.d.as_posix())
+        self.start()
+        self.c = self.dir / "C" / "scans"
+        self.go({"path": str(self.c)})
+        self.disk.out()
+        self.d.mkdir(parents=True)  # another disk under the same letter, with an empty folder
+
+    def known(self):
+        return json.dumps(places._known), set(scanner._seen), set(scanner._held), scanner.SCANS, self.station.scans, self.file.read_text(), self.prefs(self.c)
+
+    def test_every_refusal_leaves_what_is_known(self):
+        before, new = self.known(), self.dir / "E" / "new" / "scans"
+        self.assertTrue(places.was_used(self.d) and scanner.away(self.d))
+        job = lambda: mock.patch.object(server.finish.finish, "state", {**server.finish.IDLE, "running": True})  # noqa: E731
+        for why, begun, status, words in (
+                ("not writable", lambda: mock.patch.object(Path, "unlink", side_effect=PermissionError(13, "Permission denied")), 400, "Cannot write into"),
+                ("at work", lambda: mock.patch.object(server, "at_work", return_value="A strip is being opened"), 409, "A strip is being"),
+                ("archiving", job, 409, "being archived"),
+                ("scanner busy", lambda: mock.patch.object(self.station, "_busy", "scan"), 409, "The scanner is busy"),
+                ("scanner held", lambda: mock.patch.object(self.station, "_held", True), 409, "The scanner is busy")):
+            for folder in (self.d, new):
+                places._known[:], scanner._seen, scanner._held = json.loads(before[0]), set(before[1]), set(before[2])  # each reason by itself
+                patch, now = begun(), []
+                probe = self.at_probe(lambda: now or now.append(patch.start()))
+                with self.subTest(why, folder=folder.name):
+                    try:
+                        said = self.go({"path": str(folder)}, status)
+                    finally:
+                        probe.stop()
+                        patch.stop()
+                    self.assertIn(words, said["error"])
+                    self.assertEqual(self.known(), before)
+                    self.assertTrue(places.was_used(self.d) and scanner.away(self.d))
+                    if why != "not writable":  # there the file of the probe cannot be taken away
+                        self.assertFalse((self.dir / "E").exists())
+                (folder / ".optiscan-write-test").unlink(missing_ok=True)
+                if folder == new and new.is_dir():
+                    for made in (new, new.parent, new.parent.parent):
+                        made.rmdir()
+        self.go({"path": str(self.d)})  # and when nothing is in the way it is taken as it is
+        self.assertEqual((scanner.SCANS, scanner.away(self.d), self.prefs(self.d)), (self.d, False, {"step": 5}))
+
+    def test_a_folder_that_cannot_be_made_is_not_left_half_made(self):
+        (self.dir / "file").write_bytes(b"")
+        before = self.known()
+        self.assertIn("Cannot write into", self.go({"path": str(self.dir / "file" / "scans")}, 400)["error"])
+        self.assertEqual(self.known(), before)
+
+
+class TwoWindows(Base):
+    """Two that change the place at the same moment: one after the other, each from where the one before left it."""
+
+    def setUp(self):
+        super().setUp()
+        self.filled(self.d, step=5)
+        self.file.write_text(self.d.as_posix())
+        self.start()
+        self.c, self.e = self.dir / "C" / "scans", self.dir / "E" / "scans"
+
+    def one_state(self):
+        self.assertEqual((self.station.scans, places.named(self.file), Path(places._known[0]["path"])), (scanner.SCANS,) * 3)
+
+    def together(self, *works):
+        threads = [threading.Thread(target=w, daemon=True) for w in works]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        self.assertFalse(any(t.is_alive() for t in threads), "they stand still")
+
+    def test_the_next_start_is_where_the_last_one_went(self):
+        real, second, asked = places.written, threading.Event(), []
+
+        def written(folder):
+            asked.append(folder)
+            if len(asked) == 1:
+                second.wait(1)  # the other one would come to its end meanwhile
+            out = real(folder)
+            if len(asked) == 2:
+                second.set()
+            return out
+        with mock.patch.object(places, "written", written):
+            self.together(lambda: self.go({"path": str(self.c)}), lambda: self.go({"path": str(self.e)}))
+        self.assertEqual(sorted(asked), [self.c, self.e])
+        self.one_state()
+
+    def test_a_dialog_goes_on_from_where_the_other_window_went(self):
+        def picks(folder):
+            def dialog(title):  # open in one window while the other changes the place
+                self.go({"path": str(self.c)})
+                self.ask("PUT", "/api/prefs", body=b'{"step": 9}')
+                return folder
+            return mock.patch.object(server.desktop, "choose_folder", dialog)
+        self.e.mkdir(parents=True)
+        with picks(self.e):
+            self.go({})
+        self.assertEqual((scanner.SCANS, self.prefs(self.e)), (self.e, {"step": 9}))  # not those of the place before
+        self.one_state()
+        (self.c / "inside").mkdir()
+        with picks(self.c / "inside"):
+            self.assertIn("inside the scans folder in use", self.go({}, 400)["error"])
+        self.assertEqual(scanner.SCANS, self.c)
+
+    def test_a_path_given_is_looked_at_as_one_picked(self):
+        (self.dir / "C").mkdir()
+        (self.d / "new").mkdir()
+        round_about = self.dir / "C" / ".." / "D" / "scans" / "new"
+        for folder, words in ((self.d / STRIP, "one strip"), (self.d / "new", "inside the scans folder"), (round_about, "inside the scans folder")):
+            with self.subTest(folder), mock.patch.object(server.desktop, "choose_folder", return_value=folder):
+                for body in ({"path": str(folder)}, {}):
+                    self.assertIn(words, self.go(body, 400)["error"])
+        self.assertEqual(scanner.SCANS, self.d)
+        self.one_state()
+
+    def test_both_go_to_the_same_place(self):
+        self.go({"path": str(self.c)})
+        for _ in range(2):
+            self.assertEqual(self.go({"place": str(self.d)})["full"], str(self.d))
+        self.one_state()
+
+    def test_a_strip_opened_in_the_new_place_stays_open(self):
+        real, new = server.Handler.none_open, mock.Mock(dir=self.c / STRIP, ready=True, dropped=False)
+
+        def none_open():
+            opens = threading.Thread(target=server.Handler.desk.hold, args=(new,), daemon=True)
+            opens.start()
+            opens.join(0.3)
+            real()
+        with mock.patch.object(server.Handler, "none_open", staticmethod(none_open)):
+            self.go({"path": str(self.c)})
+        end = time.monotonic() + 5
+        while not server.Handler.desk.scans and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual((server.Handler.desk.scans, new.dropped), ({new.dir: new}, False))
+
+    def test_nothing_stands_still(self):
+        """Changes, a roll being archived, strips opened and one read for another program, each with locks of its own."""
+        finish, stop, codes = server.finish.finish, threading.Event(), []
+
+        def changes(folder):
+            for _ in range(6):
+                codes.append(self.ask("POST", "/api/scans/folder", body=json.dumps({"path": str(folder)}).encode())[0])
+
+        def until(work):
+            def run():
+                while not stop.wait(0.002):
+                    work()
+            return threading.Thread(target=run, daemon=True)
+
+        def handed():
+            with server.Handler.handed_lock, server.Handler.desk.lock:  # as handed_scan, which reads the strip
+                pass
+        others = [until(lambda: finish.start("look", None, lambda: finish.say(text="x"))), until(handed), until(lambda: server.Handler.desk.of(self.d)),
+                  until(self.station.snapshot)]
+        for t in others:
+            t.start()
+        try:
+            self.together(*(lambda f=f: changes(f) for f in (self.c, self.e, self.d)))
+        finally:
+            stop.set()
+            for t in others:
+                t.join(10)
+        self.assertFalse(any(t.is_alive() for t in others))
+        self.assertLessEqual(set(codes), {200, 409})
+        self.one_state()
+
+
+class StripInAnArchive(Base):
+    """A strip in the archive of a roll is not opened, for what is done to it would be written there."""
+
+    def setUp(self):
+        super().setUp()
+        self.filled(self.d)
+        self.archive = self.dir / "archive" / "Summer"
+        self.strip = self.archive / "scans" / STRIP
+        self.filled(self.archive / "scans")
+        (self.strip / "scan.json").write_text('{"mirror": false}')
+        (self.archive / "darkroom").mkdir()
+        (self.archive / "archive.json").write_text("{}")
+        self.before = self.state()
+
+    def state(self):
+        return {str(p.relative_to(self.archive)): (p.stat().st_mtime_ns, p.is_file() and p.read_bytes()) for p in sorted(self.archive.rglob("*"))}
+
+    def untouched(self):
+        self.assertEqual((server.Handler.scan, server.Handler.desk.scans), (None, {}))
+        self.assertEqual(self.state(), self.before)
+
+    def refused(self, path, body):
+        status, said = self.ask("POST", path, body=json.dumps(body).encode())
+        self.assertEqual(status, 409, said)
+        self.assertIn("Open archived roll", json.loads(said)["error"])
+        self.untouched()
+
+    def test_by_the_dialog_and_by_its_path(self):
+        with mock.patch.object(server.desktop, "choose_folder", return_value=self.strip):
+            self.refused("/api/open-folder", {"earlier": True})
+        for more in ({}, {"earlier": True}, {"beside": True}, {"mirror": True}):  # the last one would write into scan.json
+            self.refused("/api/open", {"path": str(self.strip), **more})
+            self.refused("/api/open-folder", {"path": str(self.strip), **more})
+        self.refused("/api/open", {"path": str(self.archive / "scans" / "x" / ".." / STRIP)} if not scanner.WINDOWS else {"path": str(self.strip).upper()})
+
+    def test_a_page_that_remembers_it(self):
+        status, said = self.ask("GET", "/api/scan?scan=" + quote(str(self.strip), safe=""))
+        self.assertEqual((status, json.loads(said)["closed"]), (409, str(self.strip)))  # strip.js then opens it again by its path
+        self.refused("/api/open", {"path": str(self.strip)})
+
+    def test_by_its_name_when_the_archive_is_the_scans_folder(self):
+        with mock.patch.object(scanner, "SCANS", self.archive / "scans"):  # taken before that was refused
+            self.refused("/api/open", {"name": STRIP})
+
+    def test_the_repair_of_a_whole_roll(self):
+        for what in ("repair", "read"):
+            self.assertEqual(self.ask("POST", "/api/rolls/work", body=json.dumps({"what": what, "strips": [str(self.strip)]}).encode())[0], 200)
+            end = time.monotonic() + 20
+            while rollwork.work.state["running"] and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertIn("Open archived roll", rollwork.work.state["done"][0]["error"])
+            self.untouched()
+
+    def test_at_the_start_of_the_program(self):
+        self.file.write_text((self.archive / "scans").as_posix())
+        for argv in ([str(self.strip)], ["--scans", str(self.archive / "scans")], ["--scans", str(self.archive / "new")], ["--scans-file", str(self.file)]):
+            with self.subTest(argv[0]), mock.patch.object(server, "editor", side_effect=AssertionError("it starts")), mock.patch("builtins.print") as told:
+                self.assertEqual(server.main(argv), 2)
+                self.assertIn("Open archived roll", told.call_args[0][0])
+                self.assertEqual(scanner.SCANS, self.d)
+                self.untouched()
+
+    def test_any_other_folder_opens_as_before(self):
+        elsewhere = self.dir / "darkroom" / STRIP  # outside the scans folder; the name alone makes no archive
+        elsewhere.mkdir(parents=True)
+        (elsewhere / "pass.raw").write_bytes(bytes(10368 * 3))
+        with mock.patch.object(server.Scan, "load"):  # there is no picture in it
+            for body in ({"path": str(elsewhere)}, {"name": STRIP}):
+                status, said = self.ask("POST", "/api/open", body=json.dumps(body).encode())
+                self.assertEqual(status, 200, said)
+        self.assertEqual(set(server.Handler.desk.scans), {elsewhere, self.d / STRIP})
 
 
 if __name__ == "__main__":
