@@ -246,7 +246,10 @@ class Run:
                   "stage_after": stage(after)[0] if "error" not in after else None,
                   "stopped": str(stopped) if stopped else None, "status": [list(pair) for pair in status],
                   **{k: v for k, v in (result or {}).items() if isinstance(v, (int, float, str, bool, list, tuple, type(None)))}}
-        (self.out / f"{step}.json").write_text(json.dumps(report, indent=1))
+        try:
+            (self.out / f"{step}.json").write_text(json.dumps(report, indent=1))
+        except OSError:  # as the log: a disk that takes no more, or is gone, ends the report and not the step
+            pass
         return report
 
     def _run(self, step: str, wanted: tuple, make, prepare=None) -> dict:
@@ -368,7 +371,7 @@ class Run:
         total, got, raw = shape.lines * shape.line_bytes, [0], self.out / ("toggle.raw" if infrared else "pass.raw")
         least = dpi // CUT_FROM_DPI * (2 if infrared else 1) * shape.line_bytes
         runs, files, full = [], [], []
-        from .driver import DiskFull, close_all, room_problem, written  # not at the head: it needs more than a step does
+        from .driver import DiskFull, close_all, room_problem, unwritable, written  # not at the head: it needs more than a step does
 
         # the infrared scan is written twice: the lines as they come, and the two pictures made of them
         folder = next((p for p in (self.out, *self.out.parents) if p.exists()), self.out)
@@ -382,7 +385,7 @@ class Run:
                         files.append(open(raw, "wb"))  # with the first data: a refused scan leaves no file
                     written(files[0], data)
                 except (OSError, DiskFull) as e:  # no more is kept, and the pass is ended where the person's stop may end it
-                    full.append(e if isinstance(e, DiskFull) else DiskFull("cancelled; the scan cannot be written (%s)" % (e.strerror or e)))
+                    full.append(e if isinstance(e, DiskFull) else unwritable(e))
             got[0] += len(data)
             if on_data:
                 on_data(got[0], total)

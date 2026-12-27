@@ -30,7 +30,7 @@ import numpy as np
 import usb.core
 
 from . import driver8200i as d8, frames, meter, models, of8200i as m
-from .driver import DiskFull, Driver, Refused, Stopped
+from .driver import DiskFull, DiskLost, Driver, Refused, Stopped
 from .of135i import Refused as RunRefused, Stopped as RunStopped
 
 PREVIEW_DPI = 600
@@ -646,7 +646,7 @@ class Driver8200i(ByHand, Driver):
         run, (report, frame) = self._run(what, do, say)
         if why := report.get("cancelled"):
             raise Stopped(why, after=report.get("after"), cancelled=True, home=report.get("stage_after") == "ready",
-                          lines=report.get("lines"), of_lines=report.get("of_lines")) from (DiskFull(why) if report.get("disk_full") else None)
+                          lines=report.get("lines"), of_lines=report.get("of_lines")) from (DiskLost(why) if report.get("disk_lost") else DiskFull(why) if report.get("disk_full") else None)
         return {"frame": frame, "dpi": dpi, "exposure": exposure, "infrared": infrared, "black": BLACK,
                 "not_recorded": report.get("not_recorded", ""), "folder": str(run.out)}
 

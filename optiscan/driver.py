@@ -19,6 +19,7 @@ holder (Driver.load); everywhere else the running call goes on to the end.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import shutil
 import subprocess
@@ -266,6 +267,18 @@ class DiskFull(Cancelled):
     home), not by an emergency stop: what came before is in the files, and the holder can be taken out."""
 
 
+class DiskLost(DiskFull):
+    """The files of a pass can no longer be written, and not for want of room: the disk was taken out, or fails. The pass
+    ends as for a full disk; only what the person is told differs. Local addition."""
+
+
+def unwritable(e: OSError) -> DiskFull:
+    """What to raise in a pass whose files take no more, by what the system said."""
+    if e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        return DiskFull("cancelled; the disk is full (%s)" % (e.strerror or e))
+    return DiskLost("cancelled; the disk cannot be written (%s)" % (e.strerror or e))
+
+
 def room_problem(folder: Path, need: int, free=None) -> str | None:
     """Why a pass that writes `need` bytes into `folder` should not start (too little room on its disk), or None."""
     try:
@@ -294,13 +307,13 @@ def open_all(paths: list) -> list:
 
 def written(f, data: bytes) -> None:
     """`data` into `f` in a pass's sink, and out of the file's buffer: what on_data tells of is in the file (the
-    application reads the passes while they come), and a full disk is heard of here, where it ends the pass as a
-    cancel does (DiskFull)."""
+    application reads the passes while they come), and a full disk, or one that is gone, is heard of here, where it ends
+    the pass as a cancel does (DiskFull)."""
     try:
         f.write(data)
         f.flush()
     except OSError as e:
-        raise DiskFull("cancelled; the disk is full (%s)" % (e.strerror or e)) from e
+        raise unwritable(e) from e
 
 
 def close_all(files: list) -> None:

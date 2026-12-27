@@ -499,3 +499,7 @@ body > #busy::before { content: ""; display: inline-block; width: 8px; height: 8
 #film-line[hidden], #develop-line[hidden], #film-kind[hidden] { display: none; }
 #film-line .seg, #develop-line .seg, #film-kind .seg { flex: 1; }
 #film-line .seg button, #develop-line .seg button, #film-kind .seg button { flex: 1; }
+
+/* ---- The settings are not kept: the disk with the scans is away (prefs.js; local addition) ---- */
+#prefs-note { position: fixed; z-index: 60; right: 16px; bottom: 16px; max-width: min(520px, 60vw); margin: 0; padding: 10px 16px; border-radius: 8px; background: #7a2e12; color: #fff; font-size: 14px; line-height: 1.4; }
+#prefs-note[hidden] { display: none; }
