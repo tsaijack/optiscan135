@@ -62,6 +62,8 @@ def listed(scans: Path) -> list:
 
 def _write(scans: Path, roll: dict, **values) -> None:
     folder = scans / FOLDER
+    if scanner.away(scans):
+        raise No(scanner.GONE, 503)
     folder.mkdir(parents=True, exist_ok=True)
     with _changing:
         atomic.write(folder / f"{roll['id']}.json", json.dumps({**roll, **values, "version": VERSION}, indent=1))

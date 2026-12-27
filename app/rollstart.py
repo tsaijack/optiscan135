@@ -82,8 +82,9 @@ def key_of(method: str, version: int, numbers: dict) -> str:
 
 
 # ---- what a strip keeps ----
-def read(folder: Path) -> dict:
-    doc = jsonfile.read(folder / FILE)
+def read(folder: Path, read=jsonfile.read) -> dict:
+    """`read`: jsonfile.kept for who writes the file again."""
+    doc = read(folder / FILE)
     return doc if isinstance(doc.get("starts"), dict) else {}
 
 
@@ -350,8 +351,8 @@ def _ready(folders: list) -> None:
             scan.settled()  # the turns of a scan just opened are written first
 
 
-def _edits(folder: Path) -> dict:
-    kept = jsonfile.read(folder / "edit.json").get("frames")
+def _edits(folder: Path, read=jsonfile.read) -> dict:
+    kept = read(folder / "edit.json").get("frames")
     return kept if isinstance(kept, dict) else {}
 
 
@@ -362,8 +363,9 @@ def _change(folder: Path, does) -> bool:
     scan = opened(folder)
     lock = scan.lock if scan is not None else threading.Lock()
     with lock:
-        doc, edits = read(folder) or first(folder), scan.edits if scan is not None else _edits(folder)
-        line = jsonfile.read(folder / LINE)
+        there = scan is not None and getattr(scan, "unread", None) is None  # one that could not be read when it was opened has none of its settings
+        doc, edits = read(folder, jsonfile.kept) or first(folder), scan.edits if there else _edits(folder, jsonfile.kept)
+        line = jsonfile.kept(folder / LINE)
         if not isinstance(line.get("own"), bool):  # not kept yet: as Scan._own_line has it
             line = {"own": not any(any(s.get("cmy") or []) for s in edits.values() if isinstance(s, dict))}
         said = does({**doc, "line": line}, edits)
@@ -407,9 +409,9 @@ def mend(folder: Path) -> None:
     if "set" not in read(folder):
         return
     with _writing:  # it may be at work just now: its end is waited for
-        doc = read(folder)
+        doc = read(folder, jsonfile.kept)
         if "set" in doc:
-            _set(folder, _edits(folder), doc["set"], doc.get("line"))
+            _set(folder, _edits(folder, jsonfile.kept), doc["set"], doc.get("line"))
             atomic.write(folder / FILE, json.dumps({k: v for k, v in doc.items() if k not in ("set", "line")}, indent=1))
 
 

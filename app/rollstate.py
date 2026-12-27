@@ -116,10 +116,9 @@ class Look(dust.Marks):
 
     def _read(self) -> dict:
         try:
-            data = json.loads((self.out / "marks.json").read_text())
-        except OSError:
-            return {"frames": {}}
-        except ValueError:
+            said = jsonfile.text(self.out / "marks.json", self.out.parent)
+            data = {"frames": {}} if said is None else json.loads(said)
+        except (OSError, ValueError):  # not to be read now is not without marks
             raise Waits from None
         if not isinstance(data, dict) or not isinstance(data.get("frames", {}), dict) or not all(isinstance(e, dict) for e in [*data.get("frames", {}).values(), *(data.get("aside") or [])]):
             raise Waits  # an opening puts such a file aside
