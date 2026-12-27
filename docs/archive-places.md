@@ -8,11 +8,11 @@ the scans `app/scankeep.py`, the page `app/static/finish.js` and `archived.js`.
 | Place | Setting in editor.json | What goes there |
 |---|---|---|
 | Pictures | `roll-exports` `{"folder"}` | the finished pictures, the contact sheet, earlier exports. The same folder as in the Export window |
-| Archive | `roll-archive` `{"folder"}` | everything else. None chosen: the folder of the pictures, all in one as before |
+| Archive | `roll-archive` `{"folder"}` | everything else, and the contact sheet once more. None chosen: the folder of the pictures, all in one as before |
 
 ```
 <pictures>/<Roll>/  jpeg/NAME.jpg   contact-sheet.jpg   earlier exports/<strip>/...
-<archive>/<Roll>/   dng/NAME.dng    infrared/NAME.tif   darkroom-notes.txt
+<archive>/<Roll>/   dng/NAME.dng    infrared/NAME.tif   darkroom-notes.txt   contact-sheet.jpg
                     darkroom/<strip>/   scan.json, cut.json, edit.json, dust-marks/marks.json ... byte for byte
                     scans/              the original scans, when "Keep the original scans too" is ticked (it is, each time)
                     archive.json        the list: every file, its size, its SHA-256; of the scans the time too (nanoseconds)
@@ -35,16 +35,24 @@ FAT) is refused for the scans, with the reason; without the tick it can be used.
 ## Before the scans go to the Recycle Bin
 
 All that `finish.py` asked before, and: every file of the archive, the scans too, is read again from the disk; its checksum and, for a scan, its time must be
-those written down; every file of the strips and previews must have the size and time it had when it was copied, none more and none less. A change in
-`app-cache` (but `auto-crop*`) and in `dust-marks/infrared-N.*` does not count: these are made anew whenever they do not fit. Previews are copied and stay; "Delete old
-previews" takes them as before.
+those written down. Every file of the strips, and of the previews when they were copied, must have the size and time it had when the archive was made, none more and none
+less, whether the scans are kept or not: so a repair, a mark or a frame looked at since is noticed too. A change in `app-cache` and in `dust-marks/infrared-N.*` does not
+count, these are made anew whenever they do not fit; but `auto-crop*` does, and `meta-*` and `preview-*` where they would come out otherwise (a strip whose preview is
+gone, `clearing.remakeable`). The file of the roll (name, notes, order of the strips...) must say what it said when it was archived. It is asked once more before the roll is
+taken from the list: changed while the strips went, it stays, empty.
+
+The previews that were copied go with the strips, after them. One stays when another scan needs it, when the scanner may still scan from it (`Station.built_on`, or it is the newest
+one), when it is in another roll, or when exported files lie in it; the page says which and why. When the original scans are not kept, no preview goes: it is in no archive.
+"Delete old previews" takes it later, as before.
 
 ## Opened again
 
 "Open archived roll…" lists the archives at the two places, or takes another folder. The scans are put together in `.from-archive-…` inside the scans folder, checked by the
 list, and only then renamed to their places, previews first. A strip that is there already is taken when it is the same to the byte, else the whole is refused; a
-preview that is there with the same pass is taken as it is, and the page says when it was worked on since. The roll says "from the archive" (`"archived"` in its file).
-The archive is only read. Archived again, what is the same is only checked.
+preview that is there with the same pass is taken as it is, and the page says when it was worked on since. While this goes on nobody can delete a preview or strip of the
+archive, and all have to be there at the end. A strip that is in another roll by now is not taken out of it: the opening is refused and names the roll. When the roll itself is still in the
+list, since only a part of its strips had gone, they come into it, and its name and notes stay as they are now. The roll says "from the archive" (`"archived"` in its file).
+The archive is only read. Archived again, what is the same is only checked. While a roll is archived or brought back, another scans folder cannot be chosen.
 
 ## The infrared
 

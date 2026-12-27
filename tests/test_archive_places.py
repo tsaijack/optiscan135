@@ -30,6 +30,7 @@ from optiscan.picture import irmarks
 
 A, B = before.A, before.B
 S, T, P = "20200101-110000", "20200101-120000", "20200101-100000"  # two strips and the preview both were made from
+NEWER = "20261225-100000"  # a preview made after it: the scanner goes on from the newest one
 OLD_TIME = 1_798_305_273_123_456_700
 
 
@@ -81,7 +82,7 @@ class Folders(unittest.TestCase):
 
     def listed(self, folder, files):
         """The list of the archive, as Finish.make writes it."""
-        kept = {"folder": folder.name, "strips": [S, T], "previews": [P], "missing": [], "unknown": [], "files": files}
+        kept = {"folder": folder.name, "strips": [S, T], "previews": [P] if (self.scans / P).exists() else [], "missing": [], "unknown": [], "files": files}
         return scankeep.note(self.top, {"version": 1, "roll": rolls.listed(self.scans)[0], "scans": kept}, "2026-12-27 05:00")
 
     def archived(self):
@@ -173,6 +174,21 @@ class Copied(Folders):
         (self.top / "scans" / S / "pass.raw").write_bytes(b"mine")
         self.right(self.archived())
         self.assertEqual((self.top / "scans" / S / "pass.raw").read_bytes(), b"mine")
+
+    def test_the_pictures_of_the_frames_of_a_strip_without_its_preview(self):
+        """clearing.remakeable keeps them, since they would come out otherwise: so they are copied, and another one in the archive or here is no small matter."""
+        shutil.rmtree(self.scans / P)
+        for name in (f"{S}/app-cache/meta-m1.json", f"{S}/app-cache/preview-1-m1.npy"):
+            self.put(name, b"as it was")
+        folder = self.archived()
+        self.right(folder)
+        self.assertEqual({n for n in scankeep.stamps(self.folders) if "app-cache" in n}, {f"{S}/app-cache/meta-m1.json", f"{S}/app-cache/preview-1-m1.npy"})  # and strip-1.jpg is none
+        (folder / S / "app-cache" / "preview-1-m1.npy").write_bytes(b"as it was not")
+        self.assertEqual(self.archived().name, "scans (2)")
+        self.put(f"{S}/app-cache/preview-1-m1.npy", b"another")
+        shutil.rmtree(self.scans / T)
+        with self.assertRaisesRegex(No, f"The strip {S} is in the scans folder already and is not as it was archived"):
+            scankeep.back(self.top, self.scans, lambda size: None)
 
     def test_a_link_in_a_strip(self):
         if not before.junction(self.scans / S / "way", self.top):
@@ -476,6 +492,79 @@ class Back(Folders):
         self.put(f"{S}/edit.json", '{"frames": {}}')
         self.refused(f"The strip {S} is in the scans folder already and is not as it was archived")
 
+    def test_a_strip_that_is_in_another_roll_is_not_taken_out_of_it(self):
+        self.archived()
+        shutil.rmtree(self.scans / T)
+        other = rolls.new(self.scans, "Best of", [S])
+        had = {r["id"]: r["strips"] for r in rolls.listed(self.scans)}
+        self.refused(f"The strip {S} is in the roll Best of now. Take it out of that roll first")
+        self.assertEqual({r["id"]: r["strips"] for r in rolls.listed(self.scans)}, had)
+        self.assertFalse((self.scans / T).exists())
+        rolls.undo(self.scans, other)
+        self.back()
+        self.assertEqual([(r["name"], r["strips"]) for r in rolls.listed(self.scans)], [("Holiday", [S, T])])
+        rolls.move(self.scans, [S, T], rolls.new(self.scans, "Best of"))
+        self.refused("its strips are in the roll Best of")
+
+    def test_a_strip_put_into_another_roll_while_the_rest_is_copied(self):
+        self.archived()
+        shutil.rmtree(self.scans / T)
+        done = []
+
+        def go_on(size):
+            if not done:
+                done.append(rolls.new(self.scans, "Best of", [S]))
+        with self.assertRaisesRegex(No, "in the scans folder again, whole, but not yet as a roll: The strip .* is in the roll Best of now"):
+            self.back(go_on=go_on)
+        self.assertEqual({r["name"]: r["strips"] for r in rolls.listed(self.scans)}["Best of"], [S])
+        self.assertFalse([p for p in self.scans.iterdir() if p.name.startswith(".")])
+        rolls.undo(self.scans, done[0])
+        self.assertEqual(self.back()["strips"], [S, T])
+
+    def test_into_the_roll_that_is_there_still(self):
+        """Only one of two strips had gone: the other comes back to it, and no second roll of the name is made."""
+        self.archived()
+        shutil.rmtree(self.scans / T)
+        rolls.forget(self.scans, T)
+        rolls.change(self.scans, self.roll, name="Summer", notes="written since")
+        got = self.back()
+        self.assertEqual((got["roll"], got["name"]), (self.roll, "Summer"))
+        self.assertEqual([(r["id"], r["name"], r["notes"], r["strips"]) for r in rolls.listed(self.scans)], [(self.roll, "Summer", "written since", [S, T])])
+        rolls.move(self.scans, [S, T])  # and an empty one, too
+        self.back()
+        self.assertEqual([(r["id"], r["strips"]) for r in rolls.listed(self.scans)], [(self.roll, [S, T])])
+
+    def test_the_preview_that_stayed_is_held_and_looked_at_again(self):
+        self.archived()
+        self.away()
+        self.back()
+        for name in (S, T):
+            shutil.rmtree(self.scans / name)
+        held = []
+        self.back(go_on=lambda size: held.append((self.scans / P) in before.exports.AT_WORK and (self.scans / S) in before.exports.AT_WORK))
+        self.assertEqual((set(held), before.exports.AT_WORK), ({True}, []))
+        for name in (S, T):
+            shutil.rmtree(self.scans / name)
+        at = []
+
+        def go_on(size):  # by another program: this one refuses
+            at.append(size)
+            if len(at) == 9:
+                shutil.rmtree(self.scans / P)
+        with self.assertRaisesRegex(No, f"{P} went out of the scans folder meanwhile. Nothing was changed"):
+            self.back(go_on=go_on)
+        self.assertEqual((sorted(p.name for p in self.scans.iterdir()), before.exports.AT_WORK), (["rolls"], []))
+        self.back()
+        self.assertTrue((self.scans / P / "pass.raw").exists())
+
+    def test_strips_that_are_there_and_in_no_roll_can_be_opened(self):
+        self.archived()
+        rolls.undo(self.scans, self.roll)
+        self.assertFalse(scankeep.found(self.top.parent, self.scans)[0]["here"])  # else its button is locked, and nothing else makes the roll again
+        self.back()
+        self.assertTrue(scankeep.found(self.top.parent, self.scans)[0]["here"])
+        self.assertEqual(rolls.listed(self.scans)[0]["strips"], [S, T])
+
     def test_no_room_and_a_disk_that_rounds(self):
         self.archived()
         self.away()
@@ -523,9 +612,15 @@ class Two(before.Roll):
         self.assertEqual(self.ask("POST", "/api/rolls/finish", {"what": "back", "path": str(path or self.archive)}), (200, {"started": "back"}))
         return self.until(lambda: self.ask("GET", "/api/rolls/finish")[1], lambda s: not s["running"], 180)
 
-    def gone(self):
-        s = self.does("remove", confirm=[A, B])
-        self.assertEqual((s["error"], self.trashed), (None, [A, B]))
+    def newer(self):
+        """A preview made later: the scanner goes on from it, and P is one of before."""
+        (self.scans / NEWER).mkdir()
+        (self.scans / NEWER / "pass.raw").write_bytes(bytes(6 * 648 * 40))
+        (self.scans / NEWER / "scan.json").write_text(json.dumps({"dpi": 300}))
+
+    def gone(self, previews=()):
+        s = self.does("remove", confirm=[A, B], previews=list(previews))
+        self.assertEqual((s["error"], self.trashed), (None, [A, B, *previews]))
         return s["gone"]
 
     def test_each_file_in_its_place_and_the_roll_opened_again(self):
@@ -537,7 +632,7 @@ class Two(before.Roll):
         self.assertFalse(self.archive.exists() or self.folder.exists())
         p = self.made()
         self.assertEqual(self.files(), ["contact-sheet.jpg", f"jpeg/{A}-frame-1.jpg", f"jpeg/{B}-frame-1.jpg"])
-        self.assertEqual(self.files(self.archive), ["darkroom-notes.txt", f"dng/{A}-frame-1.dng", f"dng/{B}-frame-1.dng", f"infrared/{A}-frame-1.tif", f"infrared/{B}-frame-1.tif"])
+        self.assertEqual(self.files(self.archive), ["contact-sheet.jpg", "darkroom-notes.txt", f"dng/{A}-frame-1.dng", f"dng/{B}-frame-1.dng", f"infrared/{A}-frame-1.tif", f"infrared/{B}-frame-1.tif"])
         self.assertEqual((p["folder"], p["archive"], p["kept"]["previews"], p["kept"]["folder"], p["refused"]), (str(self.folder), str(self.archive), [P], str(self.archive / "scans"), None))
         for name in ("edit.json", "scan.json", "dust-marks/marks.json"):
             self.assertEqual((self.archive / "darkroom" / A / name).read_bytes(), (self.scans / A / name).read_bytes())
@@ -545,7 +640,8 @@ class Two(before.Roll):
         for words in (f"The finished pictures are in another folder: {self.folder}", "scans      the original scans with the previews they need", "every sample as it was scanned"):
             self.assertIn(words, text)
         doc = json.loads((self.archive / "archive.json").read_text())
-        self.assertEqual({(f["in"], f["path"].split("/")[0]) for f in doc["files"]}, {("pictures", "jpeg"), ("pictures", "contact-sheet.jpg"), ("archive", "dng"), ("archive", "infrared"), ("archive", "darkroom"), ("archive", "darkroom-notes.txt")})
+        self.assertEqual({(f["in"], f["path"].split("/")[0]) for f in doc["files"]}, {("pictures", "jpeg"), ("pictures", "contact-sheet.jpg"), ("archive", "dng"), ("archive", "infrared"), ("archive", "darkroom"), ("archive", "darkroom-notes.txt"), ("archive", "contact-sheet.jpg")})
+        self.assertEqual((self.archive / "contact-sheet.jpg").read_bytes(), (self.folder / "contact-sheet.jpg").read_bytes())
         for f in doc["files"]:
             data = ((self.folder if f["in"] == "pictures" else self.archive) / f["path"]).read_bytes()
             self.assertEqual((len(data), rollfolder.checksum(data)), (f["bytes"], f["sha256"]))
@@ -554,7 +650,8 @@ class Two(before.Roll):
         self.assertEqual(everything(self.top / "disk"), had)
         states, wanted = self.states(), {n: scankeep.files_of(self.scans / n) for n in (A, B)}
         source = {rel: v for rel, v in everything(self.scans).items() if any(rel in w for w in wanted.values())}
-        self.assertEqual(self.gone(), {"strips": [A, B], "folder": str(self.archive), "kept": True})
+        self.assertEqual((p["going"], p["staying"]), ([], [[P, "the scanner may still scan from it"]]))
+        self.assertEqual(self.gone(), {"strips": [A, B], "previews": [], "stayed": [], "folder": str(self.archive), "pictures": str(self.folder), "kept": True, "roll": None})
         found = self.ask("GET", "/api/rolls/finish/archived")[1]["archives"]
         self.assertEqual([(a["name"], a["folder"], a["here"]) for a in found], [("Holiday", str(self.archive), False)])
         s = self.back()
@@ -572,12 +669,188 @@ class Two(before.Roll):
         self.assertEqual(everything(self.top / "disk"), had)
         self.assertIn("in the scans folder already", self.back()["error"])
 
+    def test_the_previews_go_with_their_strips(self):
+        self.newer()
+        self.ask("POST", "/api/rolls/move", {"strips": [P], "roll": self.roll, "before": A})
+        had = {rel: v for rel, v in everything(self.scans).items() if rel.startswith(P)}
+        p = self.made()
+        self.assertEqual((p["going"], p["staying"]), ([P], []))
+        self.assertEqual(p["scans"], sum(q.stat().st_size for n in (A, B, P) for q in (self.scans / n).rglob("*") if q.is_file()))
+        self.assertEqual(self.gone([P])["previews"], [P])
+        self.assertEqual((sorted(q.name for q in self.scans.iterdir() if q.is_dir()), self.ask("GET", "/api/rolls")[1]["rolls"]), ([NEWER, "rolls"], []))
+        self.assertIsNone(self.back()["error"])
+        self.assertEqual({rel: v for rel, v in everything(self.scans).items() if rel.startswith(P)}, had)
+        self.assertEqual(self.ask("GET", "/api/rolls")[1]["rolls"][0]["strips"], [P, A, B])
+
+    def test_a_preview_that_has_to_stay(self):
+        self.newer()
+        other = self.scans / "20261224-120000"
+        other.mkdir()
+        (other / "pass.raw").write_bytes(b"1")
+        (other / "scan.json").write_text(json.dumps({"dpi": 3600, "of": P}))
+        self.assertEqual(self.made()["staying"], [[P, "another scan needs it"]])
+        (other / "scan.json").write_text("{half")
+        self.assertIn("cannot be read", self.made()["staying"][0][1])
+        (other / "scan.json").write_text(json.dumps({"dpi": 3600}))
+        with mock.patch.object(type(self.station), "built_on", lambda station: {P}):
+            self.assertEqual(self.made()["staying"], [[P, "the scanner may still scan from it"]])
+        (self.scans / P / "export" / "jpeg").mkdir(parents=True)
+        (self.scans / P / "export" / "jpeg" / "a.jpg").write_bytes(b"a picture, which is in no archive")
+        self.assertEqual(self.made()["staying"], [[P, "exported files lie in it"]])
+        shutil.rmtree(self.scans / P / "export")
+        roll = self.ask("POST", "/api/rolls/new", {"name": "Other", "strips": [P]})[1]["id"]
+        self.assertEqual(self.made()["staying"], [[P, "it is in the roll Other"]])
+        self.ask("POST", "/api/rolls/undo", {"id": roll})
+        self.assertEqual(self.made()["going"], [P])
+        with mock.patch.object(type(self.station), "built_on", lambda station: {P}):  # since the question
+            g = self.does("remove", confirm=[A, B], previews=[P])["gone"]
+        self.assertEqual((self.trashed, g["previews"], g["stayed"]), ([A, B], [], [[P, "the scanner may still scan from it"]]))
+        self.assertTrue((self.scans / P / "pass.raw").exists())
+
+    def test_a_preview_goes_only_as_it_was_copied_and_when_it_was_asked_about(self):
+        self.newer()
+        self.made()
+        (self.scans / P / "cut.json").write_text("{}")
+        s = self.does("remove", confirm=[A, B], previews=[P])
+        self.assertIn(f"{P}/cut.json changed after", s["error"])
+        self.made()
+        path = max(self.archive.glob("scans*")) / P / "pass.raw"
+        at = path.stat().st_mtime_ns
+        path.write_bytes(b"\1" + path.read_bytes()[1:])
+        os.utime(path, ns=(at, at))
+        self.assertIn("is not as it was written", self.does("remove", confirm=[A, B], previews=[P])["error"])
+        self.made()
+        self.assertIn("not those in the archive", self.does("remove", confirm=[A, B], previews=[NEWER])["error"])
+        self.assertEqual(self.trashed, [])
+        self.made()
+        self.assertEqual(self.gone()["previews"], [])  # nobody asked
+        self.assertTrue((self.scans / P / "pass.raw").exists())
+
+    def test_a_preview_that_windows_does_not_take(self):
+        self.newer()
+        self.made()
+
+        def trash(folder, seconds=10.0):
+            if folder.name == P:
+                raise before.recycle.Refused("Windows did not take it.")
+            self.trash(folder)
+        with mock.patch.object(before.recycle, "trash", trash):
+            g = self.does("remove", confirm=[A, B], previews=[P])["gone"]
+        self.assertEqual((g["strips"], g["previews"], g["stayed"], g["roll"], finish.GOING), ([A, B], [], [[P, "Windows did not take it."]], None, set()))
+        self.assertTrue((self.scans / P / "pass.raw").exists())
+
+    def test_a_roll_that_is_changed_after_the_archive(self):
+        for keep in (True, False):
+            self.keep = keep
+            for change in ({"name": f"Summer {keep}"}, {"notes": f"from Oma {keep}"}):
+                with self.subTest(keep=keep, change=change):
+                    self.made()
+                    self.ask("POST", "/api/rolls/change", {"id": self.roll, **change})
+                    self.stay("the name, the notes or a setting of the roll was changed")
+        self.keep = True
+        self.made()
+
+        def trash(folder, seconds=10.0):  # and at the last moment
+            self.trash(folder)
+            rolls.change(self.scans, self.roll, notes="written while they went")
+        with mock.patch.object(before.recycle, "trash", trash):
+            g = self.gone()
+        self.assertEqual(g["roll"], "it was changed while its strips went")
+        r = self.ask("GET", "/api/rolls")[1]["rolls"][0]
+        self.assertEqual((r["id"], r["notes"], r["strips"]), (self.roll, "written while they went", []))
+        self.assertEqual(self.back()["error"], None)
+        self.assertEqual([(r["id"], r["notes"], r["strips"]) for r in self.ask("GET", "/api/rolls")[1]["rolls"]], [(self.roll, "written while they went", [A, B])])
+
+    def test_a_roll_that_is_changed_while_it_is_archived(self):
+        real, done = scankeep.Copy.write, []
+
+        def write(copy):
+            got = real(copy)
+            if len(done) < 1:
+                done.append(1)
+                rolls.change(self.scans, self.roll, notes="a word more")
+            return got
+        for keep in (False, True):
+            self.keep, done[:] = keep, []
+            rolls.change(self.scans, self.roll, notes="")
+            with mock.patch.object(scankeep.Copy, "write", write):
+                self.made()
+            self.assertEqual(scankeep.listed(self.archive)[0][1]["roll"]["notes"], "a word more")
+            self.assertIn("a word more", max(self.archive.glob("darkroom-notes*.txt"), key=lambda p: p.stat().st_mtime_ns).read_text("utf-8-sig"))
+        self.gone()
+
+    def test_work_of_the_person_after_an_archive_without_the_scans(self):
+        """What no key of a frame says: the marks looked at, a repair, a repaired picture, a file of the person's own."""
+        self.keep = False
+        self.mark(A, 1)
+        marks = self.scans / A / "dust-marks"
+
+        def looked_at():
+            doc = json.loads((marks / "marks.json").read_text())
+            doc["frames"]["1"]["checked"] = True
+            (marks / "marks.json").write_text(json.dumps(doc))
+        for what, change, words in (("checked", looked_at, "marks.json changed"), ("a repair", lambda: (marks / "patch-2.npz").write_bytes(b"a repair"), "patch-2.npz changed"),
+                                    ("its picture", lambda: (marks / "repaired-2.jpg").write_bytes(b"a picture"), "repaired-2.jpg changed"), ("less", lambda: (marks / "repaired-2.jpg").unlink(), "repaired-2.jpg changed")):
+            with self.subTest(what=what):
+                self.made()
+                change()
+                self.stay(words)
+
+    def test_a_repair_made_while_it_is_archived_is_in_the_picture(self):
+        self.mark(A, 1)
+        marks = dust.marks_of(self.held(A))
+
+        def none(tile, hidden):
+            raise RuntimeError("no model here")
+        marks.fill = none
+        real, done = scankeep.Copy.write, []
+
+        def write(copy):
+            if not done:
+                done.append(1)
+                marks.fill = self.fill
+                self.ask("POST", f"/api/dust/repair/1?scan={A}")
+                self.until(lambda: self.job(A), lambda j: not j["running"])
+            return real(copy)
+        self.keep = False
+        with mock.patch.object(scankeep.Copy, "write", write):
+            self.assertEqual(self.made()["unrepaired"], [])
+        self.assertTrue((self.folder / "jpeg" / f"{A}-frame-1-v2.jpg").exists())
+
+    def test_no_other_scans_folder_meanwhile(self):
+        real, said, other = scankeep.write, [], self.top / "other scans"
+
+        def write(value, path, *a, **k):
+            if path.name == "infrared.raw":
+                said.append(self.ask("POST", "/api/scans/folder", {"path": str(other)}))
+            return real(value, path, *a, **k)
+        with mock.patch.object(scankeep, "write", write):
+            self.made()
+            self.gone()
+            self.assertIsNone(self.back()["error"])
+        self.assertEqual({(status, "being archived or brought back" in d["error"]) for status, d in said}, {(409, True)})
+        self.assertEqual(before.server.scanner.SCANS.resolve(), self.scans.resolve())
+
+    def test_what_is_copied_when_stop_is_pressed_is_known_to_the_page(self):
+        real, seen = scankeep.write, []
+
+        def write(value, path, *a, **k):
+            if path.name == "infrared.raw":
+                seen.append(finish.finish.state["copying"])
+            return real(value, path, *a, **k)
+        with mock.patch.object(scankeep, "write", write):
+            self.made()
+        self.assertEqual((set(seen), finish.finish.state["copying"]), ({True}, False))
+
     def test_without_the_scans(self):
         self.keep = False
-        self.assertIsNone(self.made()["kept"])
+        self.newer()
+        p = self.made()
+        self.assertEqual((p["kept"], p["going"], p["staying"]), (None, [], []))
         self.assertFalse((self.archive / "scans").exists())
         self.assertIn("The original scans were not kept", (self.archive / "darkroom-notes.txt").read_text("utf-8-sig"))
         self.gone()
+        self.assertTrue((self.scans / P / "pass.raw").exists())  # it is in no archive
         self.assertIn("without its scans", self.back()["error"])
 
     def test_nothing_goes_when_anything_changed(self):
