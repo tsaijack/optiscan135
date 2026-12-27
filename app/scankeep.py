@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic  # noqa: E402
 import clearing  # noqa: E402  (app/clearing.py)
+import exports  # noqa: E402  (app/exports.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import projects  # noqa: E402  (app/projects.py)
 import rollfolder  # noqa: E402  (app/rollfolder.py)
@@ -37,7 +38,9 @@ SETTINGS = ("scan.json", "cut.json", "edit.json", "film-line.json", "roll-start.
 COMING = ".from-archive-"  # a folder in the scans folder in which a roll is put together before its strips get their places
 ROUNDS = 4
 TMP = re.compile(r".+\.\d+-\d+\.tmp")  # as atomic names a file that is being written
-LOOSE = re.compile(r"app-cache/(?!auto-crop).*|dust-marks/infrared-\d+\.(json|jpg|npz)")  # of a strip: kept for speed, and made anew whenever it does not fit: a change there is none of the person's
+# of a strip: kept for speed, and made anew whenever it does not fit: a change there is none of the person's. Not the pictures of its frames, meta-* and preview-*: `files_of` gives them
+# only where they would not come out the same again (clearing.remakeable), as in a strip whose preview is gone
+LOOSE = re.compile(r"app-cache/(?!auto-crop|meta-|preview-).*|dust-marks/infrared-\d+\.(json|jpg|npz)")
 GONE = (2, 3, 21, 53, 55, 59, 64, 67, 121, 433, 483, 1005, 1006, 1117, 1167)  # winerror: the disk or the share is not there any more
 _nothing = lambda *a, **k: None  # noqa: E731
 
@@ -395,8 +398,8 @@ def _of(folder: Path) -> dict:
 
 
 def found(place: Path, scans: Path) -> list:
-    """The archives in the folder `place` that hold scans, for the page: [{"folder", "name", "made", "strips", "bytes", "here": all of it is in the scans folder}]."""
-    out = []
+    """The archives in the folder `place` that hold scans, for the page: [{"folder", "name", "made", "strips", "bytes", "here": it is in the scans folder, as `back` has it}]."""
+    out, rolled = [], rolls.listed(scans)
     try:
         inside = sorted(p for p in place.iterdir() if p.is_dir() and any(p.glob("archive*.json")))
     except OSError:
@@ -407,11 +410,28 @@ def found(place: Path, scans: Path) -> list:
         except No:
             continue
         out.append({"folder": str(folder), "name": str(a["roll"]["name"]), "made": a["made"], "strips": len(a["strips"]), "bytes": sum(f["bytes"] for f in a["files"].values()),
-                    "here": all((scans / n / "pass.raw").is_file() for n in a["strips"])})
+                    "here": _here(scans, a, rolled)})
     return sorted(out, key=lambda a: a["made"], reverse=True)
 
 
 # ---- and back ----
+def _in_rolls(a: dict, every: list) -> dict:
+    """{strip of the archive: the roll it is in now}."""
+    return {n: r for r in every for n in r["strips"] if n in a["strips"]}
+
+
+def _here(scans: Path, a: dict, every: list) -> bool:
+    """Whether there is nothing to bring back: every strip is there and in a roll. The page locks its button by it, and `back` refuses by it."""
+    return set(_in_rolls(a, every)) == set(a["strips"]) and all((scans / n / "pass.raw").is_file() for n in a["strips"])
+
+
+def _of_another(a: dict, every: list) -> None:
+    """`No` when a strip of the archive is in another roll by now: the person put it there, and it is not taken out without a word."""
+    for n, r in _in_rolls(a, every).items():
+        if r["id"] != a["roll"].get("id"):
+            raise No(f"The strip {n} is in the roll {r['name']} now. Take it out of that roll first (by the menu of the strip), then open the archive again.")
+
+
 def _same(scans: Path, name: str, files: dict, go_on) -> bool:
     """Whether the strip `name` in the scans folder is the one of the archive, to the byte."""
     folder = scans / name
@@ -439,11 +459,26 @@ def back(folder: Path, scans: Path, room, go_on=_nothing, about=_nothing) -> dic
     worked on since}. The archive is only read.
     Everything is put together in a folder of its own and proved by the list of the archive before the first strip gets its place, and nothing that is in the
     scans folder is written over. `room(bytes)` raises when they do not fit; `about(bytes)` hears how much there is to do."""
-    a = _of(folder)
-    known = {n for r in rolls.listed(scans) for n in r["strips"]}
+    a, scans = _of(folder), scans.resolve()
+    held = [scans / n for n in (*a["previews"], *a["strips"])]
+    exports.AT_WORK.extend(held)  # nobody deletes or clears those that are there, or that come: a preview lies there for minutes with nothing that needs it
+    try:
+        return _back(folder, a, scans, room, go_on, about)
+    finally:
+        for at in held:
+            exports.AT_WORK.remove(at)
+
+
+def _back(folder: Path, a: dict, scans: Path, room, go_on, about) -> dict:
+    every = rolls.listed(scans)
+    if _here(scans, a, every):
+        others = sorted({r["name"] for r in _in_rolls(a, every).values() if r["id"] != a["roll"].get("id")})
+        raise No(f"{a['roll']['name']} is in the scans folder already" + (f": its strips are in the roll {', '.join(others)}." if others else "."))
+    try:
+        _of_another(a, every)
+    except No as e:
+        raise No(f"{e} Nothing was changed.") from None
     here = [n for n in (*a["previews"], *a["strips"]) if os.path.lexists(scans / n)]
-    if all(n in here and n in known for n in a["strips"]):
-        raise No(f"{a['roll']['name']} is in the scans folder already.")
     about(sum(f["bytes"] for rel, f in a["files"].items() if rel.split("/")[0] in here and not loose(rel)))
     changed = [n for n in here if not _same(scans, n, a["files"], go_on)]
     for name in changed:
@@ -478,35 +513,56 @@ def back(folder: Path, scans: Path, room, go_on=_nothing, about=_nothing) -> dic
                 raise No(f"The copy of {rel} is not like it. Nothing was changed.")
         Copy._times(coming, {rel: a["folder"] / rel for rel in new})
         go_on(0)
+        went = _missing(scans, here)  # what was there when all this began, minutes ago
+        if went:
+            raise No(f"{went} went out of the scans folder meanwhile. Nothing was changed. Open the archive again: it is brought back too.")
         for name in (*a["previews"], *a["strips"]):  # a strip never stands there without its preview
             if name not in here:
                 if os.path.lexists(scans / name):
                     raise No(f"{name} came into the scans folder meanwhile. It was left alone.")
                 atomic.patiently(lambda: os.rename(coming / name, scans / name))
                 placed.append(name)
-        return {"roll": _rolled(scans, a, folder), "strips": a["strips"], "name": a["roll"]["name"], "changed": changed}
+        went = _missing(scans, (*a["previews"], *a["strips"]))
+        if went:
+            raise No(f"{went} went out of the scans folder meanwhile.")
+        roll, name = _rolled(scans, a, folder)
+        return {"roll": roll, "strips": a["strips"], "name": name, "changed": changed}
     except BaseException as e:
         if placed and isinstance(e, (No, OSError)):
+            if all(rel.split("/")[0] in placed for rel in new):
+                raise No(f"The scans are in the scans folder again, whole, but not yet as a roll: {e} Open the archive again after it: what is there is taken as it is.") from None
             raise No(f"{len(placed)} of {len(new and {rel.split('/')[0] for rel in new})} folders are in the scans folder again, whole; the rest is not: {e} Open it again from the archive: what is there is taken as it is.") from None
         raise
     finally:
         _tidy(coming, a["files"])
 
 
-def _rolled(scans: Path, a: dict, folder: Path) -> str:
-    """The roll itself, with a word that it comes from an archive; under another id when a roll has its own."""
+def _missing(scans: Path, names) -> str | None:
+    """The first of these scans that is not there."""
+    return next((n for n in names if not (scans / n / "pass.raw").is_file()), None)
+
+
+def _rolled(scans: Path, a: dict, folder: Path) -> tuple[str, str]:
+    """The roll itself, with a word that it comes from an archive: (its id, its name). When it is there still, since only a part of its strips had gone, they come
+    into it, and its name and its notes stay as they are now."""
     with rolls._changing:
         every, wanted = rolls.listed(scans), str(a["roll"].get("id"))
+        _of_another(a, every)  # once more: minutes have gone by
+        named = {n for r in every if r["id"] != wanted for n in r["strips"]}  # a preview may be in another roll: it stays there
+        there = a["roll"].get("strips") if isinstance(a["roll"].get("strips"), list) else []
+        mine = [n for n in there if n in a["strips"] or n in a["previews"] and n not in named]
+        mine += [n for n in a["strips"] if n not in mine]
+        came = {"archived": {"folder": str(folder), "made": a["made"]}}
+        own = next((r for r in every if r["id"] == wanted), None)
+        if own is not None:
+            rolls._write(scans, own, strips=[*mine, *(n for n in own["strips"] if n not in mine)], **came)
+            return own["id"], own["name"]
         taken = {r["id"] for r in every}
         ids = (wanted if rolls.ID.fullmatch(wanted) else "archived", *(f"archived-{k}" for k in range(2, 10 ** 6)))
         roll = next(i for i in ids if i not in taken and not (scans / rolls.FOLDER / f"{i}.json").exists())
-        strips = [n for n in a["roll"].get("strips") or [] if n in a["strips"]] if isinstance(a["roll"].get("strips"), list) else []
         order = max([len(every), *(int(r["order"]) + 1 for r in every if isinstance(r["order"], (int, float)))])
-        for r in every:  # a strip that stayed and was put elsewhere comes back to its roll
-            if set(r["strips"]) & set(a["strips"]):
-                rolls._write(scans, r, strips=[n for n in r["strips"] if n not in a["strips"]])
-        rolls._write(scans, {**{k: v for k, v in a["roll"].items() if k != "archived"}, "id": roll, "strips": strips or a["strips"], "order": order, "archived": {"folder": str(folder), "made": a["made"]}})
-        return roll
+        rolls._write(scans, {**a["roll"], "id": roll, "strips": mine, "order": order, **came})
+        return roll, a["roll"]["name"]
 
 
 def _tidy(coming: Path, files: dict) -> None:
