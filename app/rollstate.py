@@ -15,13 +15,13 @@ import re
 import sys
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import colournoise  # noqa: E402  (app/colournoise.py)
 import dust  # noqa: E402  (app/dust.py)
+import filmkind  # noqa: E402  (app/filmkind.py)
 import framelist  # noqa: E402  (app/framelist.py)
 import joins  # noqa: E402  (app/joins.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
@@ -145,7 +145,7 @@ class Look(dust.Marks):
 # ---- the word of every frame of a strip, for each control ----
 def film_of(folder: Path, scan) -> str:
     """"" for a colour negative that can go from one develop to the other, else why not (rollstart._takes)."""
-    film = scan.film if scan is not None else openscan.Scan._film(SimpleNamespace(dir=folder))
+    film = scan.film if scan is not None else filmkind.of(folder)
     if (scan.by_hand if scan is not None else joins.model_of(folder).key in models.BY_HAND):
         return "hand"
     return "" if film == "colour" else film
@@ -260,7 +260,7 @@ MADE = re.compile(r"marks\.json|(patch|mould)-\d+\.npz|repaired-\d+\.jpg")
 
 def _stamp(folder: Path, scan) -> tuple:
     of = [] if scan is None else [id(scan), scan.start.mark, scan.film, bool(scan.mirror)]
-    for path in [*(folder / n for n in FILES), scan_prefs(), openscan.scanner.SCANS / openscan.scanner.CALIBRATION_FILE]:
+    for path in [*(folder / n for n in FILES), openscan.scanner.SCANS / openscan.scanner.CALIBRATION_FILE]:
         try:
             s = path.stat()
             of.append((s.st_mtime_ns, s.st_size))
@@ -273,10 +273,6 @@ def _stamp(folder: Path, scan) -> tuple:
         except OSError:
             pass
     return tuple(of)
-
-
-def scan_prefs() -> Path:
-    return openscan.scanner.SCANS / openscan.scanner.PREFS_FILE  # the film of a scan that does not say it
 
 
 def _of_marks(folder: Path, scan, part: str) -> list:

@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import dust  # noqa: E402  (app/dust.py)
-import jsonfile  # noqa: E402  (app/jsonfile.py)
+import filmkind  # noqa: E402  (app/filmkind.py)
 import mouldwork  # noqa: E402  (app/mouldwork.py)
 import rolls  # noqa: E402  (app/rolls.py)
 import rollstart  # noqa: E402  (app/rollstart.py)
@@ -56,7 +56,7 @@ def joined(scans: Path, roll: str, names: list) -> None:
 
 def begins(scans: Path, roll: dict) -> str:
     """What new strips of the roll start with, for the Scan window. "" for slides, which have none of it."""
-    film = jsonfile.read(scans / scanner.PREFS_FILE).get("film")  # the one chosen last is that of the next scan
+    film = filmkind.chosen(scans)
     if film == "positive":
         return ""
     to = rollstart.CLASSIC if film == "bw" else develop(roll) or rollstart.NEW_DEVELOP

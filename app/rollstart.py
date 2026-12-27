@@ -30,11 +30,11 @@ import sys
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
 
+import filmkind  # app/filmkind.py
 import jsonfile  # app/jsonfile.py; its import of optiscan needs the path the editor has set
 from optiscan import atomic
 from optiscan.picture import chain, develop, natural, negative
@@ -429,9 +429,7 @@ def first(folder: Path) -> dict:
     """What roll-start.json would say of a strip that has none yet: something for a new scan that begins with Natural alone."""
     if jsonfile.read(folder / "scan.json").get("develop") != NATURAL:
         return {}
-    import openscan
-    film = openscan.Scan._film(SimpleNamespace(dir=folder))  # a new scan does not say its film: it is the one last chosen in the page
-    return {"version": VERSION, "roll": OWN, "stay": {}, "starts": {OWN: _blank()}, "cmy": {}} if film == "colour" else {}
+    return {"version": VERSION, "roll": OWN, "stay": {}, "starts": {OWN: _blank()}, "cmy": {}} if filmkind.of(folder) == "colour" else {}
 
 
 def _blank() -> dict:

@@ -49,7 +49,7 @@ class Develop(switch.Files):
     def fresh(self, *names):
         """Scans just made: Natural, as every new one."""
         for name in names:
-            (self.scans / name / "scan.json").write_text(json.dumps({**newscan.said(), "film": "colour"}))
+            (self.scans / name / "scan.json").write_text(json.dumps(newscan.said("colour")))
             self.edit(name, {})
 
     def develops(self, *names):
