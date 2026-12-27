@@ -838,6 +838,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": str(e)}, 400)
         if not folder.is_absolute():
             return self.json({"error": "not a folder: " + str(folder)}, 400)
+        try:
+            places.refused(folder)  # nothing was written into it yet
+        except places.No as e:
+            return self.json({"error": str(e)}, 400)
         if body.get("here") or body.get("default") or folder.is_dir() and not scanner.holds(folder):
             places.anew(folder)  # taken as it is, whatever was in it before
         elif not folder.is_dir() and (places.was_used(folder) or scanner.away(folder)):  # not made anew: it would be on another disk

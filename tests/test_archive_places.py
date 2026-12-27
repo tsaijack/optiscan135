@@ -713,6 +713,7 @@ class Two(before.Roll):
         doc = json.loads((self.archive / "archive.json").read_text())
         self.assertEqual({(f["in"], f["path"].split("/")[0]) for f in doc["files"]}, {("pictures", "jpeg"), ("pictures", "contact-sheet.jpg"), ("archive", "dng"), ("archive", "infrared"), ("archive", "darkroom"), ("archive", "darkroom-notes.txt"), ("archive", "contact-sheet.jpg")})
         self.assertEqual((self.archive / "contact-sheet.jpg").read_bytes(), (self.folder / "contact-sheet.jpg").read_bytes())
+        self.assertEqual([scankeep.archive_of(f) for f in (self.archive, self.archive / "scans" / A, self.place, self.scans)], [self.archive, self.archive, None, None])  # app/places.py
         for f in doc["files"]:
             data = ((self.folder if f["in"] == "pictures" else self.archive) / f["path"]).read_bytes()
             self.assertEqual((len(data), rollfolder.checksum(data)), (f["bytes"], f["sha256"]))
@@ -989,7 +990,7 @@ class Two(before.Roll):
             return real(value, path, *a, **k)
         with mock.patch.object(scankeep, "write", write):
             s = self.does("make", scans=True, leave=[[n, k] for n in (A, B) for k in range(2, 7)])
-        self.assertIn("is not there any more: was its disk taken away? The scans are where they were.", s["error"].replace(". The", " The"))
+        self.assertIn("is not there any more: was its disk taken away? The scans are where they were.", s["error"])
         now = {rel: v for rel, v in everything(self.scans).items() if "app-cache" not in rel}
         self.assertEqual({rel: v for rel, v in now.items() if not rel.endswith("exports.json") and not rel.startswith("rolls/")}, {rel: v for rel, v in had.items() if not rel.startswith("rolls/")})
         self.stay("has to be created first")

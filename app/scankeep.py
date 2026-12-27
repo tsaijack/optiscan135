@@ -357,6 +357,17 @@ def _lists(folder: Path) -> dict:
     return dict(sorted((int(m[1] or 1), p) for m, p in found if m))
 
 
+def archive_of(folder: Path) -> Path | None:
+    """The archive that `folder` is or lies in; None when it is in none. By what is there, without opening the list: one that cannot be read is one too."""
+    for f in dict.fromkeys(at for p in (Path(folder), Path(folder).resolve()) for at in (p, *p.parents)):
+        try:
+            if (f / DARKROOM).is_dir() and _lists(f):
+                return f
+        except OSError:  # that folder cannot be looked into
+            continue
+    return None
+
+
 def listed(folder: Path) -> list:
     """What they say, the newest first: [(its path, what it says)]. A damaged one counts as none. One that cannot be read now raises OSError: the one before it
     says how the roll was at an earlier time."""
@@ -606,3 +617,9 @@ def why(e: OSError, *places) -> str:
                 continue
         return f"The folder {place} is not there any more: was its disk taken away?"
     return "The disk is not there any more" if getattr(e, "winerror", None) in GONE[2:] else str(e.strerror or e)
+
+
+def sentence(e: OSError, *places) -> str:
+    """`why` with its full stop, unless it asks something."""
+    text = why(e, *places)
+    return text if text.endswith(("?", ".")) else f"{text}."

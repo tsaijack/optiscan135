@@ -163,11 +163,24 @@ def along(old: Path, new: Path) -> None:
 
 
 # ---- which folder ----
+def in_archive(folder: Path) -> bool:
+    """Whether the folder is the archive of a roll or lies in one. No strips are scanned or worked on there: it is what the person keeps for good,
+    and one changed file is enough that the list of the archive does not fit any more (scankeep.back)."""
+    import scankeep  # here: it loads most of the editor, and packaging/optiscan_app.py asks this module before that
+    return scankeep.archive_of(folder) is not None
+
+
+def refused(folder: Path) -> None:
+    """No for a folder that is not taken, however it was named."""
+    if in_archive(folder):
+        raise No("This is the archive of a roll, which stays as it is: to work on that roll, bring it back with “Open archived roll…” on the Rolls page.")
+
+
 def this_computer(default: Path | None) -> Path:
     """The place on the disk of this computer: the one used last there, else the one the program starts with."""
     for e in list(_known):
         folder = Path(e["path"])
-        if folder.is_relative_to(Path.home()) and folder.is_dir():
+        if folder.is_relative_to(Path.home()) and folder.is_dir() and not in_archive(folder):
             return folder
     return default or Path.home() / "OptiScan"
 
@@ -176,6 +189,7 @@ def picked(folder: Path, current: Path) -> Path:
     """The place for a folder the person picked: itself when it is a scans folder or empty, else a folder of its own in it, so that
     strips never lie among other things. No for one inside a scan or inside the scans folder in use."""
     folder = Path(folder)
+    refused(folder)
     if (folder / "pass.raw").exists():
         raise No("This is the folder of one strip. Choose the folder the strips are to lie in.")
     if folder != current and folder.is_relative_to(current):
@@ -198,6 +212,8 @@ def others(current: Path) -> list:
             continue
         there = scanner.holds(folder)
         if not there and folder.anchor == Path.home().anchor and os.path.isdir(folder.anchor) and scanner.WINDOWS:
+            continue
+        if there and in_archive(folder):  # taken before this was refused
             continue
         rolls = 0
         with contextlib.suppress(OSError):

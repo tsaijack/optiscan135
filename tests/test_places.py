@@ -144,6 +144,27 @@ class AnotherPlace(Base):
             self.assertRaises(places.No, places.picked, no, pictures / places.INSIDE)
         self.assertEqual(places.picked(self.d, self.c), self.d)
 
+    def test_the_archive_of_a_roll_is_no_place(self):
+        archive = self.home / "archive" / "Summer"
+        scans = archive / "scans"
+        self.filled(scans, step=1)
+        (archive / "darkroom").mkdir()
+        (archive / "archive-v2.json").write_text("{")  # what it says does not matter
+        places.now(scans, used=True)  # as it was taken before
+        places.now(self.d)
+        before = self.tree(archive)
+        with mock.patch.object(server.desktop, "choose_folder") as chosen, mock.patch.object(server, "DEFAULT_SCANS", scans):
+            for folder in (archive, scans, scans / "rolls", archive / "new"):
+                chosen.return_value = folder
+                for body in ({}, {"path": str(folder)}):
+                    self.assertIn("Open archived roll", self.go(body, 400)["error"], (folder, body))
+            self.go({"default": True}, 400)
+            self.go({"place": str(scans)}, 409)
+        self.assertEqual((self.about()["others"], places.this_computer(self.c)), ([], self.c))
+        self.assertEqual((self.tree(archive), (archive / "new").exists(), scanner.SCANS), (before, False, self.d))
+        # the folder that the archives lie in holds other things
+        self.assertEqual(places.picked(archive.parent, self.d), archive.parent / places.INSIDE)
+
     def test_a_stop_in_the_middle_leaves_the_place_before(self):
         with mock.patch.object(places, "written", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             handler = SimpleNamespace(json=lambda *a: a, none_open=lambda: None)

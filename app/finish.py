@@ -109,7 +109,7 @@ class Finish:
             self.say(error=str(e))
         except OSError as e:
             traceback.print_exc()
-            self.say(error=f"{scankeep.why(e, *self.places)}. {'The archive is as it was.' if self.state['what'] == 'back' else 'The scans are where they were.'}")
+            self.say(error=f"{scankeep.sentence(e, *self.places)} {'The archive is as it was.' if self.state['what'] == 'back' else 'The scans are where they were.'}")
         except Exception as e:  # said, and nothing goes
             traceback.print_exc()
             self.say(error=f"{type(e).__name__}: {e}. The scans are where they were.")
@@ -223,7 +223,7 @@ class Finish:
         except No as e:
             return {**out, "problem": str(e)}
         except OSError as e:
-            return {**out, "problem": f"{scankeep.why(e, folder)}."}
+            return {**out, "problem": scankeep.sentence(e, folder)}
         return {**out, "folder": str(folder), "cloud": rollfolder.cloud(folder)}
 
     def _wanted(self, scans: Path, roll: str, folders: list, top: Path):
