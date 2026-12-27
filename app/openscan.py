@@ -27,6 +27,7 @@ from optiscan import atomic, editor8200i, framefind, frames, meter, models, stor
 from optiscan.picture import chain, chroma, colour, crop, defects, detail, develop, fill, natural, negative, noise, sharpness, stripes  # noqa: E402
 from optiscan.picture.threads import by_parts  # noqa: E402
 import colournoise  # noqa: E402  (app/colournoise.py)
+import filmkind  # noqa: E402  (app/filmkind.py)
 import joins  # noqa: E402  (app/joins.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import memory  # noqa: E402  (app/memory.py)
@@ -68,7 +69,7 @@ def measure_binning(dpi: int) -> int:
     return 3 if dpi >= frames.DPI else 1
 
 
-FILMS = ("colour", "bw", "positive")  # what the film is: a colour negative, a black and white negative, a positive (a slide, E6)
+FILMS = filmkind.FILMS
 
 
 def strip_numbers(data, windows, dpi: int, mirror: bool, gains, previews=None, strip: dict | None = None, positive: bool = False, own: bool = False) -> dict:
@@ -349,7 +350,7 @@ class Scan(Exports):
         self.kept = threading.Event()  # the cache files of this opening are written, or will not be
         self.dropped = False  # replaced while it was opened: the rest of the opening is not done (Dropped)
         self.first: list = []  # the frames to measure and show first: those whose windows the person just changed
-        self.film = self._film()
+        self.film = filmkind.of(directory)
         self.model = joins.model_of(directory)
         self.by_hand = self.model.key in models.BY_HAND  # frame by frame, the holder pushed by hand: the pixels across are lines of its carriage
         self.scale = joins.scale_for(self.model, directory)  # what the samples are reckoned with for how full the scale was
@@ -510,17 +511,6 @@ class Scan(Exports):
     @property
     def positive(self) -> bool:
         return self.film == "positive"
-
-    def _film(self) -> str:
-        """What the film is (FILMS): what scan.json says ("film"; "bw" in scans made before the positive), else the
-        choice last made in the page."""
-        for path in (self.dir / "scan.json", scanner.SCANS / scanner.PREFS_FILE):
-            kept = jsonfile.read(path)
-            if kept.get("film") in FILMS:
-                return kept["film"]
-            if isinstance(kept.get("bw"), bool):
-                return "bw" if kept["bw"] else "colour"
-        return "colour"
 
     def set_film(self, film: str) -> bool:
         """Keeps the choice with the scan. Between colour and black and white the pictures are not made again: the

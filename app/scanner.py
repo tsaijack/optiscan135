@@ -36,6 +36,7 @@ from optiscan.driver135i import Driver135i  # noqa: E402
 from optiscan.usbio import LibusbNotFound, ProtocolError, ScannerNotFound, UsbIo  # noqa: E402
 from optiscan import editor8200i  # noqa: E402
 from optiscan.picture import defects, fill, infrared, negative, wide  # noqa: E402  (numpy, like the rest of the station)
+import filmkind  # noqa: E402  (app/filmkind.py)
 import newscan  # noqa: E402  (app/newscan.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import nextstrip  # noqa: E402  (app/nextstrip.py)
@@ -1334,9 +1335,8 @@ class Station(LivePicture):
         if film is None or not (film / "scan.json").exists():
             return {}
         kept = jsonfile.read(film / "scan.json")
-        said = kept if "film" in kept or "bw" in kept else jsonfile.read(self.scans / PREFS_FILE)  # as openscan.Scan._film
         picture = negative.window(block, *window, editor8200i.PREVIEW_DPI)
-        base = film_base(kept.get("base"), {name: picture}, said.get("film") == "positive")
+        base = film_base(kept.get("base"), {name: picture}, filmkind.of(film) == "positive")
         if base is None:
             return {}
         jsonfile.change(film / "scan.json", base=base)
@@ -1344,7 +1344,7 @@ class Station(LivePicture):
 
     def _frame(self, dpi: int, exposure, mirror: bool, colours: bool = False) -> None:
         driver, preview = self._driver, dpi == editor8200i.PREVIEW_DPI
-        of, said = driver.of, {}
+        of, said, film = driver.of, {}, filmkind.chosen(self.scans)
         capture = infrared_choice(self.scans, driver.name)["capture"]  # Settings, "Infrared capture"
         lost, stopped = [], None  # what of the frame a failure or a Stop left out, and what the person was told of that
         infra, infra_from = None, "scan"
@@ -1399,10 +1399,10 @@ class Station(LivePicture):
             out.mkdir(parents=True)
             self._store(out, dpi, block)
             atomic.write(out / CUT_FILE, json.dumps({"windows": [window]}))
-            jsonfile.change(out / "scan.json", dpi=dpi, exposure=1, mirror=mirror, model=driver.key, **said, **self._film_base(out.name, block, window))
+            jsonfile.change(out / "scan.json", dpi=dpi, exposure=1, mirror=mirror, model=driver.key, film=film, **said, **self._film_base(out.name, block, window))
         else:
             out, count = self._add_frame(dpi, block, window, None if infra is None else editor8200i.as_infrared(layer, dpi),
-                                         {"exposure": exposure, "passes": sweep}, said, mirror)
+                                         {"exposure": exposure, "passes": sweep}, said, mirror, film)
         if not preview and hasattr(driver, "pushed"):
             driver.pushed()  # the simulation: the holder stands at the next frame
         with self._lock:
@@ -1471,8 +1471,8 @@ class Station(LivePicture):
             raise
         atomic.write(out / "pass.json", json.dumps({"line_pixels": pixels, "dpi": dpi, "lines": first + len(block)}, indent=1))
 
-    def _add_frame(self, dpi: int, block: np.ndarray, window: list, infra: np.ndarray | None, made: dict, said: dict, mirror: bool) -> tuple:
-        """A frame added to the scan of this film at `dpi`, or to a new one: (its folder, the frames in it now)."""
+    def _add_frame(self, dpi: int, block: np.ndarray, window: list, infra: np.ndarray | None, made: dict, said: dict, mirror: bool, film: str) -> tuple:
+        """A frame added to the scan of this film at `dpi`, or to a new one, which is of the kind `film`: (its folder, the frames in it now)."""
         with self._lock:
             out = self._film.get(dpi)
         if out is None or not (out / "pass.raw").exists():
@@ -1499,7 +1499,7 @@ class Station(LivePicture):
         listed.append({"number": len(listed) + 1, **made, "window": list(windows[-1]), **said})
         atomic.write(out / CUT_FILE, json.dumps({"windows": windows}))
         # what else is in the file stays: the base of the film (openscan.Scan._hand_numbers), what the film is
-        jsonfile.change(out / "scan.json", dpi=dpi, exposure=made["exposure"], mirror=mirror, model=self._driver.key, frames=listed, **(newscan.said() if len(listed) == 1 else {}))
+        jsonfile.change(out / "scan.json", dpi=dpi, exposure=made["exposure"], mirror=mirror, model=self._driver.key, frames=listed, **(newscan.said(film) if len(listed) == 1 else {}))
         return out, len(listed)
 
     @staticmethod
@@ -1712,6 +1712,7 @@ class Station(LivePicture):
 
         The preview (300 dpi, one row) with `one_way`: Driver.strip_preview, the calibration of the scan to come, the
         pass at 300 dpi with both rows, and the holder stays at the far end for the frames (_scan_frames)."""
+        film = filmkind.chosen(self.scans)
         one_way = (self.one_way and dpi == framescan.PREVIEW_DPI and speed == 2 and not calibration
                    and hasattr(self._driver, "strip_preview"))
         # a preview before left the holder at the far end: another preview runs backward from there and the chip
@@ -1769,7 +1770,7 @@ class Station(LivePicture):
             if (out / "pass.raw").exists() and not calibration:
                 atomic.write(out / "scan.json", json.dumps(
                     {"dpi": dpi // 2 if halved else dpi, "exposure": made, "mirror": mirror,
-                     **({"sensor_speed": 1, "averaged": not ultra} if speed == 1 else {}), **({"halved": True} if halved else {}), **newscan.said()}, indent=1))
+                     **({"sensor_speed": 1, "averaged": not ultra} if speed == 1 else {}), **({"halved": True} if halved else {}), **newscan.said(film)}, indent=1))
 
         whole, seen = session.pass_lines(dpi) * self._line_bytes, [0]
         halved = False  # the pass made into 1800 dpi (half): finish() says so in scan.json
@@ -1786,7 +1787,7 @@ class Station(LivePicture):
             # editor starts on the scan now. A pass at sensor speed 1 has its rows to join first.
             if seen[0] >= whole > seen[0] - len(data) and not calibration and speed == 2 and self.on_lines_in:
                 try:
-                    atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror, **newscan.said()}, indent=1))
+                    atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror, **newscan.said(film)}, indent=1))
                     self.on_lines_in(out)
                 except Exception:
                     pass  # only a head start: the scan is opened as before when the pass is over
@@ -1828,7 +1829,7 @@ class Station(LivePicture):
                         if self._pass:
                             self._pass["raw"], self._pass["got"] = True, self._pass["total"]
                     if self.on_lines_in:
-                        atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror, **newscan.said()}, indent=1))
+                        atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror, **newscan.said(film)}, indent=1))
                         self.on_lines_in(out)
                 except Exception as e:
                     self._say(f"Preview not shown: {type(e).__name__}: {e}")
@@ -1953,7 +1954,7 @@ class Station(LivePicture):
         the last half resolution scan of the film only.
 
         What the scan is: app/framesjob.py."""
-        out = self._new_folder()
+        out, film = self._new_folder(), filmkind.chosen(self.scans)
         with self._lock:
             self._folder = out  # the page shows where the files of the passes go
         ultra = ultra and not preview
@@ -1973,7 +1974,7 @@ class Station(LivePicture):
         position = getattr(self._driver, "strip_position", None) or framescan.far_end()
         if not strip and not self._strip_home():
             return
-        job = FramesJob(out, chosen, list(every), mirror, preview, ultra, half, strip, name, swings=self._swings())
+        job = FramesJob(out, chosen, list(every), mirror, preview, ultra, half, strip, name, film=film, swings=self._swings())
         # A 135i: after the exposures of a run of frames one pass more over each by the infrared light alone, at the
         # lines along the person chose (framescan.from_where); its lines become infrared.raw beside pass.raw. Only
         # where the run has the white lines of that light: a run opened by a preview made before the setting was
@@ -2105,7 +2106,9 @@ class Station(LivePicture):
                                  [{**p, "at_line": p["at_line"] // 2, "lines": p["lines"] // 2} for p in job.passes])
             elif job.speed == 1:  # nothing came live: the strip is made from the pass now (the frames left out as they were)
                 self._strip_from(out / "pass.raw", job.whole, job.width, job.k, job.kf, job.passes)
-            atomic.write(out / "scan.json", json.dumps({**made["about"], **newscan.said(job.base if made["was"] else None), **({"notes": job.notes} if job.notes else {}), "frames": made["frames"]}, indent=1))
+            # frames added to a strip are the film that strip is, also when that was put right after it was scanned
+            film = filmkind.of(job.base) if made["was"] and not job.preview else job.film
+            atomic.write(out / "scan.json", json.dumps({**made["about"], **newscan.said(film, job.base if made["was"] else None), **({"notes": job.notes} if job.notes else {}), "frames": made["frames"]}, indent=1))
             swung = "" if job.preview or job.ultra else self._straightened(out)
             if swung:  # said to the person only: drift.json keeps it with the scan
                 job.notes.append(swung)

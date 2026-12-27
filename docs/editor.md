@@ -200,8 +200,17 @@ are measured on the frame's own picture. A scan with no preview measures its own
 
 ## The kind of film: Colour, B&W, Positive
 
-Scan, "How the next pass is made", Film. The choice is kept with the open scan (`scan.json`, `"film"`: `colour`, `bw`,
-`positive`; scans made before 2026-12-13 say `"bw": true/false`) and is the one a new scan starts with.
+Every scan says what its film is (`scan.json`, `"film"`: `colour`, `bw`, `positive`; scans made before 2026-12-13 say
+`"bw": true/false`). Local addition (Film-scanner, 2026-12-27; `app/filmkind.py`, tests `tests/test_film_kind.py`); before, a scan
+said it only once it was changed while open, and went with the choice made last till then.
+
+- **Film in Scan is for the next scan** (`editor.json`, `"film"`). The scan takes it when it begins: what is chosen while it runs, or
+  after it, is for the one that comes. A strip that is still shown stays what it is, and a line below says so when the two differ.
+- **Film in Edit is that of the strip shown**, to put right one that was scanned as another film. It changes nothing for the next scan.
+- A preview goes with both: it is there to see what will be scanned.
+- Frames added to a strip are the film that strip is, also when it was put right after it was scanned; so is a film fed by hand,
+  from its first frame on.
+- A scan that says nothing is a colour negative, whatever is chosen. Nothing is written into it.
 
 - Colour and B&W are the same negative with the same numbers; B&W only takes the colour and the colour corrections out
   of the settings (`chain.mono`).
