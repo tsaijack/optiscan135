@@ -2,7 +2,7 @@
 the place of the pictures and one at the place of the archives, which is the same one when the person chose no other (rollfolder.py):
 
     pictures:  jpeg/NAME.jpg        the finished pictures, as Export writes them
-               contact-sheet.jpg    the whole roll, with the numbers of the frames
+               contact-sheet.jpg    the whole roll, with the numbers of the frames (with the pictures, and with the negatives when these have another place)
                earlier exports/     what was exported into the folders of the scans before
     archive:   dng/NAME.dng         the negative: the samples of the scan, linear, not developed (optiscan/dng.py)
                infrared/NAME.tif    the infrared samples as they were scanned, with the numbers that lay them on the negative (optiscan/picture/irtiff.py)
@@ -284,7 +284,7 @@ def notes(roll: dict, strips: list, made: str, where: dict | None = None) -> str
     where = where or {}
     kept, apart = where.get("scans"), where.get("pictures")
     pictures = ["  jpeg       the finished pictures", f"  {SHEET}   the whole roll, with the numbers used below", *([f"  {EARLIER}   what was exported before"] if where.get("earlier") else [])]
-    out += ["", "What is in this folder", *([] if apart else pictures), "  dng        the negatives as they were scanned: linear, 16 bit, not developed, without dust repair",
+    out += ["", "What is in this folder", *([f"  {SHEET}   the whole roll, with the numbers used below; the same as with the pictures"] if apart else pictures), "  dng        the negatives as they were scanned: linear, 16 bit, not developed, without dust repair",
             "  infrared   the infrared pictures, for finding the dust again: every sample as it was scanned, 16 bit, without loss. They are not turned, and lie a few lines off",
             "             the negatives; the numbers that lay them on the DNG with the same file name are inside each file (ImageDescription)",
             "  darkroom   the settings, the cut and the marks of the dust of each strip, as OptiScan reads them",

@@ -7,18 +7,20 @@ Film cannot be scanned again for ever, so here everything has to hold before any
 has made the parcel or looked it through (`Finish.parcel`, which is kept in memory alone: after a start everything is looked at anew), and at
 that moment, with nothing else at work on the strips and nothing able to begin:
 
-- the roll has the strips it had, all of them there, none with a link in it, and nothing else needs them;
+- the roll is as it was archived, its name and its notes too; its strips are all there, none with a link in it, and nothing else needs them;
 - every frame, also one left out, is as it was when the parcel was made (rollfolder.key);
 - every file of the parcel, the scans in it too, is read again from the disk and is the one that was looked through (its checksum);
-- when the scans were copied: every file of the strips and of their previews has the size and the time it had then, and there is none more;
+- every file of the strips, and of their previews when the scans were copied, has the size and the time it had then, and there is none more;
 - every file of the parcel lies outside every folder that goes, links followed;
 - no file of the strips is open in any program, and all the strips together fit into the Recycle Bin.
 
 `No` for anything else: then nothing goes. The strips go one by one, since Windows takes one folder at a time. Should it refuse one after
-others went, the rest stays, and the page says which: the parcel is whole in any case."""
+others went, the rest stays, and the page says which. After the strips go the previews that were copied with them, but for those that another scan
+needs or the scanner may still scan from (`Finish._with`). When the original scans are not kept, no preview goes: it is in no archive. So the parcel is whole in any case."""
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import gc
 import os
@@ -46,7 +48,8 @@ import scanner  # noqa: E402  (app/scanner.py)
 import strips  # noqa: E402  (app/strips.py)
 from clearing import No  # noqa: E402
 
-IDLE = {"running": False, "what": "", "roll": None, "text": "", "part": 0.0, "stopping": False, "stopped": False, "error": None, "look": None, "parcel": None, "gone": None, "back": None}
+IDLE = {"running": False, "what": "", "roll": None, "text": "", "part": 0.0, "stopping": False, "stopped": False, "error": None, "look": None, "parcel": None, "gone": None, "back": None,
+        "copying": False}  # the original scans are being copied and compared: Stop ends that at once, else after the frame in work
 SPARE = 500_000_000  # bytes that stay free on each disk of the parcel
 GOING: set = set()  # the folders on their way to the Recycle Bin: nobody opens them (server.Handler.open)
 WATCHED = ("pass.raw", "infrared.raw", "scan.json", "cut.json", "edit.json", "film-line.json", "roll-start.json", "turns.json", "dust-marks/marks.json")
@@ -126,6 +129,7 @@ class Finish:
     def follow(self, text: str, total: int):
         """What the copying of `total` bytes calls for every piece: says how far it is, ends at Stop, and waits while the scanner is at work, which needs the disk."""
         self.done = 0
+        self.say(copying=True)
 
         def step(size: int) -> None:
             self.go_on()
@@ -172,6 +176,11 @@ class Finish:
             raise No(f"{folder.name} is being straightened: try again when that is done.")
         scan.settled()
         return scan
+
+    @staticmethod
+    def _said(r: dict) -> dict:
+        """What the file of a roll says, but for its place among the others: what an archive has of it."""
+        return {k: v for k, v in r.items() if k != "order"}
 
     def _numbered(self, r: dict, folders: list, desk) -> dict:
         """{folder: the number in the roll of the frame before its first}, as the windows count: also the frames of a preview in the roll."""
@@ -271,16 +280,17 @@ class Finish:
                     raise No(f"The folder of the exports lies inside the strip {folder.name}. Choose another in Export.")
             if keep and not scankeep.keeps_times(archive):
                 raise No(scankeep.TIMES.format(archive.anchor))
-            files, keys, told, pictures = {}, {}, {}, {}
+            files, keys, told, pictures, repairs = {}, {}, {}, {}, {}
             wanted = [(folder, n) for folder in folders for n in range(1, len(self._open(folder, desk).windows) + 1)]
             kept = [(folder, n) for folder, n in wanted if (folder.name, n) not in leave]
             if not kept:
                 raise No("Every frame is left out: there is nothing to keep.")
             self._room(scans, r, top, archive, folders, kept, desk, keep)
             by_roll = rollfolder.chosen(scans)["numbers"] == "roll"
-            waiting, rounds, scans_in, settings_in = list(wanted), 0, None, None
-            while waiting:
+            waiting, rounds, scans_in, settings_in, stamps, whole = list(wanted), 0, None, None, {}, False
+            while not whole:
                 rounds += 1
+                self.say(copying=False)
                 if rounds > 4:
                     raise No("The frames are being changed meanwhile. Try again when nobody works on them.")
                 for at, (folder, n) in enumerate(waiting):
@@ -302,17 +312,29 @@ class Finish:
                         name, made = self._frame(r, tops, scan, n, s, key, number if by_roll else None)
                     except ValueError as e:
                         raise No(f"Frame {number}: {e}. The scans are where they were.") from None
+                    repairs[folder, n] = _patch(folder, n)
                     told[folder, n].update(name=name, infrared="infrared" in made, unrepaired=made["jpeg"].get("unrepaired"))
                     for f in made.values():
                         files[f["path"]] = {"sha256": f["sha256"], "bytes": f["bytes"], "frame": (folder.name, n), "number": number}
-                waiting = self._others(folders, wanted, keys, desk)
-                if not waiting:  # the scans last, when nothing more is written into them; a frame changed while they were copied is made again, and they are looked at again
-                    settings_in = scankeep.Copy(archive, scankeep.DARKROOM, self._settings(folders), lambda size: self.go_on())
-                    settings_in = (settings_in, *settings_in.write())
-                    if keep:
-                        scans_in = self._keep(scans, roll, folders, archive)
-                    waiting = self._others(folders, wanted, keys, desk)
-            self.say(text="The notes and the contact sheet", part=1.0)
+                waiting = self._others(folders, wanted, keys, repairs, desk)
+                if waiting:
+                    continue
+                # the scans last, when nothing more is written into them; a frame or a word of the roll changed while they were copied is archived anew, and they are looked at again
+                now = rolls._roll(rolls.listed(scans), roll)
+                if now["strips"] != r["strips"]:
+                    raise No("The strips of the roll were changed meanwhile. Begin again.")
+                r = now
+                for folder in folders:
+                    self._open(folder, desk).kept.wait(20)  # its own cache files are written: they may be among those that are kept
+                stamps = scankeep.stamps(folders)
+                settings_in = scankeep.Copy(archive, scankeep.DARKROOM, self._settings(folders), lambda size: self.go_on())
+                settings_in = (settings_in, *settings_in.write())
+                if keep:
+                    scans_in = self._keep(scans, roll, folders, archive)
+                    stamps = scans_in[0].stamps
+                waiting = self._others(folders, wanted, keys, repairs, desk)
+                whole = not waiting and self._said(rolls._roll(rolls.listed(scans), roll)) == self._said(r) and (keep or stamps == scankeep.stamps(folders))
+            self.say(text="The notes and the contact sheet", part=1.0, copying=False)
             for path, f in self._earlier(top, folders).items():
                 files[path] = f
             left = [told[k]["number"] for k in wanted if k not in kept]
@@ -336,23 +358,25 @@ class Finish:
             for path in files:
                 self._outside(path, folders)
             self.go_on()
-            self.parcel = {"roll": roll, "strips": list(r["strips"]), "folders": folders, "files": files, "keys": {f: [keys[g, n] for g, n in wanted if g == f] for f in folders}, "before": before, "top": str(archive),
-                           "with": [scans / n for n in kept_scans["previews"]] if kept_scans else [], "stamps": scans_in[0].stamps if scans_in else None}
-            size = sum(projects.folder_bytes(f) for f in folders)
+            self.parcel = {"roll": roll, "strips": list(r["strips"]), "folders": folders, "files": files, "keys": {f: [keys[g, n] for g, n in wanted if g == f] for f in folders}, "before": before, "top": str(archive), "pictures": str(top),
+                           "with": [scans / n for n in kept_scans["previews"]] if kept_scans else [], "stamps": stamps, "kept": keep, "record": self._said(r)}
+            going, staying = self._with(scans, roll, folders, self.parcel["with"], rows, station)
+            size, again = sum(projects.folder_bytes(f) for f in [*folders, *going]), sum(p.stat().st_size for f in [*folders, *going] for part in clearing.remakeable(f).values() for p in part)
+            previews = [n for n in previews if n not in {p.name for p in going}]
             self.say(parcel={"roll": roll, "name": r["name"], "folder": str(top), "archive": str(archive), "strips": [f.name for f in folders], "previews": previews, "frames": len(kept), "left": left,
-                             "files": sum(1 for f in files.values() if not f.get("scan")), "bytes": sum(f["bytes"] for f in files.values() if not f.get("scan")), "scans": size,
+                             "files": sum(1 for f in files.values() if not f.get("scan")), "bytes": sum(f["bytes"] for f in files.values() if not f.get("scan")), "scans": size, "again": again, "going": [p.name for p in going], "staying": [[p.name, why] for p, why in staying],
                              "kept": {**{k: kept_scans[k] for k in ("previews", "missing", "unknown")}, "folder": str(scans_in[1]), "files": len(scans_in[2]), "bytes": sum(f["bytes"] for f in scans_in[2].values())} if kept_scans else None, "without_infrared": [told[k]["number"] for k in kept if not told[k]["infrared"]],
                              "unrepaired": [[told[k]["number"], told[k]["unrepaired"]] for k in kept if told[k]["unrepaired"]], **self._may_go(scans, folders, rows, station, size)})
         finally:
             for folder in held:
                 exports.AT_WORK.remove(folder)
 
-    def _others(self, folders: list, wanted: list, keys: dict, desk) -> list:
-        """The frames that are not what they were when their files were made."""
+    def _others(self, folders: list, wanted: list, keys: dict, repairs: dict, desk) -> list:
+        """The frames that are not what they were when their files were made, or whose repair is another one."""
         now = {folder: self._keys(self._open(folder, desk)) for folder in folders}
         if any(len(v) != sum(1 for f, _ in wanted if f == folder) for folder, v in now.items()):
             raise No("The cut of a strip was changed meanwhile. Begin again.")
-        return [(folder, n) for folder, n in wanted if now[folder][n - 1] != keys[folder, n]]
+        return [(folder, n) for folder, n in wanted if now[folder][n - 1] != keys[folder, n] or (folder, n) in repairs and _patch(folder, n) != repairs[folder, n]]
 
     def _keep(self, scans: Path, roll: str, folders: list, archive: Path) -> tuple:
         """The original scans into the archive, each file proved: (the scankeep.Copy, the folder, its files)."""
@@ -511,7 +535,7 @@ class Finish:
         cells = [(f"{told[k]['number']}" + (f"   strip {folders.index(k[0]) + 1}, frame {told[k]['label']}" if more or told[k]["label"] != told[k]["number"] else ""), pictures[k], not told[k]["name"]) for k in wanted]
         of = rollfolder.checksum(repr([r["name"], [(text, left) for text, _, left in cells], [keys[k] for k in wanted]]).encode())
         sheet = parcel.contact_sheet(r["name"], f"{len(wanted)} frames, {len(folders)} strip{'' if len(folders) == 1 else 's'}, scanned {rows[0]['label']}" + (f" to {rows[-1]['label']}" if more else ""), cells, of)
-        return [parcel.put(archive, parcel.NOTES, text, parcel.same_notes(text)), parcel.put(top, parcel.SHEET, sheet, parcel.same_sheet(of))]
+        return [parcel.put(archive, parcel.NOTES, text, parcel.same_notes(text)), *(parcel.put(place, parcel.SHEET, sheet, parcel.same_sheet(of)) for place in dict.fromkeys((top, archive)))]
 
     # ---- the scans ----
     @staticmethod
@@ -536,19 +560,55 @@ class Finish:
             return {"refused": str(e), "crowded": False}
         return {"refused": None, "crowded": room["crowded"]}
 
-    def remove(self, handler, scans: Path, confirm: list, entries, reopen) -> None:
-        """The scans of the parcel made last into the Recycle Bin, when everything holds (the module's docstring)."""
+    @staticmethod
+    def _with(scans: Path, roll: str, folders: list, previews: list, rows: list, station) -> tuple[list, list]:
+        """Of the `previews` that were copied: (those that go with the strips `folders`, [(another, why it stays)])."""
+        rows = [r for r in rows if (scans / r["name"] / "pass.raw").is_file()]
+        needs, newest, held, by = clearing.needed_by(scans), clearing.newest_previews(rows, scans), station.built_on(), {r["name"]: r for r in rows}
+        others = {n: r["name"] for r in rolls.listed(scans) if r["id"] != roll for n in r["strips"]}
+        go, stay = list(previews), []
+
+        def why(p: Path) -> str | None:
+            going = {f.name for f in (*folders, *go)}
+            unread = [n for n in needs.get(None, []) if n not in going]
+            if p.name not in by or not by[p.name]["preview"]:
+                return "it is a scan of its own"
+            if set(needs.get(p.name, [])) - going:
+                return "another scan needs it"
+            if unread:
+                return clearing.UNKNOWN.format(unread[0])
+            if p.name in held or p.name in newest:
+                return "the scanner may still scan from it"
+            if p.name in others:
+                return f"it is in the roll {others[p.name]}"
+            try:
+                clearing.folder_of(scans, p.name)
+            except No as e:
+                return str(e)
+            return "exported files lie in it" if clearing.exported(p, scans)["inside"] or any(rollfolder.within(t, p) for t in rollfolder.targets(scans)) else None
+        while True:
+            found = next(((p, w) for p in go if (w := why(p))), None)
+            if found is None:
+                return go, stay
+            go.remove(found[0])  # and then the others anew: one that it needs stays with it
+            stay.append(found)
+
+    def remove(self, handler, scans: Path, confirm: list, asked: list, entries, reopen) -> None:
+        """The scans of the parcel made last into the Recycle Bin, when everything holds (the module's docstring); of the previews copied with them those the person
+        was `asked` about, as far as they may go now."""
         made, desk = self.parcel, handler.desk
         self.parcel = None  # once: whatever happens, the next time everything is looked at anew
         if made is None or confirm != [f.name for f in made["folders"]]:
             raise No("The archive has to be created first. Nothing was moved.")
         folders, roll = made["folders"], made["roll"]
+        if not set(asked) <= {p.name for p in made["with"]}:
+            raise No("The previews are not those in the archive. Nothing was moved.")
         busy = rollwork.work.state
         if busy["running"] and {f.name for f in folders} & {rollwork.framelist.folder_of(s).name for s in busy["strips"]}:
             raise No("Busy: when the dust repair of the roll is done. Nothing was moved.")
-        gone = []
+        gone, stayed = [], []
         self._numbered(rolls._roll(rolls.listed(scans), roll), [f for f in folders if (f / "pass.raw").is_file()], desk)  # all open, so that nothing begins on one of them below
-        with strips._alone(handler, folders):
+        with strips._alone(handler, [*folders, *(p for p in made["with"] if p.name in asked)]):
             rows = strips.listed(scans, entries())
             now = rolls._roll(rolls.listed(scans), roll)["strips"]
             if now != made["strips"]:
@@ -556,12 +616,14 @@ class Finish:
             _, again, _ = self._roll(scans, roll, rows)
             if again != folders:
                 raise No("The strips of the roll are not those in the archive any more. Nothing was moved.")
-            refused = self._may_go(scans, folders, rows, handler.station, sum(projects.folder_bytes(f) for f in folders))["refused"]
+            self._same_roll(scans, made)
+            going, staying = self._with(scans, roll, folders, [p for p in made["with"] if p.name in asked], rows, handler.station)
+            refused = self._may_go(scans, folders, rows, handler.station, sum(projects.folder_bytes(f) for f in [*folders, *going]))["refused"]
             if refused:
                 raise No(f"Nothing was moved. {refused}")
             for at, (path, f) in enumerate(made["files"].items(), 1):
                 self.say(text=f"Checking the archive: file {at} of {len(made['files'])}", part=at / len(made["files"]))
-                self._outside(path, folders)
+                self._outside(path, [*folders, *going])
                 what = f"{Path(path).name} (frame {f['number']})" if f["number"] else f"{Path(path).name} of {Path(path).parent.name}" if f.get("scan") else Path(path).name
                 try:
                     rollfolder.settled(Path(path))
@@ -581,10 +643,10 @@ class Finish:
                     raise No(f"Nothing was moved: {self._changed(self._open(folder, desk), made['keys'][folder], made['before'][folder])} of {folder.name} changed after the archive was created. Archive the roll again.")
                 if not self._copied(folder, made):
                     raise No(f"Nothing was moved: a file was exported into the strip {folder.name} after the archive was created. Archive the roll again.")
-            GOING.update(folders)
+            GOING.update([*folders, *going])
             closed = []
             try:
-                for folder in folders:  # all are closed, then looked at: when one cannot go, none does
+                for folder in [*folders, *going]:  # all are closed, then looked at: when one cannot go, none does
                     scan = strips.held(handler, folder)
                     if scan is not None and scan.ready:
                         scan.settled()
@@ -594,19 +656,20 @@ class Finish:
                     closed.append((folder, scan))
                 scan = None
                 gc.collect()
-                open_ = _open_file(folders)
+                open_ = _open_file([*folders, *going])
                 if open_:
                     raise No(f"Nothing was moved: {open_} is still open, here or in another program. Try again in a moment.")
                 if any(_stamps(folder) != seen[folder] for folder in folders):
                     raise No("Nothing was moved: a strip was changed at this very moment. Archive the roll again.")
-                if made["stamps"] is not None:
-                    self._as_copied(folders, made)
+                self._as_copied(folders, made)
+                self._same_roll(scans, made)
                 for folder in folders:
                     self.say(text=f"Moving strip {len(gone) + 1} of {len(folders)} to the Recycle Bin")
                     recycle.trash(folder)
                     gone.append(folder)
                     handler.station.forget(folder)
                     rolls.forget(scans, folder.name)
+                stayed = [[p.name, why] for p, why in staying] + self._previews_away(handler, scans, going, dict(closed), reopen)
             except (No, OSError) as e:
                 GOING.clear()
                 for folder, scan in closed:
@@ -617,8 +680,46 @@ class Finish:
                 raise No(str(e)) from None
             finally:
                 GOING.clear()
-        rolls.undo(scans, roll)
-        self.say(gone={"strips": [f.name for f in gone], "folder": made["top"], "kept": made["stamps"] is not None})
+        self.say(gone={"strips": [f.name for f in gone], "previews": [p.name for p in going if p.name not in {n for n, _ in stayed}], "stayed": stayed, "folder": made["top"], "pictures": made["pictures"],
+                       "kept": made["kept"], "roll": self._undone(scans, made)})
+
+    def _previews_away(self, handler, scans: Path, going: list, closed: dict, reopen) -> list:
+        """The previews into the Recycle Bin after their strips: [[one that Windows did not take, why]]. The strips are gone by then, so this is no error."""
+        left = []
+        for at, folder in enumerate(going, 1):
+            self.say(text=f"Moving preview {at} of {len(going)} to the Recycle Bin")
+            try:
+                recycle.trash(folder)
+            except OSError as e:
+                left.append([folder.name, str(e)])
+                if closed.get(folder) is not None and (folder / "pass.raw").is_file():
+                    with contextlib.suppress(OSError):
+                        reopen(closed[folder])
+                continue
+            handler.station.forget(folder)
+            rolls.forget(scans, folder.name)
+        return left
+
+    def _same_roll(self, scans: Path, made: dict) -> None:
+        """`No` when the roll is not as it was archived: its name, its notes and all else its file says would be lost with it."""
+        if self._said(rolls._roll(rolls.listed(scans), made["roll"])) != made["record"]:
+            raise No("Nothing was moved: the name, the notes or a setting of the roll was changed after the archive was created. Archive the roll again.")
+
+    def _undone(self, scans: Path, made: dict) -> str | None:
+        """The roll taken from the list, its strips being gone; why it stays, when it is not as it was archived: then something of it is in no archive."""
+        went = {f.name for f in (*made["folders"], *made["with"])}
+        rest = lambda r: {**self._said(r), "strips": [n for n in r["strips"] if n not in went]}  # noqa: E731
+        with rolls._changing:
+            now = next((r for r in rolls.listed(scans) if r["id"] == made["roll"]), None)
+            if now is None:
+                return None
+            if rest(now) != rest(made["record"]):
+                return "it was changed while its strips went"
+            try:
+                rolls.undo(scans, made["roll"])
+            except (No, OSError) as e:
+                return str(e)
+        return None
 
     @staticmethod
     def _as_copied(folders: list, made: dict) -> None:
@@ -629,7 +730,7 @@ class Finish:
             raise No(f"Nothing was moved: a strip cannot be read ({e.strerror or e}).") from None
         other = sorted(rel for rel in {*now, *made["stamps"]} if now.get(rel) != made["stamps"].get(rel))
         if other:
-            raise No(f"Nothing was moved: {other[0]} changed after the scans were copied. Archive the roll again.")
+            raise No(f"Nothing was moved: {other[0]} changed after the archive was created. Archive the roll again.")
 
     # ---- opened again ----
     def back(self, scans: Path, folder: Path, station) -> None:
@@ -668,6 +769,14 @@ def _size(data: bytes) -> tuple:
             return p.size
     except OSError as e:
         raise No(f"The contact sheet cannot be read: {e}") from None
+
+
+def _patch(folder: Path, n: int) -> tuple | None:
+    """Which dust repair frame `n` has: another word when it was made anew, None without one."""
+    try:
+        return scankeep.stamp(folder / "dust-marks" / f"patch-{n}.npz")
+    except OSError:
+        return None
 
 
 def _stamps(folder: Path) -> list:
@@ -712,7 +821,7 @@ finish = Finish()
 
 def route(handler, method: str, parts: list, scans: Path, entries) -> None:
     """GET /api/rolls/finish: Finish.said. POST {"what", "id"}: "look", "make" (with "leave": [[strip, frame]...], and "scans": false when the original scans are
-    not to be kept) or "remove" (with "confirm": the names of the strips the person was asked about) begins; "back" with "path": an archive is opened again.
+    not to be kept) or "remove" (with "confirm" and "previews": the names of the strips and of the previews the person was asked about) begins; "back" with "path": an archive is opened again.
     POST finish/stop. GET finish/archived: the archives there are at the places of now (scankeep.found); POST finish/archived: another folder, by the dialog."""
     if method == "GET" and not parts:
         return handler.json(finish.said())
@@ -732,6 +841,7 @@ def route(handler, method: str, parts: list, scans: Path, entries) -> None:
         return handler.json({"error": "not found"}, 404)
     body = handler.body()
     what, roll, leave, confirm = body.get("what"), body.get("id"), body.get("leave") or [], body.get("confirm")
+    asked = body.get("previews") or []
     if what == "back":
         folder = Path(str(body.get("path") or ""))
         if not folder.is_absolute() or not folder.is_dir():
@@ -739,7 +849,8 @@ def route(handler, method: str, parts: list, scans: Path, entries) -> None:
         if not finish.start("back", None, lambda: finish.back(scans, folder, handler.station)):
             raise No("A roll is being archived already.")
         return handler.json({"started": what})
-    if what not in ("look", "make", "remove") or not isinstance(roll, str) or not isinstance(leave, list) or not all(isinstance(v, list) and len(v) == 2 for v in leave):
+    if what not in ("look", "make", "remove") or not isinstance(roll, str) or not isinstance(leave, list) or not all(isinstance(v, list) and len(v) == 2 for v in leave) \
+            or not isinstance(asked, list) or not all(isinstance(n, str) for n in asked):
         raise No("Which roll, and what is to be done?", 400)
     rolls._roll(rolls.listed(scans), roll)
     rows = strips.listed(scans, entries())
@@ -750,7 +861,7 @@ def route(handler, method: str, parts: list, scans: Path, entries) -> None:
     else:
         if finish.parcel is not None and finish.parcel["roll"] != roll:
             raise No("The archive is of another roll. Nothing was moved.")
-        work = lambda: finish.remove(handler, scans, confirm, entries, handler.reopen)  # noqa: E731
+        work = lambda: finish.remove(handler, scans, confirm, asked, entries, handler.reopen)  # noqa: E731
     if not finish.start(what, roll, work):
         raise No("A roll is being archived already.")
     return handler.json({"started": what})
