@@ -119,6 +119,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+import jsonfile
 import mend  # local addition
 import mouldwork  # local addition
 import scanner
@@ -915,18 +916,14 @@ class Marks:
         # asked for last (`want`) and what the pieces of the running repair put in (`crops`: piece -> PNG)
         self.shared = {"latest": self, "wanted": None, "crops": {}}
         try:
-            self.data = json.loads(self.file.read_text())
+            said = jsonfile.text(self.file, self.dir)
+            self.data = {"frames": {}} if said is None else json.loads(said)  # one that cannot be read now raises: it is not empty, and the next save would make it so
             if not (isinstance(self.data, dict) and isinstance(self.data.get("frames", {}), dict)
                     and all(isinstance(e, dict) for e in self.data.get("frames", {}).values())
                     and isinstance(self.data.get("aside", []), list) and all(isinstance(e, dict) for e in self.data.get("aside", []))):
                 raise ValueError("not a record of marks")
-        except OSError:
-            self.data = {"frames": {}}
         except ValueError:  # a damaged file, or one that is not a record of marks: keep it aside, not overwritten by the next save
-            try:
-                self.file.replace(self.file.with_name("marks.json.bak"))
-            except OSError:
-                pass
+            atomic.replace(self.file, self.file.with_name("marks.json.bak"))
             self.data = {"frames": {}}
         self.rehome()
         self.follow_roll()

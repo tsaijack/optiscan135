@@ -110,6 +110,15 @@ def carry_choices(old: Path, new: Path) -> list:
     return missed
 
 
+def choices() -> dict | None:
+    """What the person chose (editor.json); None when it cannot be read now. The page then keeps none of what is chosen in it (prefs.js):
+    it would write its own over those that are there. Local addition."""
+    try:
+        return None if scanner.away(scanner.SCANS) else jsonfile.look(scanner.SCANS / scanner.PREFS_FILE) if scanner.SCANS.is_dir() else {}
+    except OSError:
+        return None
+
+
 LOOKS = ("mac", "contrast")  # app/static/look.css
 
 
@@ -288,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.suffix == ".html":  # the look the person chose is in the page from its first paint
             body = body.replace(b'data-look="mac"', f'data-look="{look_chosen()}"'.encode(), 1)
             # and so are the person's choices, for prefs.js; "<" is escaped so that no value can end the script element
-            chosen = json.dumps(jsonfile.read(scanner.SCANS / scanner.PREFS_FILE)).replace("<", "\\u003c")
+            chosen = json.dumps(choices()).replace("<", "\\u003c")
             body = body.replace(b'id="prefs">{}<', b'id="prefs">' + chosen.encode() + b"<", 1)
         return self.send(body, TYPES.get(path.suffix, "application/octet-stream"))
 
@@ -762,11 +771,14 @@ class Handler(BaseHTTPRequestHandler):
         """What the person chose in the page (keys, panels, the options of the scanner): one JSON object, kept in the scans
         folder, because the page's own storage does not outlive the address the application serves it from."""
         path = scanner.SCANS / scanner.PREFS_FILE
+        if scanner.away(scanner.SCANS):
+            return self.json({"error": scanner.GONE}, 503)
         if method == "PUT":
             text = json.dumps(self.body(), indent=1)
             if len(text) > PREFS_LIMIT:
                 return self.json({"error": "too large"}, 400)
             path.parent.mkdir(parents=True, exist_ok=True)
+            jsonfile.kept(path)  # one that cannot be read now is not written over, a damaged one is put aside
             atomic.write(path, text)
             return self.json({"ok": True})
         return self.json(jsonfile.read(path))
@@ -1062,7 +1074,7 @@ class Handler(BaseHTTPRequestHandler):
         except ConnectionError:  # the page went away before the answer (a reload): nothing to say, nobody to say it to
             pass
         except OSError as e:  # a folder that cannot be written or read: said, not a connection dropped
-            self.reply_error(f"{e.strerror or type(e).__name__}: {e.filename or e}", 500)
+            self.reply_error(scanner.GONE if scanner.away(scanner.SCANS) else f"{e.strerror or type(e).__name__}: {e.filename or e}", 500)
         except Exception as e:  # a fault of the server: answered and written to stderr, not a dropped connection
             traceback.print_exc()
             self.reply_error(f"{type(e).__name__}: {e}", 500)
@@ -1159,6 +1171,7 @@ def editor(station, port: int = 0) -> Server:
     rollstart.late(scanner.SCANS)  # local addition
     station.awake = desktop.Awake().keep
     desktop.full_speed()  # local addition
+    scanner.away(scanner.SCANS)  # local addition: seen from the start
     station.note = support.note  # every message of the station into the log file
     Handler.station = station
     look_after_memory()

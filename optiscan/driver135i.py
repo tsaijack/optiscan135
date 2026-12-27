@@ -125,6 +125,7 @@ class AsOneRow(AsWide):
 
 class Driver135i(Driver):
     log_dir: Path | None = None  # the application sets it; a trial's archive is what lies here
+    _logged_in: Path | None = None  # the `log_dir` that has had a log
     _log = None                  # the log of the run of passes under way (kept while a strip is open)
     joins_ahead = False          # its lines are made whole another way (_develop_frames)
     _widened = True              # what its passes leave on the disk before they are made frame-N.raw (AsWide)
@@ -146,8 +147,19 @@ class Driver135i(Driver):
             raise Busy("another call is running")
 
     def _folder(self) -> Path:
-        base = self.log_dir or Path(tempfile.gettempdir()) / "optiscan-135i"
-        return Path(base) / time.strftime("%Y%m%d-%H%M%S")
+        """Where a step has its log. No step fails for want of it: with `log_dir` on a disk that is gone, full or not to be
+        written the log goes to the system's temporary folder. A `log_dir` that has had a log is not made anew with the folders above it:
+        its disk is gone, and they would be on another."""
+        name, base = time.strftime("%Y%m%d-%H%M%S"), Path(tempfile.gettempdir()) / "optiscan-135i"
+        if self.log_dir:
+            folder = Path(self.log_dir) / name
+            try:
+                folder.mkdir(parents=self._logged_in != folder.parent, exist_ok=True)
+                self._logged_in = folder.parent
+                return folder
+            except OSError:
+                pass
+        return base / name
 
     @contextlib.contextmanager
     def _stepping(self, step: str):

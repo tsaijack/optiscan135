@@ -30,7 +30,7 @@ import usb.core
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from optiscan import atomic, framefind, frames, framescan, load as load_seq, meter, models, of8200i, scan as scan_seq, session  # noqa: E402
-from optiscan.driver import (BUTTONS, EJECT_PRESSED, Busy, DiskFull, Driver, NotDeveloped, Refused, ScanOptions, Stopped,  # noqa: E402
+from optiscan.driver import (BUTTONS, EJECT_PRESSED, Busy, DiskFull, DiskLost, Driver, NotDeveloped, Refused, ScanOptions, Stopped,  # noqa: E402
                              VendorAppRunning)
 from optiscan.driver135i import Driver135i  # noqa: E402
 from optiscan.usbio import LibusbNotFound, ProtocolError, ScannerNotFound, UsbIo  # noqa: E402
@@ -111,6 +111,7 @@ NEXT_BY_CONNECT = "New strip: put it in the holder, press Connect, then push the
 NEXT_BY_ITSELF = "New strip: put it in the holder and push the holder in: it is loaded by itself."
 HOME_FIRST = "Stopping: the holder comes home first"  # a 135i's pass on its way home is not ended (Driver135i._may_stop)
 ROOM = "Make room on the disk, then Scan again."
+GONE = "The scans folder cannot be reached: is its disk connected?"  # local addition
 NO_TOGGLE = ("No infrared in this scan: one pass for colour and infrared (Toggle) is not made from here. "
              "Choose a separate pass in the settings.")
 NO_WHITE = "No infrared in this scan: the preview was made without its light. Press Preview again for a scan with it."
@@ -134,8 +135,21 @@ def fault(e: BaseException) -> tuple:
     return "fault", f"Program error: {type(e).__name__}" + (f": {e}" if str(e) else "")
 
 
+_seen: set = set()  # the scans folders that have been there while the program runs
+
+
+def away(scans: Path) -> bool:
+    """Whether the scans folder was there and is not now: its disk was taken out, or sleeps. It is not made anew then, and nothing in it is taken
+    for empty. One that never was there is made with the first thing kept in it. Local addition."""
+    scans = Path(scans)
+    if scans.is_dir():
+        _seen.add(scans)
+        return False
+    return scans in _seen
+
+
 def disk_full(e) -> bool:
-    return isinstance(e, DiskFull) or isinstance(e, OSError) and e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
+    return isinstance(e, DiskFull) and not isinstance(e, DiskLost) or isinstance(e, OSError) and e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 
 
 def room(e) -> str:
@@ -203,6 +217,7 @@ class Station(LivePicture):
 
         self._make = make_driver or make
         self.scans, self.load_seconds = Path(scans), load_seconds
+        away(self.scans)
         self._driver = None
         self._jobs: queue.Queue = queue.Queue()
         self._worker = None
@@ -419,6 +434,7 @@ class Station(LivePicture):
             if self._busy or self._held:
                 return False
             self.scans = folder
+            away(folder)
             self._film = {}  # a film in progress of a scanner fed by hand lies in the old folder: the next frame starts one in the new
         return True
 
@@ -951,7 +967,9 @@ class Station(LivePicture):
         scanned at once; else its way out is told, and where that is off and on, Connect opens the scanner anew."""
         self._holder = True if e.home else None
         if e.cancelled and e.home:
-            if disk_full(e.__cause__):
+            if isinstance(e.__cause__, DiskLost):
+                self._fail("stopped", f"{self._lost(e.__cause__)} The scan stopped.")
+            elif disk_full(e.__cause__):
                 self._fail("stopped", f"The disk is full: the scan stopped. {ROOM}")
             else:
                 self._say("Stopped. Preview or Scan again.")
@@ -979,7 +997,9 @@ class Station(LivePicture):
         if isinstance(e, Stopped) and e.cancelled and getattr(e, "home", False) and not out:
             # Stop: the holder is back at the home sensor and stays inside; the next pass starts from what a pass ended
             # early leaves (calibrate.after_pass_problem). The preview and its frames stay: the film has not moved.
-            if isinstance(e.__cause__, DiskFull):  # the pass ended as a Stop does, for want of room
+            if isinstance(e.__cause__, DiskLost):  # local addition: before, this too was told as a full disk
+                self._fail("stopped", f"{self._lost(e.__cause__)} The scan stopped, the holder is back inside. When the disk is there again: Scan again, or Eject.")
+            elif isinstance(e.__cause__, DiskFull):  # the pass ended as a Stop does, for want of room
                 self._fail("stopped", "The disk is full: the scan stopped, the holder is back inside. Make room on the disk, "
                                       "then Scan again, or Eject.")
             else:
@@ -1024,7 +1044,7 @@ class Station(LivePicture):
                 self._fail("refused", sentence(reason) if self._some_steps() else "Reading only: scanning with this model is not supported yet.")
             elif e.kind == "disk":  # no room, or a file that cannot be written for another reason
                 full = "room on the disk" in reason or disk_full(e.__cause__)
-                self._fail("refused", sentence(reason) + (f" {ROOM}" if full else ""))
+                self._fail("refused", GONE if away(self.scans) else sentence(reason) + (f" {ROOM}" if full else ""))
             elif getattr(self._driver, "by_hand", False):
                 text = sentence(reason)
                 if editor8200i.SWITCH in text or text == editor8200i.STARTED_ELSEWHERE:
@@ -1043,9 +1063,14 @@ class Station(LivePicture):
             self._fail("not_found", f"Scanner not found.{asleep}")
         elif isinstance(e, NotDeveloped):  # nothing is wrong with the scanner, and where the holder waits is known
             again = "Make room on the disk, then Preview or Scan again." if disk_full(e.__cause__) else "Preview or Scan again."
-            self._fail("develop", f"Read, but not put together. {fault(e.__cause__ or e)[1]}. {again}")
+            why = GONE if away(self.scans) else f"{fault(e.__cause__ or e)[1]}."
+            self._fail("develop", f"Read, but not put together. {why} {again}")
         else:
             self._broken(e)
+
+    def _lost(self, e: Exception) -> str:
+        """Why the files of a pass could not be written, in words, when it was not for want of room. Local addition."""
+        return GONE if away(self.scans) else "The scan could not be written to the disk" + (f" ({e.__cause__.strerror})." if getattr(e.__cause__, "strerror", None) else ".")
 
     def _broken(self, e: Exception) -> None:
         """A failure that is no answer of the driver: the connection, the disk, the memory or the program itself (fault).
@@ -1057,7 +1082,7 @@ class Station(LivePicture):
         if kind == "fault":
             traceback.print_exception(e)  # into the log file
         step, self._moving = self._moving, None
-        text += f".{room(e)}"
+        text = GONE if kind == "disk" and away(self.scans) else f"{text}.{room(e)}"
         if getattr(self._driver, "by_hand", False):
             if step or kind == "usb":
                 self._holder = None
@@ -1107,7 +1132,7 @@ class Station(LivePicture):
             return
         self._meet(driver)
         # the driver of a 135i, an 8200i and an 8300i logs every step there (optiscan/driver135i.py, optiscan/editor8200i.py)
-        driver.log_dir = self.scans / f"{self._key}-logs"
+        driver.log_dir = None if away(self.scans) else self.scans / f"{self._key}-logs"  # None: the system's temporary folder
         with self._lock:
             self._connected, self._status = True, status
         self._infrared_dpi()  # closing the connection took the choice from the driver: it stands before the first calibration
@@ -1214,6 +1239,8 @@ class Station(LivePicture):
 
     def _new_folder(self, base: Path | None = None) -> Path:
         """A name by the clock not taken yet in `base` (the scans folder when not said); the job makes the folder."""
+        if away(self.scans):  # before a pass, and not made anew on whatever disk has that name now
+            raise OSError(errno.ENOENT, "not there", str(self.scans))
         base, stamp = base or self.scans, time.strftime("%Y%m%d-%H%M%S")
         out, n = base / stamp, 1
         while out.exists():
@@ -1481,8 +1508,8 @@ class Station(LivePicture):
             windows, listed, first = [], [], 0
         else:
             first = self._heal(out, block.shape[1])
-            listed = jsonfile.read(out / "scan.json").get("frames", [])
-            windows = jsonfile.read(out / CUT_FILE).get("windows")
+            listed = jsonfile.kept(out / "scan.json").get("frames", [])
+            windows = jsonfile.kept(out / CUT_FILE).get("windows")
             if not isinstance(windows, list):
                 # the cut was reset (cut.json gone): the earlier frames lie where their entries say,
                 # else one block of lines each (every frame of a film has the size of this one at the same dpi)

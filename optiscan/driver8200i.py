@@ -31,7 +31,7 @@ from pathlib import Path
 import usb.core
 
 from . import afe, models, of8200i as m, runlog, shading
-from .driver import DiskFull, close_all, room_problem, written
+from .driver import DiskFull, DiskLost, close_all, room_problem, unwritable, written
 from .of135i import Refused, Stopped
 from .sequence import (BREQUEST, BUFEMPTY, LAMP, LOADER as HOME, MOTORENB, MTRPWR, REG_STATUS, START, Aborted, Bulk, Cancelled, UsbFailed,
                        emergency_stop)
@@ -412,7 +412,7 @@ class Run:
             try:
                 result = work(sender, before)
             except Cancelled as e:
-                result = {"cancelled": str(e), **({"disk_full": True} if isinstance(e, DiskFull) else {})}
+                result = {"cancelled": str(e), **({"disk_full": True} if isinstance(e, DiskFull) else {}), **({"disk_lost": True} if isinstance(e, DiskLost) else {})}
             except usb.core.USBError as e:
                 problem = UsbFailed(f"USB error at '{sender.where}': {e}")
             except Aborted as e:
@@ -554,7 +554,7 @@ class Run:
                 try:
                     files.append(open(self.out / "pass.raw", "wb"))
                 except OSError as e:
-                    raise DiskFull("cancelled; the pass cannot be written (%s)" % (e.strerror or e)) from e
+                    raise unwritable(e) from e
             written(files[0], data)
             got[0] += len(data)
             if progress:
