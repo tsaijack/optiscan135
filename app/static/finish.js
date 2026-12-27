@@ -177,7 +177,7 @@ function gone(g) {
   show(`${roll.name} is archived`, [note(`${count(g.strips.length, "strip")}${g.previews.length ? ` and ${count(g.previews.length, "preview")}` : ""} went to the Recycle Bin. Empty it to get the room back. The archive${g.kept ? ", with the original scans," : ""} is in:`), place(g.folder),
     ...(g.pictures === g.folder ? [] : [note("The pictures are in:"), place(g.pictures)]),
     ...g.stayed.map(([name, why]) => note(`The preview ${name} stays in the scans folder: ${why}.`)),
-    ...(g.roll ? [note(`${roll.name} is still among the rolls, with nothing in it: ${g.roll}. Its name and its notes are there.`, true)] : [])],
+    ...(g.roll ? [note(`${roll.name} is still among the rolls: ${g.roll}. Its name, its notes and what came into it since are there.`, true)] : [])],
     [...looks(g.pictures, g.folder), close]);
 }
 
