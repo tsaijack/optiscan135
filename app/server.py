@@ -195,6 +195,7 @@ class Handler(BaseHTTPRequestHandler):
     handed = None   # (key, Scan) opened for GET /api/scanner/negative (app/handover.py), not shown by the page
     handed_lock = threading.Lock()
     cut_lock = threading.Lock()  # a change of the cut and the scan opened for it: one at a time (cut_route)
+    place_lock = threading.Lock()  # a change of the scans folder: one at a time, and taken before every other lock (another_place); local addition
     desk = desk.Desk(lambda: Handler.scan)  # the strips open at the same time; local addition
 
     def log_message(self, *args):
@@ -805,64 +806,88 @@ class Handler(BaseHTTPRequestHandler):
         the dialog of the system; or "place", one used before, or "here", the one of this computer (app/places.py). The editor's
         choices go along, and the scanner's calibration when the new folder has none; the scans and the rolls stay where they
         are. Kept in SETTINGS_FILE or places.FILE for the next start. Not while the scanner or anything else works on a strip."""
-        station, was = Handler.station, scanner.SCANS
-        busy = {"error": "The scanner is busy: choose the folder when it is done."}
-        if station is not None and station.snapshot()["busy"]:
-            return self.json(busy, 409)
-        archiving = {"error": "A roll is being archived or brought back: choose the folder when that is done."}  # local addition
-        if finish.finish.state["running"]:
-            return self.json(archiving, 409)
-        if at_work():
-            return self.json({"error": at_work()}, 409)
-        if body.get("place"):  # local addition, and "here"
-            folder = next((Path(e["full"]) for e in places.others(was) if e["full"] == body["place"] and e["there"]), None)
-            if folder is None:
-                return self.json({"error": "These scans cannot be reached now: is their disk connected?"}, 409)
-        elif body.get("here"):
-            folder = places.this_computer(DEFAULT_SCANS)
-        elif body.get("default"):
-            if DEFAULT_SCANS is None:
-                return self.json({"error": "no default folder here"}, 400)
-            folder = DEFAULT_SCANS
-        elif body.get("path"):
-            folder = Path(str(body["path"])).expanduser()
-        else:
+        no = Handler.not_now()
+        if no:
+            return self.json({"error": no}, 409)
+        chosen = None
+        if not any(body.get(k) for k in ("place", "here", "default", "path")):
             try:
-                folder = desktop.choose_folder("Folder for the scans")
+                chosen = desktop.choose_folder("Folder for the scans")
             except desktop.NoDialog as e:
                 return self.json({"error": str(e)}, 501)
-            if folder is None:
+            if chosen is None:
                 return self.json({"cancelled": True})
-            try:
-                folder = places.picked(folder, was)
-            except places.No as e:
-                return self.json({"error": str(e)}, 400)
-        if not folder.is_absolute():
-            return self.json({"error": "not a folder: " + str(folder)}, 400)
+        with Handler.place_lock:  # not while the dialog is open: another window may change it meanwhile, and this one then goes on from there
+            said, status = Handler.another_place(body, chosen)
+        return self.json(said, status)
+
+    @staticmethod
+    def not_now() -> str | None:
+        """Why the place of the scans cannot be changed now; None when it can. Local addition."""
+        if Handler.station is not None and Handler.station.snapshot()["busy"]:
+            return "The scanner is busy: choose the folder when it is done."
+        if finish.finish.state["running"]:
+            return "A roll is being archived or brought back: choose the folder when that is done."
+        return at_work()
+
+    @staticmethod
+    def another_place(body: dict, chosen: Path | None) -> tuple[dict, int]:
+        """`scans_folder` with the folder known (`chosen`: picked in the dialog), one at a time (place_lock): the answer and its status. A
+        refusal leaves everything as it was, also what is known of the folder. Local addition."""
+        station, was = Handler.station, scanner.SCANS
+        no = Handler.not_now()  # begun while the dialog was open
+        if no:
+            return {"error": no}, 409
         try:
-            places.refused(folder)  # nothing was written into it yet
+            if body.get("place"):
+                folder = next((Path(e["full"]) for e in places.others(was) if e["full"] == body["place"] and e["there"]), None)
+                if folder is None and body["place"] == str(was) and scanner.holds(was):  # another window was there first
+                    folder = was
+                if folder is None:
+                    return {"error": "These scans cannot be reached now: is their disk connected?"}, 409
+            elif body.get("here"):
+                folder = places.this_computer(DEFAULT_SCANS)
+            elif body.get("default"):
+                if DEFAULT_SCANS is None:
+                    return {"error": "no default folder here"}, 400
+                folder = DEFAULT_SCANS
+            else:
+                folder = chosen or Path(str(body["path"])).expanduser()
+                if not folder.is_absolute():
+                    return {"error": "not a folder: " + str(folder)}, 400
+                folder = folder.resolve()  # as `was` is
+                if chosen:
+                    folder = places.picked(folder, was)
+                else:  # taken by its word: no folder of its own is made in it
+                    places.fits(folder, was)
+            folder = folder.resolve()
+            places.refused(folder)
         except places.No as e:
-            return self.json({"error": str(e)}, 400)
-        if body.get("here") or body.get("default") or folder.is_dir() and not scanner.holds(folder):
-            places.anew(folder)  # taken as it is, whatever was in it before
-        elif not folder.is_dir() and (places.was_used(folder) or scanner.away(folder)):  # not made anew: it would be on another disk
-            return self.json({"error": scanner.GONE}, 409)
+            return {"error": str(e)}, 400
+        anew = bool(body.get("here") or body.get("default") or folder.is_dir() and not scanner.holds(folder))  # taken as it is, whatever was in it before
+        if not anew and not folder.is_dir() and (places.was_used(folder) or scanner.away(folder)):  # not made anew: it would be on another disk
+            return {"error": scanner.GONE}, 409
+        made = [p for p in (folder, *folder.parents) if not p.exists()]
+
+        def refuse(text: str, status: int) -> tuple[dict, int]:
+            for p in made:  # empty, or it stays
+                with contextlib.suppress(OSError):
+                    p.rmdir()
+            return {"error": text}, status
         try:
             folder.mkdir(parents=True, exist_ok=True)
             probe = folder / ".optiscan-write-test"
             probe.write_bytes(b"")
             probe.unlink()
         except OSError as e:
-            return self.json({"error": f"Cannot write into {folder_text(folder)}: {e.strerror or e}"}, 400)
-        folder = folder.resolve()
-        if at_work():  # begun while the dialog was open
-            return self.json({"error": at_work()}, 409)
+            return refuse(f"Cannot write into {folder_text(folder)}: {e.strerror or e}", 400)
         missed = []
-        with finish.finish.lock:  # no roll begins to be archived from here on; local addition
-            if finish.finish.state["running"]:  # one began while the dialog was open
-                return self.json(archiving, 409)
-            if station is not None and not station.set_scans(folder):  # a job began while the dialog was open
-                return self.json(busy, 409)
+        with finish.finish.lock:  # no roll begins to be archived from here on
+            no = Handler.not_now()
+            if no or station is not None and not station.set_scans(folder):  # begun since; the station takes it only while it has no job
+                return refuse(no or "The scanner is busy: choose the folder when it is done.", 409)
+            if anew:
+                places.anew(folder)
             if folder != was:
                 try:
                     places.along(was, folder)
@@ -871,9 +896,13 @@ class Handler(BaseHTTPRequestHandler):
                     places.now(folder)
                     missed = [scanner.PREFS_FILE]
             missed += [n for n in carry_choices(was, folder) if n not in missed]
-            scanner.SCANS = folder
+            with Handler.desk.lock:  # no strip of the new place is opened before those of the old one are put away
+                scanner.SCANS = folder
+                if folder != was:
+                    Handler.none_open()
         if folder != was:
-            Handler.none_open()
+            with Handler.handed_lock:  # held while a strip is read, which looks at the desk: never waited for with the locks above
+                Handler.handed = None
             rollstart.late(folder)
         kept = places.written(folder)
         if SETTINGS_FILE is not None:
@@ -886,7 +915,7 @@ class Handler(BaseHTTPRequestHandler):
                 kept = True
             except (OSError, ValueError):
                 pass
-        return self.json({"path": folder_text(folder), "full": str(folder), "kept": kept, "not_copied": missed})
+        return {"path": folder_text(folder), "full": str(folder), "kept": kept, "not_copied": missed}, 200
 
     @staticmethod
     def none_open() -> None:
@@ -896,8 +925,6 @@ class Handler(BaseHTTPRequestHandler):
                 scan.dropped = True
                 Handler.desk.forget(scan.dir)
             Handler.scan = Handler.early = Handler.earlier = None
-        with Handler.handed_lock:
-            Handler.handed = None
 
     def reveal(self, body: dict | None = None):
         """Shows a folder in the file manager: body["path"] (a scan, a folder of the export), else the scans folder. With "inside"
@@ -1059,6 +1086,10 @@ class Handler(BaseHTTPRequestHandler):
         d, bad = self.folder_of(body)
         if bad:
             return self.json({"error": bad[0]}, bad[1])
+        try:
+            places.refused(d, places.STRIP_OF_ONE)  # before anything in it is read or written; local addition
+        except places.No as e:
+            return self.json({"error": str(e)}, 409)
         if d.resolve() in finish.GOING:  # local addition
             return self.json({"error": "This strip is on its way to the Recycle Bin."}, 409)
         if not (d / "pass.raw").is_file():
@@ -1294,10 +1325,18 @@ def main(argv=None) -> int:
     parser.add_argument("--scans", type=Path, metavar="DIR", help="keep and list the scans in this folder instead of the default scans folder (scanner.SCANS, OPTISCAN_SCANS) (for a simulation: its scans are copies)")
     parser.add_argument("--scans-file", type=Path, metavar="FILE", help="as --scans, with the folder named in this text file; another folder chosen in the editor is written into it. The editor starts also while that folder cannot be reached")
     args = parser.parse_args(argv)
+    try:  # local addition: nothing is written into the archive of a roll
+        for folder in filter(None, (args.scan, args.scans)):
+            places.refused(folder)
+    except places.No as e:
+        print(f"{folder}: {e}", file=sys.stderr)
+        return 2
     if args.scans_file:  # local addition
         try:
-            scanner.SCANS = places.begin(places.named(args.scans_file), args.scans_file.resolve(), args.scans_file.resolve())
-        except (OSError, ValueError) as e:
+            folder = places.named(args.scans_file)
+            places.refused(folder)
+            scanner.SCANS = places.begin(folder, args.scans_file.resolve(), args.scans_file.resolve())
+        except (OSError, ValueError, places.No) as e:
             print(f"--scans-file: {e}", file=sys.stderr)
             return 2
         if scanner.away(scanner.SCANS):

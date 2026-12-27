@@ -86,12 +86,13 @@ def now(folder: Path, used: bool = False, apart: bool | None = None) -> None:
 
 
 def anew(folder: Path) -> None:
-    """The person takes this folder as it is: what was known of it is forgotten."""
+    """The person takes this folder, which is there, as it is: what was known of it is forgotten."""
     with _lock:
         e = _entry(folder)
         if e is not None:
             e["used"] = False
     scanner.forgotten(folder)
+    scanner.away(folder)  # seen as it is now
 
 
 def _write() -> None:
@@ -170,10 +171,23 @@ def in_archive(folder: Path) -> bool:
     return scankeep.archive_of(folder) is not None
 
 
-def refused(folder: Path) -> None:
-    """No for a folder that is not taken, however it was named."""
+ARCHIVE = "This is the archive of a roll, which stays as it is: to work on that roll, bring it back with “Open archived roll…” on the Rolls page."
+STRIP_OF_ONE = "Use “Open archived roll…” on the Rolls page. This strip lies in an archive, which stays as it is."  # what to do comes first: the bar at the top is narrow
+
+
+def refused(folder: Path, why: str = ARCHIVE) -> None:
+    """No for a folder that is not taken, however it was named; also for a strip that is to be opened, which would be worked on there."""
     if in_archive(folder):
-        raise No("This is the archive of a roll, which stays as it is: to work on that roll, bring it back with “Open archived roll…” on the Rolls page.")
+        raise No(why)
+
+
+def fits(folder: Path, current: Path) -> None:
+    """No for a folder the person named that is no place: an archive, one strip, or one inside the scans folder in use."""
+    refused(folder)
+    if (folder / "pass.raw").exists():
+        raise No("This is the folder of one strip. Choose the folder the strips are to lie in.")
+    if folder != current and folder.is_relative_to(current):
+        raise No("This folder lies inside the scans folder in use. Choose another.")
 
 
 def this_computer(default: Path | None) -> Path:
@@ -187,13 +201,9 @@ def this_computer(default: Path | None) -> Path:
 
 def picked(folder: Path, current: Path) -> Path:
     """The place for a folder the person picked: itself when it is a scans folder or empty, else a folder of its own in it, so that
-    strips never lie among other things. No for one inside a scan or inside the scans folder in use."""
+    strips never lie among other things. No for one that is no place (fits)."""
     folder = Path(folder)
-    refused(folder)
-    if (folder / "pass.raw").exists():
-        raise No("This is the folder of one strip. Choose the folder the strips are to lie in.")
-    if folder != current and folder.is_relative_to(current):
-        raise No("This folder lies inside the scans folder in use. Choose another.")
+    fits(folder, current)
     if folder == current or _entry(folder) or scanner.holds(folder) or not any(p.name.lower() not in ("desktop.ini", ".ds_store") for p in folder.iterdir()):
         return folder
     if any((p / "pass.raw").is_file() for p in folder.iterdir() if p.is_dir()):

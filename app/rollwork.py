@@ -14,6 +14,7 @@ from pathlib import Path
 import dust  # app/dust.py
 import framelist  # app/framelist.py
 import jsonfile  # app/jsonfile.py
+import places  # app/places.py
 from openscan import Scan  # app/openscan.py
 from projects import link_inside, linked  # app/projects.py
 
@@ -102,6 +103,10 @@ def opened(folder: Path, desk) -> Scan:
     """The strip in `folder` as it is open here; opened beside the others when it is not."""
     if not (folder / "pass.raw").is_file():
         raise Skipped("it is not there")
+    try:
+        places.refused(folder, places.STRIP_OF_ONE)
+    except places.No as e:
+        raise Skipped(str(e).rstrip(".")) from None
     link = link_inside(folder)
     if link:
         raise Skipped(linked(link))

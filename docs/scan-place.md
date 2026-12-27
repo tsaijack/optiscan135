@@ -8,7 +8,10 @@ Local addition (Film-scanner, 2026-12-27), not upstream. Code: `app/places.py`, 
 - `Change…` in the Scan window, or `Open` beside a place used before. Nothing is moved or copied: a roll stays where it was begun, and the next strip goes into a roll of the new place.
 - Refused while the scanner works, and while a strip is opened, repaired or exported.
 - A folder picked in the dialog that holds other things gets a folder `OptiScan` of its own in it.
-- Refused: the archive of a roll and every folder in it (a list `archive….json` with `darkroom/` beside it). `Open archived roll…` brings its scans back instead.
+- Refused: the archive of a roll and every folder in it (a list `archive….json` with `darkroom/` beside it). `Open archived roll…` brings its scans back instead. The program does not start with such a folder either (`--scans`, `--scans-file`).
+- Refused, however it is named: the folder of one strip, and a folder inside the scans folder in use.
+- A refusal changes nothing: what is known of the folder is forgotten (`places.anew`) only when the change is made, and a folder made to try it is taken away again.
+- One change at a time (`Handler.place_lock`): of two windows the second goes on from where the first one went. No lock is held while the dialog is open. The order: `place_lock`, `finish.lock`, then the lock of the station, of `places` or of the desk, one after the other; `handed_lock` only when those are given back.
 - The settings go along, but for the roll that new strips go to. What was there is kept as `editor-before.json`. A window made before the change writes nothing into the new place (`?place=` of `PUT /api/prefs`), and loads itself again.
 - The frames found by the last preview are forgotten: it lies in the place left behind.
 
