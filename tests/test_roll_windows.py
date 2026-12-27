@@ -216,6 +216,7 @@ globalThis.document = { getElementById: (id) => ({ filmstrip: strip, app, "strip
 globalThis.location = { pathname: "/", search: "" };
 globalThis.window = globalThis;
 globalThis.Event = class { constructor(t) { this.type = t; } };
+globalThis.BroadcastChannel = class { postMessage() {} };  // the one of node keeps the program from ending
 globalThis.addEventListener = (n, f) => (listeners[n] ||= []).push(f);
 globalThis.dispatchEvent = (e) => { for (const f of listeners[e.type] || []) f(e); };
 const watched = [];

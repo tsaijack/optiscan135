@@ -47,11 +47,12 @@ def about(strip: str, scan=None) -> dict:
 
 
 def route(handler, query: dict):
-    """GET /api/frames?strips=a,b,c (the names percent-encoded): the strips in that order, `about` each."""
+    """GET /api/frames?strips=a,b,c (the names percent-encoded): the strips in that order, `about` each; "new" with one nobody has looked at yet (rolls.unseen)."""
     names = [n for n in handler.path.partition("strips=")[2].partition("&")[0].split(",") if n]
     from urllib.parse import unquote
-    out = []
+    import rolls  # app/rolls.py
+    out, new = [], rolls.unseen(scanner.SCANS)
     for name in dict.fromkeys(unquote(n) for n in names):
-        out.append(about(name, handler.desk.of(folder_of(name).resolve())))
+        out.append({**about(name, handler.desk.of(folder_of(name).resolve())), **({"new": True} if name in new else {})})
     handler.desk.room(len(out))
     return handler.json({"strips": out})
