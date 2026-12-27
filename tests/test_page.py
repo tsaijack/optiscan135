@@ -950,7 +950,9 @@ class OtherModelsTests(unittest.TestCase):
 
     def test_what_is_to_be_known_of_a_scan_stays_after_its_message(self):
         self.assertIn('(s.notes || []).join(" ")', self.js)
-        self.assertIn("(old && !notes)", self.js)
+        self.assertIn('const still = [notes, s.to_do].filter(Boolean).join(" ");', self.js)  # the notes, and what the person has to do
+        self.assertIn("const text = old && still ? still : line", self.js)
+        self.assertIn("(old && !still)", self.js)
 
     def test_calibration_only_where_it_is_made(self):
         js = SCRIPTS["calibration.js"]

@@ -781,21 +781,23 @@ class FrameByFrame(Frames):
         self.assertFalse(station._driver.strip_open)
 
     def test_eject_after_the_last_pass_still_brings_the_holder_out(self):
-        # Eject pressed during the join, when no pass reads: nothing stops, and once the job is done the holder comes out
-        station = self.previewed()
-        frames_ = station._driver.strip_frames
-
-        def then_eject(out, passes, **more):
-            r = frames_(out, passes, **more)
-            station.cancel(eject=True)
-            return r
-
-        station._driver.strip_frames = then_eject
-        station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}); s = wait(station)
-        self.assertIsNone(s["error"])
-        self.assertFalse(station._driver.strip_open)
-        self.assertEqual(station._driver.state, "out")
-        self.assertTrue(any("Holder home" in line for line in s["log"]), s["log"])
+        # Eject pressed during the join, when no pass reads: it is refused (local change), and the holder comes out all the same once the
+        # job is done: by itself ("Eject when the scan is done"), or by the Eject pressed then
+        for by_itself in (True, False):
+            with self.subTest(by_itself=by_itself):
+                station = self.previewed()
+                station.comes_out = by_itself
+                join, said = station._put_together, []
+                station._put_together = lambda job: said.append(station.cancel(eject=True)) or join(job)
+                station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}); s = wait(station)
+                self.assertEqual((said, s["error"], s["holder"]), ([False], None, not by_itself))
+                self.assertTrue((Path(s["last_scan"]) / "pass.raw").exists())  # it cost no frame
+                if not by_itself:
+                    self.assertTrue(station.eject())
+                    s = wait(station)
+                self.assertFalse(station._driver.strip_open)
+                self.assertEqual((station._driver.state, s["holder"], s["error"]), ("out", False, None))
+                self.assertTrue(any("Holder home" in line for line in s["log"]), s["log"])
 
     def test_closing_during_a_job_waits_for_it_and_brings_the_holder_home(self):
         station = self.previewed()

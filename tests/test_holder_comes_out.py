@@ -332,6 +332,17 @@ class AfterAScan(Station):
                 self.assertTrue(station._strip_open() and station._strip_since and s["holder"])
                 self.assertEqual(self.scanned(self.frames(station, 5)), [5, 6])  # and the strip goes on
 
+    def test_ticked_while_the_frames_are_put_together_still_counts(self):
+        self.prefs(ejectdone=False)
+        io, station = self.connected()
+        self.preview(station)
+        join = station._put_together
+        station._put_together = lambda job: join(job) and (self.prefs(ejectdone=True) or True)
+        s = self.frames(station, 6)
+        self.said(s, "Scan done. " + scanner.OUT_BY_ITSELF)
+        self.assertEqual(self.scanned(s), [6])
+        self.is_out(io, station)
+
     def test_not_after_a_preview(self):
         io, station = self.connected()
         name = Path(self.preview(station)["last_scan"]).name
