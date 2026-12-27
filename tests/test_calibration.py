@@ -159,7 +159,7 @@ class Served(Base):
         d = self.make_scan()
         self.assertFalse(openscan.Scan(d, False).bw)
         (self.scans / scanner.PREFS_FILE).write_text(json.dumps({"bw": True}))
-        self.assertTrue(openscan.Scan(d, False).bw)  # a scan that says nothing takes the last choice of the page
+        self.assertFalse(openscan.Scan(d, False).bw)  # the choice of the page is for the next scan (tests/test_film_kind.py)
         server.Handler.scan = scan = openscan.Scan(d, False)
         self.assertEqual(self.call("/api/film", {"film": "colour"}), (200, {"film": "colour", "anew": False}))
         self.assertFalse(scan.bw)

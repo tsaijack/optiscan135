@@ -85,10 +85,14 @@ class Words(unittest.TestCase):
         self.assertEqual((said["state"], said["text"], said["why"]), ("none", "Repaired: 0 of 2 frames", ["Strip 1: not yet", "Strip 2: could not be opened", "Strip 3: still being opened"]))
         later = lambda words, **more: list(rollstate.line("mould", [(1, n, n, w) for n, w in enumerate(words, 1)], later=True, **more).values())  # noqa: E731
         used = "Used in each frame when it is repaired"
+        others, one = "Used in the other frames when they are repaired", "Used in the other frame when it is repaired"  # but for those that are named: not in each
         for words, said in ((["unread"] * 3, ["On for the whole roll", [used], "all"]), ([YES, "unread"], ["On for the whole roll", [used], "all"]),
-                            ([YES, "unread", "off"], ["On for the whole roll", [used, "Frame 3: you switched it off"], "some"]), ([YES, YES], ["On for all 2 frames", [], "all"])):
+                            ([YES, "unread", "off"], ["On for the whole roll", ["Frame 3: you switched it off", others], "some"]), (["unread", "off"], ["On for the whole roll", ["Frame 2: you switched it off", one], "some"]), ([YES, YES], ["On for all 2 frames", [], "all"]),
+                            (["bw", "bw", "unread", "unread"], ["On for the whole roll", ["Frames 1, 2: black and white, not for this film", others], "some"]),
+                            (["new", "unread", "unread"], ["On for the whole roll", ["Frame 1: not switched on", others], "some"])):
             self.assertEqual(later(words), said)
-        self.assertEqual(later(["unread"], waits=[2])[2], "some")
+        self.assertEqual(later(["unread"], waits=[2])[1:], [[used, "Strip 2: still being opened"], "some"])
+        self.assertEqual(later(["unread"] * 2, failed=[2])[1:], [["Strip 2: could not be opened", others], "some"])
         reads = "ot repaired yet. Repair reads the infrared first"
         self.assertEqual(self.line("repair", ["unread"] * 2), ["none", "Repaired: 0 of 2 frames", "N" + reads])
         self.assertEqual(self.line("repair", [YES, "unread", "unread"]), ["some", "Repaired: 1 of 3 frames", "Frames 2, 3: n" + reads])
@@ -335,9 +339,10 @@ class Whole(Roll):
             doc = {**self.doc(), "strips": [A, name, B]}
             self.assertTrue(rollstate.about(self.scans, doc, server.Handler.desk, ["repair"])["wait"])  # nobody has tried yet
             self.ask("POST", "/api/open", {"name": name, "beside": True})
-            with mock.patch("traceback.print_exc"):
+            with mock.patch("traceback.print_exc"), mock.patch("sys.stderr"):
                 scan = self.until(lambda name=name: self.held(name), lambda s: s.error or s.ready)
             self.assertTrue(scan.error and not scan.ready and not scan.dropped, (number, scan.error))
+            self.assertEqual(scan.error, "the files of this scan may be damaged or not complete")  # and not what Python says of it
             before = files(self.scans)
             said = rollstate.about(self.scans, doc, server.Handler.desk, self.PARTS.split(","), A, 1)
             self.assertFalse(said["wait"])

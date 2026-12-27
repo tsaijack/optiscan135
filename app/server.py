@@ -1156,6 +1156,7 @@ def editor(station, port: int = 0) -> Server:
     moves.percent = moves.FAST_PERCENT  # and at the commands' top speed (before 2026-12-11 the app's were at the vendor's 80 %)
     station.on_lines_in = lines_in
     station.on_job_done = rolls.Joining(station)  # a finished scan joins its roll
+    rollstart.late(scanner.SCANS)  # local addition
     station.awake = desktop.Awake().keep
     desktop.full_speed()  # local addition
     station.note = support.note  # every message of the station into the log file

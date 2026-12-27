@@ -15,13 +15,13 @@ import re
 import sys
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import colournoise  # noqa: E402  (app/colournoise.py)
 import dust  # noqa: E402  (app/dust.py)
+import filmkind  # noqa: E402  (app/filmkind.py)
 import framelist  # noqa: E402  (app/framelist.py)
 import joins  # noqa: E402  (app/joins.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
@@ -145,7 +145,7 @@ class Look(dust.Marks):
 # ---- the word of every frame of a strip, for each control ----
 def film_of(folder: Path, scan) -> str:
     """"" for a colour negative that can go from one develop to the other, else why not (rollstart._takes)."""
-    film = scan.film if scan is not None else openscan.Scan._film(SimpleNamespace(dir=folder))
+    film = scan.film if scan is not None else filmkind.of(folder)
     if (scan.by_hand if scan is not None else joins.model_of(folder).key in models.BY_HAND):
         return "hand"
     return "" if film == "colour" else film
@@ -260,7 +260,7 @@ MADE = re.compile(r"marks\.json|(patch|mould)-\d+\.npz|repaired-\d+\.jpg")
 
 def _stamp(folder: Path, scan) -> tuple:
     of = [] if scan is None else [id(scan), scan.start.mark, scan.film, bool(scan.mirror)]
-    for path in [*(folder / n for n in FILES), scan_prefs(), openscan.scanner.SCANS / openscan.scanner.CALIBRATION_FILE]:
+    for path in [*(folder / n for n in FILES), openscan.scanner.SCANS / openscan.scanner.CALIBRATION_FILE]:
         try:
             s = path.stat()
             of.append((s.st_mtime_ns, s.st_size))
@@ -273,10 +273,6 @@ def _stamp(folder: Path, scan) -> tuple:
         except OSError:
             pass
     return tuple(of)
-
-
-def scan_prefs() -> Path:
-    return openscan.scanner.SCANS / openscan.scanner.PREFS_FILE  # the film of a scan that does not say it
 
 
 def _of_marks(folder: Path, scan, part: str) -> list:
@@ -340,10 +336,9 @@ def line(what: str, rows: list, waits=(), failed=(), later=False, note="") -> di
         there = [r for r in rows if words.get(r[3], r[3]) == words.get(word, word)]
         if word == "yet" and len(there) == of or word == FEW_OFF and "few" in given:  # the first line says it all; said already
             continue
-        where, one = _where(rows, there)
-        if later and word == "unread":
-            why.append("Used in each frame when it is repaired")
+        if later and word == "unread":  # said below: of the others, when some have been named
             continue
+        where, one = _where(rows, there)
         if what == "repair" and word == "unread" and len(there) == of:
             why.append(words[word][0].upper() + words[word][1:])
             continue
@@ -351,6 +346,10 @@ def line(what: str, rows: list, waits=(), failed=(), later=False, note="") -> di
     for strips, said in ((sorted(failed), FAILED), (sorted(waits), WAIT)):
         if strips:
             why.append(f"Strip{'s' if len(strips) > 1 else ''} {spoken(strips)}: {said}")
+    if later and "unread" in given:
+        some, one = given - {"unread"} or failed, sum(1 for r in rows if r[3] in ("unread", YES)) == 1
+        said = "Used in each frame when it is repaired" if not some else f"Used in the other frame{'' if one else 's'} when {'it is' if one else 'they are'} repaired"
+        why.insert(len(why) if some else 0, said)
     whole = yes == of and not waits and not failed
     if later and "unread" in given:  # it is on for all of them, though a frame has it only with its infrared: "0 of 6" would read as if nothing had happened
         return {"text": "On for the whole roll", "why": why, "state": "some" if given - {"unread"} or waits or failed else "all", **({"note": note} if note else {})}

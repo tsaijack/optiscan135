@@ -19,6 +19,13 @@ export function mouldPart(page) {
   // Undo and Redo bring back whose the switch was, too. Where that is as it is now nothing is said of it.
   function back(was) { turned(was[0]); spared = was[1]; trial = null; show(); if (on() && !about) find(); }
   function turned(next) { const other = next.on != set.on || next.by != set.by; if (other || next.strength != set.strength) touched++; if (other) moved = true; set = next; }
+  // The steps of Undo and Redo have the switch as it is by now, too. `own`: but for those in which the person had set it: only what an Undo gave back is another.
+  const rewrite = (step, now) => { step[0] = { ...step[0], on: now.on, by: now.by }; };
+  function rebase(now, own) { for (const step of page.steps().flat()) if (!own || step[0].by != 'person') rewrite(step, now); }
+  // The switch the person had just turned on goes back to `next`, as nothing came of it: also in the steps made since then, as with the strength or a mark. An Undo
+  // of these would switch it on again.
+  function takenBack(next) { if (set.on) { const [before, after] = page.steps(); for (const step of [...before.slice(before.findLastIndex(s => !s[0].on) + 1), ...after]) if (step[0].on) rewrite(step, next); }
+    turned({ ...set, on: next.on, by: next.by }); page.save(); }
   function change(next, strokes = spared) { page.remember(); turned(next); spared = strokes; trial = null; page.note(''); page.save(); show(); page.draw(); }
   function show() { $('mould').hidden = !can; $('mould-on').classList.toggle('on', set.on); $('mould-row').hidden = !on(); const many = !!window.optiscanMany?.active; $('mould-whole').hidden = many && roll ? !roll.able : !can;
     for (const id of ['ir-level', 'ir-grow']) $(id).closest('.row').hidden = works();
@@ -43,10 +50,10 @@ export function mouldPart(page) {
       finding = false; const wrong = a.error || job?.error, stopped = !wrong && !!job?.stopped;
       if (!here()) { show(); if (on() && !about) find(); return; }  // another frame was opened meanwhile, and it waited for this
       if (stopped) { about = null; page.note('Stopped: the threads of this frame were not found' + (pressed ? ', and Repair mould is as it was before.' : ' yet. Repair looks for them itself.'));
-        if (pressed) { turned({ ...pressed, strength: set.strength }); page.save(); } show(); page.draw(); return; }
+        if (pressed) takenBack(pressed); show(); page.draw(); return; }
       about = wrong ? null : await page.get('mould/' + n).catch(() => null); if (!here()) return;
       if (wrong) page.note('The threads were not found: ' + wrong); }
-    if (about?.few) { page.note(FEW); if (pressed && set.on) { turned({ ...set, on: false }); page.save(); } }
+    if (about?.few) { page.note(FEW); if (pressed && set.on) takenBack({ on: false, by: 'person' }); }
     show(); saved(); page.draw(); }
 
   // ---- the frame with the light given back: the part in the window, drawn anew when it or the strength changes ----
@@ -92,11 +99,12 @@ export function mouldPart(page) {
   const some = (n, one) => `${n} ${one}${n == 1 ? '' : 's'}`;
   // The frame shown was switched with the others: the page shows what the program has, and an Undo of something else does not bring the switch of before back.
   // So too when this window is shown again or the roll has other strips: the strip may have come into a roll that has it another way.
-  async function anew() { const n = page.frame(), mine = turn; if (!n || touched) return;
+  // `own`: an Undo gave the switch back, and the roll has had it another way since.
+  async function anew(own) { const n = page.frame(), mine = turn; if (!n || touched) return;
     const kept = await page.get('marks/' + n).catch(() => null), now = kept?.mould;
     if (!now || mine != turn || n != page.frame() || touched) return;
     const other = now.on != set.on || now.by != set.by, seen = now.on != set.on || now.strength != set.strength;
-    if (other) page.rebase(now);
+    if (other) rebase(now, own);
     set = now; if (!seen) return;
     about = view = places = null; show(); page.draw(); find(); }
   window.addEventListener('optiscan:row', () => anew());
@@ -117,6 +125,6 @@ export function mouldPart(page) {
   window.optiscanMould = { roll: now => { roll = now; show(); }, busy: now => { if (now != busy) { busy = now; show(); } } };
   // What the person did to it since it was kept last (mouldwork.put): false, 'strength', true, or to whom an Undo gave the switch back; that one has it as it is by now.
   const done = () => !touched ? false : !moved ? 'strength' : set.by == 'person' ? true : set.by;
-  const sent = () => { const at = touched, ask = !!done() && done() !== true; return () => { if (touched != at) return; touched = 0; moved = false; if (ask) anew(); }; };
+  const sent = () => { const at = touched, ask = !!done() && done() !== true; return () => { if (touched != at) return; touched = 0; moved = false; if (ask) anew(true); }; };
   return { take, back, now: () => [set, spared], body: () => ({ mould: set, spared, mould_set: done() }), sent, anew, on, works, find, saved, picture, marks, lifted, stroke, spare };
 }

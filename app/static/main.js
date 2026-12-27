@@ -26,28 +26,52 @@ const json = (url, init) => fetch(url, init).then((r) => r.json());
 const cur = () => state.settings[state.frame];
 // What the film is: "colour" (a colour negative), "bw" (a black and white negative: the pictures without colour, the
 // colour corrections put away, kept but not applied) or "positive" (a slide, E6: the light the film lets through,
-// nothing turned over; contrast and saturation counted from the film's own). The choice stays with the open scan (the
-// server keeps it in scan.json) and is the one a new scan starts with.
+// nothing turned over; contrast and saturation counted from the film's own). `film` is that of the open scan (its scan.json),
+// changed in Edit; `next` the one chosen in Scan, which the next scan begins with. A preview goes with both: it is there to
+// see what will be scanned. Local addition: before, a choice in Scan changed the strip that was still shown (app/filmkind.py).
 const FILMS = ["colour", "bw", "positive"];
 const filmOf = (v, old) => (FILMS.includes(v) ? v : old === true ? "bw" : "colour");
-let film = filmOf(pref("film"), pref("bw"));
+const NAMES = { colour: "Colour", bw: "B&W", positive: "Positive" };
+let next = filmOf(pref("film"), pref("bw")), film = next;
 let bw = film === "bw";
 const look = (s) => (bw ? mono(s) : film === "positive" ? slide(s) : s);
 function showBw() {
   $("app").classList.toggle("bw", bw);
   $("app").classList.toggle("positive", film === "positive");
-  document.querySelectorAll("#film button").forEach((b) => b.classList.toggle("on", b.dataset.v === film));
+  $("app").classList.toggle("next-bw", next === "bw");
+  document.querySelectorAll("#film button").forEach((b) => b.classList.toggle("on", b.dataset.v === next));
+  document.querySelectorAll("#film-kind button").forEach((b) => b.classList.toggle("on", b.dataset.film === film));
+  filmNote();
   if (!bw) return;
   state.mode = "tone";
   const which = $("curve-which");
   if (which.value !== "master") { which.value = "master"; which.dispatchEvent(new Event("change")); }
 }
-function setFilm(to) {
-  if (to === film || !FILMS.includes(to)) return;
+function filmNote() {
+  $("film-note").hidden = !state.scan || film === next;
+  $("film-note").textContent = looked() ? `This preview was made as ${NAMES[film]}. Its frames will be scanned as ${NAMES[next]}.`
+    : `The strip shown stays ${NAMES[film]}. To change it: Film in Edit.`;
+}
+const looked = () => !!state.scan && (state.scan.preview || (state.scan.by_hand && state.scan.dpi === 600));  // a preview, also of a frame fed by hand
+function chooseFilm(to) {  // in Scan
+  if (!FILMS.includes(to)) return;
+  if (to !== next) {
+    next = to;
+    setPref("film", next).then(() => window.dispatchEvent(new Event("optiscan:rolls")));  // what new strips start with hangs on the film (rolls.js)
+  }
+  if (looked()) setFilm(to);
+  else if (!state.scan) { film = next; bw = film === "bw"; }
+  showBw();
+}
+function setFilm(to) {  // of the open scan
+  if (!state.scan || to === film || !FILMS.includes(to)) return;
+  const was = film;
   film = to;
   bw = film === "bw";
-  setPref("film", film).then(() => window.dispatchEvent(new Event("optiscan:rolls")));  // what new strips start with hangs on the film (rolls.js)
-  fetch(optiscanStrip.url("/api/film", state.scan?.id), { method: "POST", body: JSON.stringify({ film }) })
+  if (looked()) chooseFilm(to);
+  const url = optiscanStrip.url("/api/film", state.scan.id);
+  Promise.resolve(window.optiscanSave())  // the last corrections first: the strip may be opened anew
+    .then((saved) => { if (saved === false) throw new Error("not saved"); return fetch(url, { method: "POST", body: JSON.stringify({ film: to }) }); })
     .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
     .then((said) => {
       if (said.anew) { location.reload(); return; }  // a positive has its own numbers: the server opens the scan anew
@@ -55,7 +79,12 @@ function setFilm(to) {
       for (const f of state.scan?.frames || []) refreshThumb(f.number);
       window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: state.frame, saved: true } }));
     })
-    .catch(() => { $("message").textContent = "The server did not take the kind of film"; });
+    .catch(() => {
+      $("message").textContent = "The server did not take the kind of film";
+      if (film !== to) return;
+      film = was; bw = film === "bw";
+      showBw(); updateUi(); requestRedraw();
+    });
   showBw();
   if (!state.scan?.ready) return;
   state.hover = -1;
@@ -69,6 +98,8 @@ const naturalOf = (n) => !!state.scan?.frames?.[n - 1]?.natural;
 const measured = () => !state.scan?.start?.frames?.[state.frame] && (naturalOf(state.frame) || state.scan?.own === true);
 function showFilmLine() {
   const away = film !== "colour" || !state.scan || state.scan.by_hand === true, natural = naturalOf(state.frame);
+  filmNote();
+  $("film-kind").hidden = !state.scan;
   for (const id of ["develop-line", "film-line"]) $(id).hidden = away;
   $("neutral-row").hidden = away || !natural;
   document.querySelectorAll("#film-line button[data-own]").forEach((b) => b.classList.toggle("on", !!state.scan && measured()));
@@ -571,7 +602,8 @@ function buildControls() {
     b.onclick = () => { state.step = v; updateUi(); requestRedraw(); };
     $("step").append(b);
   }
-  document.querySelectorAll("#film button").forEach((b) => (b.onclick = () => setFilm(b.dataset.v)));
+  document.querySelectorAll("#film button").forEach((b) => (b.onclick = () => chooseFilm(b.dataset.v)));
+  document.querySelectorAll("#film-kind button").forEach((b) => (b.onclick = () => { if (!between && state.scan?.ready) setFilm(b.dataset.film); }));
   document.querySelectorAll("#mode button").forEach((b) => (b.onclick = () => { if (bw) return; state.mode = b.dataset.v; state.hover = -1; updateUi(); requestRedraw(); }));
   document.querySelectorAll("#range button").forEach((b) => (b.onclick = () => { state.range = b.dataset.v; updateUi(); requestRedraw(); }));
   $("reset-ranges").onclick = () => { cur().ranges = clean({}).ranges; changed(true); };
@@ -656,7 +688,7 @@ function buildKeys() {
   ZOOMS.forEach((z) => action(`zoom-${z * 100}`, `Zoom ${z * 100} %`, z === 1 ? "KeyZ" : "", here(() => setScale(z))));
   action("cells", "Cells on or off", "KeyC", here(click("#cells")));
   action("layout", "Next layout of the cells", "KeyT", here(() => click(`#layout [data-v="${LAYOUTS[(LAYOUTS.indexOf(state.layout) + 1) % LAYOUTS.length]}"]`)()));
-  action("bw", "Black and white film on or off", "", () => setFilm(bw ? "colour" : "bw"));
+  action("bw", "Black and white film on or off", "", here(click("#film-kind button:not(.on)")));
   action("mode", "Colour or tone steps", "KeyM", here(other("mode", () => state.mode)));
   for (const r of RANGES) action(`range-${r}`, `Range: ${r}`, "", here(click(`#range button[data-v="${r}"]`)));
   action("range-all", "Range: all", "", here(click('#range button[data-v="all"]')));

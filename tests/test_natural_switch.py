@@ -308,11 +308,10 @@ class Mixed(Files):
 
 
     def test_a_new_scan_of_another_film_takes_the_classic_start_of_its_roll(self):
-        """What the station writes says nothing of the film: it is the one chosen in the page (editor.json)."""
+        """The station writes what the film is (app/filmkind.py)."""
         self.give("K1", every=True)
         for name, film in (("c", "bw"), ("d", "positive"), ("e", "colour")):
-            jsonfile.change(self.scans / scanner.PREFS_FILE, film=film)
-            (self.scans / name / "scan.json").write_text(json.dumps(newscan.said()))
+            (self.scans / name / "scan.json").write_text(json.dumps(newscan.said(film)))
             self.edit(name, {})
             with mock.patch.object(scanner, "SCANS", self.scans):
                 rolls.move(self.scans, [name], self.roll)
@@ -320,7 +319,7 @@ class Mixed(Files):
 
     def test_a_new_strip_nobody_has_opened_yet_is_said_to_be_natural(self):
         """It came into the roll while another strip is worked on: the line in Edit counts the strips of the other develop."""
-        (self.scans / "a" / "scan.json").write_text(json.dumps(newscan.said()))
+        (self.scans / "a" / "scan.json").write_text(json.dumps(newscan.said("colour")))
         with mock.patch.object(scanner, "SCANS", self.scans):
             said = rollstart.about(self.scans, self.now())["strips"]
         self.assertEqual((said["a"]["develop"], said["b"]["develop"]), (NATURAL, CLASSIC))
@@ -761,17 +760,17 @@ class Shown(bed.Shown):
 
     def test_what_a_new_scan_starts_with_is_one_constant(self):
         self.assertEqual(rollstart.NEW_DEVELOP, NATURAL)
-        new = newscan.said()
+        new = newscan.said("colour")
         self.assertEqual(new["develop"], NATURAL)
-        self.assertNotIn("develop", newscan.said(self.scans / A))  # frames added to a scan of before
+        self.assertNotIn("develop", newscan.said("colour", self.scans / A))  # frames added to a scan of before
         with mock.patch.object(rollstart, "NEW_DEVELOP", CLASSIC):
-            self.assertNotIn("develop", newscan.said())
+            self.assertNotIn("develop", newscan.said("colour"))
         self.make(C)
         path = self.scans / C / "scan.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), **new}))
         info = self.bring(C)
         self.assertTrue(all("natural" in f for f in info["frames"]))
-        self.assertEqual(newscan.said(self.scans / C)["develop"], NATURAL)
+        self.assertEqual(newscan.said("colour", self.scans / C)["develop"], NATURAL)
 
 
 for _name in [n for n in dir(bed.Shown) if n.startswith("test_") and n not in Shown.__dict__]:

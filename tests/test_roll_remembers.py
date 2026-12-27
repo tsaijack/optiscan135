@@ -49,7 +49,7 @@ class Develop(switch.Files):
     def fresh(self, *names):
         """Scans just made: Natural, as every new one."""
         for name in names:
-            (self.scans / name / "scan.json").write_text(json.dumps({**newscan.said(), "film": "colour"}))
+            (self.scans / name / "scan.json").write_text(json.dumps(newscan.said("colour")))
             self.edit(name, {})
 
     def develops(self, *names):
@@ -188,6 +188,39 @@ class Develop(switch.Files):
             time.sleep(0.3)
         self.assertEqual(self.develops("c", "d"), [NATURAL, CLASSIC])
 
+    def late(self, *names):
+        """These strips join while they are at work, and the program is closed before that has ended; what the file of the roll says of them then."""
+        with mock.patch.object(rollstart, "_ready", side_effect=rollstart.Busy("at work")), mock.patch.object(rollstart.threading, "Timer") as timer:
+            self.join(*names)
+        self.assertTrue(timer.called)
+        return self.now()["late"]
+
+    def test_a_strip_at_work_follows_after_the_program_was_closed_too(self):
+        self.whole(NATURAL)
+        self.assertEqual(sorted(self.late("c", "d", "e")), ["c", "d", "e"])
+        rollstart.atomic.write(self.scans / "d" / rollstart.FILE, json.dumps({"version": 1, "roll": "", "stay": {}, "starts": {}, "cmy": {}}))  # by hand meanwhile
+        rolls.move(self.scans, ["e"], None)
+        rollstart.late(self.scans)
+        self.assertEqual((self.develops("c", "d", "e"), self.now()["late"]), ([NATURAL, CLASSIC, CLASSIC], {}))
+        before = self.file(self.roll).read_bytes()
+        rollstart.late(self.scans)
+        self.assertEqual(self.file(self.roll).read_bytes(), before)
+
+    def test_one_that_follows_when_its_work_has_ended_waits_no_more(self):
+        self.whole(NATURAL)
+        self.late("c")
+        rollstart.joined(self.scans, self.roll, ["d"])  # another one says nothing of it
+        self.assertEqual(sorted(self.now()["late"]), ["c"])
+        rollstart.joined(self.scans, self.roll, ["c"], {"of": self.now()["late"], "until": 0})
+        self.assertEqual((self.develops("c"), self.now()["late"]), ([NATURAL], {}))
+
+    def test_the_program_asks_for_them_when_it_begins(self):
+        import server
+        with mock.patch.object(rollstart, "late") as late, mock.patch.object(server, "Server"), mock.patch.object(server, "look_after_memory"), mock.patch.object(server.desktop, "full_speed"), \
+                mock.patch.object(server.desktop, "no_nap"), mock.patch.object(server.Handler, "station", None, create=True):
+            server.editor(SimpleNamespace())
+        late.assert_called_once_with(self.scans)
+
     def test_what_scan_says_new_strips_start_with(self):
         says = lambda: rollkeeps.begins(self.scans, self.now())  # noqa: E731
         self.assertEqual(says(), "They start with: Natural")
@@ -208,7 +241,7 @@ class Develop(switch.Files):
     def test_the_page_asks_again_when_the_film_or_the_mould_of_the_roll_was_chosen(self):
         text = {n: (state.STATIC / n).read_text(encoding="utf-8") for n in ("main.js", "mould.js", "rolls.js", "settings.js")}
         self.assertIn('setPref("infrared", on).then(() => window.dispatchEvent(new Event("optiscan:rolls")))', text["settings.js"])
-        self.assertIn('setPref("film", film).then(() => window.dispatchEvent(new Event("optiscan:rolls")))', text["main.js"])
+        self.assertIn('setPref("film", next).then(() => window.dispatchEvent(new Event("optiscan:rolls")))', text["main.js"])
         self.assertIn("parent.dispatchEvent(new Event('optiscan:rolls'))", text["mould.js"])
         self.assertIn('window.addEventListener("optiscan:rolls", () => load());', text["rolls.js"])
 
