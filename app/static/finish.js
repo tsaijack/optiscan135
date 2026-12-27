@@ -49,6 +49,12 @@ async function request(what, more = {}) {
   await window.optiscanSave?.();  // a correction made a moment ago counts
   await post("", { what, id: roll.id, ...more });
 }
+/** What Stop does at this moment. */
+function stopping(s) {
+  if (s.what === "back") return "Stopping. What was copied back so far is removed again; the archive stays as it is.";
+  if (s.what === "look") return "Stopping…";
+  return s.copying ? "Stopping now, in the middle of a scan file. The files copied so far stay in the archive, and the next time goes on from there." : "Stopping after this frame…";
+}
 /** Waits for the program, with a bar; gives its last answer. */
 async function follow(heading, stoppable) {
   busy = true;
@@ -61,7 +67,7 @@ async function follow(heading, stoppable) {
       if (!s) throw new Error("The program does not answer");
       if (!s.running) return s;
       bar.value = s.part;
-      text.textContent = s.stopping ? "Stopping after this frame…" : s.text || "One moment…";
+      text.textContent = s.stopping ? stopping(s) : s.text || "One moment…";
       dust.textContent = s.now?.what === "dust" && s.now.total ? `Repairing dust: ${Math.round((100 * s.now.done) / s.now.total)} %` : "";
       await new Promise((r) => setTimeout(r, 300));
     }
@@ -120,19 +126,21 @@ function choose(l) {
     chips.append(c);
   });
   show(`Archive ${l.name}`, [list, chips, note("Click a number to leave that frame out."),
-    where("Pictures: finished pictures (JPEG) and a contact sheet", l, "roll-exports", ["Default", "Back to the folder beside the scans folder"], l),
-    where("Archive: negatives (DNG), infrared, notes, settings, dust marks", l.archive, "roll-archive", ["Same as the pictures", "The archive goes into the folder of the pictures"], l),
+    where("Pictures, to look at and to share: JPEG files and a contact sheet", l, "roll-exports", ["Default", "Back to the folder beside the scans folder"], l),
+    where("Archive, to keep for later: the negatives (DNG), the infrared, the notes, the settings and a contact sheet", l.archive, "roll-archive", ["Same as the pictures", "The archive goes into the folder of the pictures"], l),
     make("label", { className: "finish-keep" }, tick, ` Keep the original scans too${s?.bytes ? ` (${size(s.bytes)}, in the archive)` : ""}`),
     ...(s ? [s.refused ? note(s.refused, true) : note("With them the roll can be opened and edited here again.")] : []),
     ...(s?.missing.length ? [note(`The preview ${s.missing.join(", ")} is not there any more and cannot be kept: the colours of its scan may begin otherwise.`, true)] : []),
     ...(s?.unknown.length ? [note(`Nobody can say which preview ${s.unknown.join(", ")} needs: its scan.json cannot be read.`, true)] : []),
     ...(l.earlier.files ? [note(`${count(l.earlier.files, "earlier export")} (${size(l.earlier.bytes)}) inside the strips ${l.earlier.files === 1 ? "is" : "are"} copied to the pictures too.`)] : []),
-    ...(l.previews.length ? [note(`${count(l.previews.length, "preview")} in this roll ${l.previews.length === 1 ? "is" : "are"} left alone.`)] : []),
+    ...(l.previews.length ? [note(`${count(l.previews.length, "preview")} in this roll ${l.previews.length === 1 ? "is" : "are"} not exported.`)] : []),
     ...(bad ? [] : [room])], [go, ["Cancel", () => ask.close()]]);
   draw();
 }
 
 // ---------- 2: the question ----------
+/** A button for each folder there is: the archive has no JPEG in it, and the pictures no negative. */
+const looks = (pictures, archive) => (pictures === archive ? [["Open folder", () => reveal(archive)]] : [["Open pictures", () => reveal(pictures)], ["Open archive", () => reveal(archive)]]);
 const folders = (p) => (p.folder === p.archive ? [place(p.folder)] : [note("Pictures:"), place(p.folder), note("Archive:"), place(p.archive)]);
 function question(p) {
   const lines = [li(`${count(p.frames, "frame")}, ${count(p.files, "file")}, ${size(p.bytes)}. Every file was read again from the disk`)], k = p.kept;
@@ -144,26 +152,33 @@ function question(p) {
     const them = p.unrepaired.filter((u) => u[1] === why).map((u) => u[0]);
     lines.push(li(`Dust marked but not repaired in ${them.length === 1 ? "frame" : "frames"} ${spoken(them)}: ${why}`, true));
   }
-  const inside = [note("Archive created:"), ...folders(p), make("ul", {}, ...lines)], look = ["Open folder", () => reveal(p.archive), "primary"];
-  if (p.refused) { show(`${p.name}: the scans stay`, [...inside, note(p.refused, true)], [look, close]); return; }
-  inside.push(make("div", { className: "note finish-question", textContent: `Move the scans of ${count(p.strips.length, "strip")} (${size(p.scans)}) to the Recycle Bin?` }),
+  const inside = [note("Archive created:"), ...folders(p), make("ul", {}, ...lines)], look = looks(p.folder, p.archive);
+  if (p.refused) { show(`${p.name}: the scans stay`, [...inside, note(p.refused, true)], [...look, close]); return; }
+  const them = `${count(p.strips.length, "strip")}${p.going.length ? ` and ${count(p.going.length, "preview")}` : ""}`;
+  inside.push(make("div", { className: "note finish-question", textContent: `Move the scans of ${them} (${size(p.scans)}) to the Recycle Bin?` }),
+    ...(k && p.again ? [note(`${size(p.again)} of it is not in the archive: working files, which the program makes again from the scans when it needs them.`)] : []),
+    ...p.staying.map(([name, why]) => note(`The preview ${name} stays in the scans folder: ${why}.`)),
+    ...(k ? [] : [note("Their previews stay in the scans folder, since they are in no archive. Delete old previews takes them away later.")]),
     note(k ? "The archive is checked once more before. To edit the roll again later: Open archived roll…, at the bottom of this page." : "Only the archive stays then. It cannot be edited here any more; until the Recycle Bin is emptied the scans can be put back."));
   if (p.crowded) inside.push(note("The Recycle Bin is nearly full: Windows will remove the oldest things in it for good to make room.", true));
-  show(`${p.name}: move the scans away?`, inside, [["Move to Recycle Bin", () => step("remove", `Archiving ${p.name}`, { confirm: p.strips }, false)], look, ["Keep the scans", () => ask.close()]]);
+  show(`${p.name}: move the scans away?`, inside, [["Move to Recycle Bin", () => step("remove", `Archiving ${p.name}`, { confirm: p.strips, previews: p.going }, false)], ...look, ["Keep the scans", () => ask.close()]]);
 }
 function gone(g) {
   over = () => {  // as after a strip is deleted (strips.js): every window anew, with nothing open
     sessionStorage.removeItem("optiscan-frame-picks");
     sessionStorage.removeItem("optiscan-row");
     for (const k of ["", "-edit", "-before", "-scanner", "-ready"]) {  // what strip.js remembers of the strips that went
-      try { if (g.strips.includes(JSON.parse(sessionStorage.getItem(`optiscan-strip${k}`))?.id)) sessionStorage.removeItem(`optiscan-strip${k}`); } catch { /* nothing remembered */ }
+      try { if ([...g.strips, ...g.previews].includes(JSON.parse(sessionStorage.getItem(`optiscan-strip${k}`))?.id)) sessionStorage.removeItem(`optiscan-strip${k}`); } catch { /* nothing remembered */ }
     }
     sessionStorage.setItem("optiscan-tab", "rolls");
     sessionStorage.setItem("optiscan-strips-said", `${roll.name} is archived: ${g.folder}`);
     location.reload();
   };
-  show(`${roll.name} is archived`, [note(`${count(g.strips.length, "strip")} went to the Recycle Bin. Empty it to get the room back. The archive${g.kept ? ", with the original scans," : ""} is in:`), place(g.folder)],
-    [["Open folder", () => reveal(g.folder)], close]);
+  show(`${roll.name} is archived`, [note(`${count(g.strips.length, "strip")}${g.previews.length ? ` and ${count(g.previews.length, "preview")}` : ""} went to the Recycle Bin. Empty it to get the room back. The archive${g.kept ? ", with the original scans," : ""} is in:`), place(g.folder),
+    ...(g.pictures === g.folder ? [] : [note("The pictures are in:"), place(g.pictures)]),
+    ...g.stayed.map(([name, why]) => note(`The preview ${name} stays in the scans folder: ${why}.`)),
+    ...(g.roll ? [note(`${roll.name} is still among the rolls, with nothing in it: ${g.roll}. Its name and its notes are there.`, true)] : [])],
+    [...looks(g.pictures, g.folder), close]);
 }
 
 // ---------- 3: a roll opened again ----------
