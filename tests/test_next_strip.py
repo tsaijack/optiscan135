@@ -212,22 +212,26 @@ class Between(Strips):
     """What else can come between an Eject and the next Preview."""
 
     def test_eject_during_a_scan_keeps_its_frames_in_their_own_strip(self):
-        station = self.station()
-        one = self.preview(station)
-        frames = station._driver.strip_frames
-
-        def then_eject(out, passes, **more):
-            made = frames(out, passes, **more)
-            station.cancel(eject=True)
-            return made
-        station._driver.strip_frames = then_eject
-        first = self.scan(station, one)
-        station._driver.strip_frames = frames
-        self.assertIs(station.snapshot()["holder"], False)
-        self.assertEqual((self.next(station), station.snapshot()["strip"]), (("new", True), one))
-        self.into(station)
-        two = self.preview(station)
-        self.assertEqual((self.about(first)[0], self.about(self.scan(station, two))[0]), (one, two))
+        """Pressed when the last pass is over it is refused: the holder comes out once the frames are put together, in the same job by
+        itself or by the Eject pressed then."""
+        for by_itself in (True, False):
+            with self.subTest(by_itself=by_itself):
+                station = self.station()
+                station.comes_out = by_itself
+                one = self.preview(station)
+                join, said = station._put_together, []
+                station._put_together = lambda job: said.append(station.cancel(eject=True)) or join(job)
+                first = self.scan(station, one)
+                station._put_together = join
+                self.assertEqual((said, station.snapshot()["holder"]), ([False], not by_itself))
+                if not by_itself:
+                    station.eject()
+                    wait(station)
+                self.assertIs(station.snapshot()["holder"], False)
+                self.assertEqual((self.next(station), station.snapshot()["strip"]), (("new", True), one))
+                self.into(station)
+                two = self.preview(station)
+                self.assertEqual((self.about(first)[0], self.about(self.scan(station, two))[0]), (one, two))
 
     def test_the_eject_button_of_the_scanner_during_a_pass(self):
         station = self.station()
@@ -423,7 +427,7 @@ class Words(unittest.TestCase):
             roll = null; go({ strip: "p2", last_scan: "/x/s2", pass }); go({ busy: "scan", pass }, "scan"); go({ busy: "scan", pass: { ...pass, id: 8 } });""")
         self.assertEqual(said, [["Scanner: strip 3, preview", "Scan"], ["Scanner: strip 3, frame 1 of 6", "Scan"], ["Scanner: strip 3, frame 4 of 6", "Scan"],
                                 ["Scanner: strip 2, putting the frames together", "Scan"], ["Strip 2 is in the roll. Next: Eject", "Scan"], ["Strip 2 is in the roll. Next: Eject", ""],
-                                ["Strip 2 is in R. Next: Eject", "Scan"], ["Scanner: holder out", "Scan"], ["Scanner: holder in. Next: Preview", "Scan"],
+                                ["Strip 2 is in R. Next: Eject", "Scan"], ["Strip 2 is in the roll. Holder out", "Scan"], ["Scanner: holder in. Next: Preview", "Scan"],
                                 ["The preview of strip 3 is ready. Next: Scan", "Choose frames"], ["Scanner: Scanner not found.", "Scan"], None, None,
                                 None, None, ["Scanner: frame 1 of 6", "Scan"]])  # with no roll: only that it works, and only away from Scan
 

@@ -1,6 +1,8 @@
 """The exports of a roll in a folder with its name (app/rollfolder.py), its parcel (app/parcel.py) and "Archive roll..." (app/finish.py):
-nothing goes to the Recycle Bin when anything of the parcel or of the strips is not as it has to be. The Recycle Bin is a folder here."""
+nothing goes to the Recycle Bin when anything of the parcel or of the strips is not as it has to be. The Recycle Bin is a folder here. Here all is in one
+place and the original scans are not kept; for those and for two places see test_archive_places.py."""
 
+import contextlib
 import errno
 import io
 import json
@@ -28,11 +30,24 @@ import rolls
 import rollwork
 import server
 from optiscan import atomic, dng, recycle
-from optiscan.picture import irjpeg
+from optiscan.picture import irjpeg, irtiff
 
 bed = several.bed
 A, B = several.OLD, several.NEW
 JPEG = [{"format": "jpeg"}]
+
+
+@contextlib.contextmanager
+def out_of_reach(path: Path):
+    """The file is there and cannot be read now, as when something holds it or its disk sleeps."""
+    real = Path.read_text
+
+    def read(p, *a, **k):
+        if p == path:
+            raise PermissionError(errno.EACCES, "in use", str(p))
+        return real(p, *a, **k)
+    with mock.patch.object(atomic, "WAITS", ()), mock.patch.object(Path, "read_text", read):
+        yield
 
 
 def junction(link: Path, to: Path) -> bool:
@@ -123,9 +138,15 @@ class Roll(several.Several):
         self.assertEqual(self.ask("POST", "/api/rolls/finish", {"what": what, "id": roll or self.roll, **more}), (200, {"started": what}))
         return self.until(lambda: self.ask("GET", "/api/rolls/finish")[1], lambda s: not s["running"], 180)
 
+    keep = False  # the original scans go into the archive too
+
+    def files(self, folder=None):
+        """The files of the archive but those that say how the strips were (darkroom/, archive.json)."""
+        return sorted(name for p in (folder or self.folder).rglob("*") if p.is_file() and not (name := p.relative_to(folder or self.folder).as_posix()).startswith(("darkroom/", "archive", "scans")))
+
     def made(self, leave=None):
         """The parcel of frame 1 of each strip, the others left out."""
-        s = self.does("make", leave=[[n, k] for n in (A, B) for k in range(2, 7)] if leave is None else leave)
+        s = self.does("make", leave=[[n, k] for n in (A, B) for k in range(2, 7)] if leave is None else leave, scans=self.keep)
         self.assertIsNone(s["error"])
         self.assertIsNotNone(s["parcel"])
         return s["parcel"]
@@ -152,6 +173,30 @@ class Exported(Roll):
         self.assertEqual(self.export(A, [1])[0].name, f"{A}-frame-1-v2.jpg")
         self.assertEqual(one.read_bytes(), kept)
         self.assertFalse((self.scans / A / "export").exists())
+
+    def test_what_is_remembered_is_not_written_over_when_it_cannot_be_read(self):
+        self.export(A, [1])
+        path = self.scans.resolve() / A / "exports.json"
+        was, frames = path.read_bytes(), lambda: [f["n"] for f in json.loads(path.read_text())["files"]]
+        with out_of_reach(path):
+            self.assertTrue(self.export(A, [2])[0].exists())  # the picture is written: it only counts as not exported
+        self.assertEqual(path.read_bytes(), was)
+        self.export(A, [3])
+        self.assertEqual(frames(), [1, 3])
+        path.write_text("{half")
+        self.export(A, [4])
+        self.assertEqual(([p.read_text() for p in path.parent.glob("exports-unreadable-*.json")], frames()), (["{half"], [4]))
+
+    def test_no_other_place_when_the_choice_cannot_be_read(self):
+        place = self.top / "pictures"
+        place.mkdir()
+        jsonfile.change(self.scans / "editor.json", **{rollfolder.PREF: {"folder": str(place)}})
+        with out_of_reach(self.scans.resolve() / "editor.json"):
+            self.assertNotEqual(self.ask("POST", f"/api/export?scan={A}", {"frames": [1], "targets": JPEG})[0], 200)
+            look = self.does("look")["look"]
+            self.assertEqual(("in use" in look["problem"], "in use" in look["archive"]["problem"]), (True, True))
+            self.assertIn("in use", self.does("make", leave=[], scans=self.keep)["error"])
+        self.assertFalse((self.top / "scans exports").exists())
 
     def test_a_strip_in_no_roll_as_before(self):
         self.ask("POST", "/api/rolls/move", {"strips": [A], "roll": None})
@@ -225,10 +270,10 @@ class Parcel(Roll):
         self.export(A, [1])
         self.ask("PUT", f"/api/frame/1/settings?scan={A}", {"brightness": 0.25, "rotation": 90})
         self.made()  # the change is exported again beside the older file
-        names = sorted(str(p.relative_to(self.folder)).replace("\\", "/") for p in self.folder.rglob("*") if p.is_file())
+        names = self.files()
         self.assertEqual(names, ["contact-sheet.jpg", "darkroom-notes.txt", f"dng/{A}-frame-1-v2.dng", f"dng/{B}-frame-1.dng", f"jpeg/{A}-frame-1-v2.jpg", f"jpeg/{A}-frame-1.jpg", f"jpeg/{B}-frame-1.jpg"])
         p = self.made()  # again: all of it is taken as it is
-        self.assertEqual(sorted(str(p.relative_to(self.folder)).replace("\\", "/") for p in self.folder.rglob("*") if p.is_file()), names)
+        self.assertEqual(self.files(), names)
         self.assertEqual((p["frames"], p["left"], p["strips"], p["refused"], p["without_infrared"]), (2, [2, 3, 4, 5, 6, 8, 9, 10, 11, 12], [A, B], None, [1, 7]))
         text = (self.folder / "darkroom-notes.txt").read_text("utf-8-sig")
         for words in ("Holiday", "Left out: 2, 3", "brightness 0.25", "turned 90", "Measured", "exposure: ", f"Frame 7 (frame 1 of the strip): {B}-frame-1"):
@@ -251,12 +296,17 @@ class Parcel(Roll):
         ir.tofile(self.scans / A / "infrared.raw")
         self.ask("PUT", f"/api/frame/1/settings?scan={A}", {"rotation": 90})
         self.made()
-        data = (self.folder / "infrared" / f"{A}-frame-1.jpg").read_bytes()
+        data = (self.folder / "infrared" / f"{A}-frame-1.tif").read_bytes()
         with Image.open(self.folder / "jpeg" / f"{A}-frame-1.jpg") as p:
             width, height = p.size
-        light, note = irjpeg.read(data)
-        rows, cols = np.nonzero(light < 0.5)
-        self.assertEqual((light.shape, note["rotation"], note["of"]), ((x1 - x0, y1 - y0), 90, f"{A}-frame-1"))
+        got, note = irtiff.read(data)
+        l, p = note["first"]
+        np.testing.assert_array_equal(got, ir[l:l + got.shape[0], p:p + got.shape[1]])  # to the bit, as it was scanned
+        self.assertEqual((note["window"], note["rotation"], note["mirror"], note["of"], note["scan"], note["frame"]), ([x0, x1, y0, y1], 90, False, f"{A}-frame-1", A, 1))
+        self.assertTrue(l <= x0 and p <= y0 and l + got.shape[0] >= x1 and p + got.shape[1] >= y1)
+        light = parcel.develop.orient(parcel.laid(data).T, note["mirror"], note["rotation"])
+        rows, cols = np.nonzero(light < 20000)
+        self.assertEqual(light.shape, (x1 - x0, y1 - y0))
         self.assertEqual((height, width), (light.shape[0], light.shape[1] // 12))  # the lines as in the pass, all pixels across
         self.assertEqual((rows.min(), rows.max()), (30, 39))
         self.assertEqual((y1 - y0 - 1 - cols.max(), y1 - y0 - 1 - cols.min()), (100, 299))
@@ -304,7 +354,7 @@ class Parcel(Roll):
             finish.finish.stop()
             return real(scan, *a, **k)
         with mock.patch.object(exports.Exports, "export_many", slowly):
-            s = self.does("make", leave=[])
+            s = self.does("make", leave=[], scans=self.keep)
         self.assertEqual((s["stopped"], s["parcel"], len(list(self.folder.glob("jpeg/*")))), (True, None, 1))
         self.assertEqual(exports.AT_WORK, [])
         self.stay("has to be created first")
@@ -314,7 +364,7 @@ class Parcel(Roll):
 
     def test_a_full_disk_says_so_and_leaves_no_half_file(self):
         with mock.patch.object(shutil, "disk_usage", return_value=mock.Mock(free=1000)):
-            self.assertIn("not enough room", self.does("make", leave=[])["error"])
+            self.assertIn("not enough room", self.does("make", leave=[], scans=self.keep)["error"])
         self.assertFalse((self.folder / "jpeg").exists())
         real, at = atomic.writing, []
 
@@ -324,7 +374,7 @@ class Parcel(Roll):
                 raise OSError(errno.ENOSPC, "No space left on device")
             return real(path, mode)
         with mock.patch.object(dng.atomic, "writing", full):
-            s = self.does("make", leave=[])
+            s = self.does("make", leave=[], scans=self.keep)
         self.assertIn("The disk is full", s["error"])
         self.assertEqual((s["parcel"], [p for p in self.folder.rglob("*.tmp")], self.trashed), (None, [], []))
         self.stay("has to be created first")
@@ -390,7 +440,7 @@ class NothingGoes(Roll):
         (self.scans / B).rename(self.top / "elsewhere")
         self.stay("missing")
         self.assertIn("missing", self.does("look")["error"])
-        self.assertIn("missing", self.does("make", leave=[])["error"])
+        self.assertIn("missing", self.does("make", leave=[], scans=self.keep)["error"])
         (self.top / "elsewhere").rename(self.scans / B)
         self.made()
         self.ask("POST", "/api/rolls/move", {"strips": [B], "roll": None})
@@ -459,13 +509,13 @@ class NothingGoes(Roll):
 
     def test_a_folder_in_the_scans_and_a_junction_back_into_them(self):
         jsonfile.change(self.scans / "editor.json", **{rollfolder.PREF: {"folder": str(self.scans / A)}})
-        self.assertIn("scans folder", self.does("make", leave=[])["error"])
+        self.assertIn("scans folder", self.does("make", leave=[], scans=self.keep)["error"])
         jsonfile.change(self.scans / "editor.json", **{rollfolder.PREF: {}})
         link = self.top / "link"
         if not junction(link, self.scans / A):
             self.skipTest("no junctions here")
         jsonfile.change(self.scans / "editor.json", **{rollfolder.PREF: {"folder": str(link)}})
-        self.assertIn("scans folder", self.does("make", leave=[])["error"])
+        self.assertIn("scans folder", self.does("make", leave=[], scans=self.keep)["error"])
         jsonfile.change(self.scans / "editor.json", **{rollfolder.PREF: {}})
         self.made()  # the folder of the pictures is exchanged for a junction into a strip afterwards
         (self.scans / B / "hidden").mkdir()
@@ -487,6 +537,11 @@ class NothingGoes(Roll):
         jsonfile.change(self.scans / "editor.json", export={"targets": [{"format": "jpeg", "folder": str(self.scans / A / "mine")}]})
         self.assertIn("chosen for exports lies inside", self.made()["refused"])
         self.stay("chosen for exports lies inside")
+
+    def test_the_folders_chosen_for_exports_cannot_be_read(self):
+        self.made()
+        with out_of_reach(self.scans.resolve() / "editor.json"):
+            self.stay("in use")  # one of them may lie in a strip
 
     def test_a_strip_on_its_way_is_not_opened(self):
         with mock.patch.object(finish, "GOING", {self.scans.resolve() / A}):

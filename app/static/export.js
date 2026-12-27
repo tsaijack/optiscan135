@@ -548,7 +548,7 @@ let finishing = false, watch = 0;
 function tellClosing(s) {
   const now = s.activity?.text ? `: ${s.activity.text}` : "";
   const out = !s.by_hand;  // the holder of an 8200i or an 8300i is moved by hand
-  const stops = STOPS.includes(s.busy) && s.activity?.stage !== "joining";
+  const stops = STOPS.includes(s.busy) && s.activity?.stage !== "joining" && !s.finishing;
   $("closing-ask-text").textContent = finishing ? `Closing${now}. The window closes by itself.`
     : !s.busy ? "The scanner has finished."
     : stops ? `The scanner is working${now}. Closing stops it${s.busy === "scan" ? ": the frames read to the end are kept" : ""}${out ? ", and the holder comes out" : ""}.`

@@ -235,7 +235,7 @@ function draw() {
     const name = naming === r.id ? nameField(r) : make("strong", "", { textContent: r.name, title: "Click to choose the roll, click again to change its name" });
     const lost = r.strips.length - there(r).length;
     const tab = make("div", "", { className: "roll-tab", tabIndex: 0, draggable: naming !== r.id }, name,
-      make("span", "", { className: "note", textContent: `${count(framesIn(r), "frame")}${lost ? ` · ${count(lost, "strip")} missing` : ""}` }), make("span", "", { className: "gap" }), button("⋯", "More", null, { className: "rolls-more" }));
+      make("span", "", { className: "note", textContent: `${count(framesIn(r), "frame")}${lost ? ` · ${count(lost, "strip")} missing` : ""}${r.archived ? " · from the archive" : ""}`, title: r.archived ? `Opened again from its archive: ${r.archived.folder}` : "" }), make("span", "", { className: "gap" }), button("⋯", "More", null, { className: "rolls-more" }));
     const page_ = make("section", "", { className: "roll" }, tab, make("div", "", { className: "film-rows" }, ...r.strips.map(strip)),
       ...(r.strips.length ? [] : [make("div", "", { className: "roll-empty note", textContent: "Drag strips here, or scan into this roll" })]));
     page_.dataset.r = r.id;

@@ -133,7 +133,7 @@ PROVEN: dict = {
 }
 # Local addition (Film-scanner, 2026-12-23): proven on another owner's 135i, not yet on the one here. Held back until each ran
 # here with a person beside it; OPTISCAN_TRIAL=again opens one. A step that ran is taken out of this list.
-HELD: dict = {0x1436: frozenset({"out", "again", "ultra"})}  # "reload" ran here on 2026-12-23, three times
+HELD: dict = {0x1436: frozenset({"again", "ultra"})}  # "reload" ran here on 2026-12-23, three times; "out" on 2026-12-27, nine times
 TRIAL_VARIABLE = "OPTISCAN_TRIAL"
 STEP_REFUSED = (
     "this is an %s: `%s` has not run on one yet (docs/plan.md, item 3). It is sent only by a build made for "

@@ -34,8 +34,9 @@ def choose_folder(prompt: str) -> Path | None:
                               capture_output=True, text=True)
         picked = done.stdout.strip() if done.returncode == 0 else None
     elif WINDOWS:
-        script = ("Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                  f"$d.Description = '{prompt}'; if ($d.ShowDialog() -eq 'OK') {{ $d.SelectedPath }}")
+        # over a window that stays on top (local addition): else a click on the browser hides it, and the button seems dead
+        script = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                  f"$d.Description = '{prompt}'; if ($d.ShowDialog($f) -eq 'OK') {{ $d.SelectedPath }}")
         done = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script], capture_output=True, text=True)
         picked = done.stdout.strip() if done.returncode == 0 else None
     elif shutil.which("zenity"):
@@ -85,13 +86,19 @@ def in_browser(url: str, busy) -> None:
 class Awake:
     """Keeps the computer from going to sleep by itself while the scanner works (app/scanner.py, Station.awake): asleep
     it answers no USB, and what the scanner does with a pass under way then is not known. The display may still go
-    dark, and closing the lid still sends a laptop to sleep (on_sleep).
+    dark (not on Windows), and closing the lid still sends a laptop to sleep (on_sleep).
 
     macOS: `caffeinate`, which ends with this process whatever becomes of it (-w). Linux: `systemd-inhibit` holding
     a `tail` that ends the same way; nothing where there is no systemd. Windows: a state of the calling thread, so
-    keep() is always called from the same one (the station's worker). Tried on macOS only."""
+    keep() is always called from the same one (the station's worker). Tried on macOS only.
 
-    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    Windows with Modern Standby (local addition, 2026-12-27): there standby begins when the display goes dark, whatever keeps
+    the system awake. ES_SYSTEM_REQUIRED alone only puts off the moment at which every desktop program is paused: on mains
+    power until it is given back, on battery for five minutes (Microsoft: "Prepare software for modern standby";
+    PowerSetRequest). So the display is kept on too. It costs the light of the screen, and on battery its power, while
+    the scanner works or the holder waits in the strip; then Windows does as its settings say."""
+
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x00000001, 0x00000002
 
     def __init__(self):
         self._on, self._held = False, None
@@ -115,7 +122,8 @@ class Awake:
         if WINDOWS:
             import ctypes
 
-            ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(self.ES_CONTINUOUS | (self.ES_SYSTEM_REQUIRED if on else 0)))
+            wanted = self.ES_SYSTEM_REQUIRED | self.ES_DISPLAY_REQUIRED if on else 0
+            ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(self.ES_CONTINUOUS | wanted))
         elif on:
             command = self.command()
             if command:

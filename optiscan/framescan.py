@@ -1064,10 +1064,9 @@ class FramePasses(Scan):
         0x101, write nothing."""
         self.where = "motor stopping after a pass that stays"
         t0 = self.data_end
-        while self.read(0x100) & 0x03:
-            if self.clock() - t0 > STOP_LIMIT_SECONDS:
-                self.stop()
-                raise Aborted("the motor has not stopped %.0f s after the last data" % STOP_LIMIT_SECONDS)
+        if not self.ends(lambda: self.read(0x100) & 0x03, t0, STOP_LIMIT_SECONDS):
+            self.stop()
+            raise Aborted("the motor has not stopped %.0f s after the last data" % STOP_LIMIT_SECONDS)
         seconds = self.clock() - t0
         status = self.read(REG_STATUS)
         if status & MOTORENB:

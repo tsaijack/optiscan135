@@ -95,6 +95,15 @@ class ScansFolder(unittest.TestCase):
         self.assertEqual(self.app.scans_folder(), own)
         self.assertFalse(self.new.exists())
 
+    def test_a_disk_that_is_not_there_now_stays_chosen(self):
+        """The editor says that it is away; before, the scans went to ~/OptiScan without a word, and the rolls seemed lost."""
+        own = self.home / "disk" / "scans"
+        self.used_before(scans=str(own), scans_before="")
+        (self.settings.parent / "settings-places.json").write_text(json.dumps({"places": [{"path": str(own), "used": True}]}))
+        self.assertEqual(self.app.scans_folder(), own)
+        self.assertFalse(own.exists())
+        self.assertFalse(self.new.exists())
+
     def test_the_new_folder_cannot_be_made(self):
         self.used_before(scans=str(self.former))
         self.new.write_text("a file of that name")
@@ -195,13 +204,13 @@ class OneSetUp(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         for patcher in (mock.patch.object(server.Handler, "station", None, create=True), mock.patch.multiple(moves, select=moves.select, percent=moves.percent),
                         mock.patch.multiple(server, SETTINGS_FILE=server.SETTINGS_FILE, DEFAULT_SCANS=server.DEFAULT_SCANS), mock.patch.object(scanner, "SCANS", scanner.SCANS),
-                        mock.patch.object(scanner, "SCANS", scanner.SCANS)):
+                        mock.patch.multiple(server.places, FILE=None, LIST=None, _known=[])):
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def test_the_application(self):
         app = shell()
-        with mock.patch.object(app, "scans_folder", lambda: Path(self.tmp.name)):
+        with mock.patch.multiple(app, scans_folder=lambda: Path(self.tmp.name), SETTINGS=Path(self.tmp.name) / "support" / "settings.json"):
             httpd, url = app.serve()
         self.addCleanup(httpd.shutdown)
         self.check(httpd)

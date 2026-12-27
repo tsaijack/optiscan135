@@ -456,8 +456,8 @@ class Served(unittest.TestCase):
         self.assertEqual(json.loads(settings.read_text()), {"scans": str(other.resolve())})  # kept for the next start
         self.assertEqual(self.j("/api/scans/folder")[1]["full"], str(other.resolve()))
         (other / scanner.PREFS_FILE).write_text('{"step": 20}')
-        self.j("/api/scans/folder", {"path": str(self.scans)})  # back: its own choices stay as they were
-        self.assertEqual(json.loads((self.scans / scanner.PREFS_FILE).read_text()), {"step": 5})
+        self.j("/api/scans/folder", {"path": str(self.scans)})  # back: the choices go along again (app/places.py; local addition)
+        self.assertEqual(json.loads((self.scans / scanner.PREFS_FILE).read_text()), {"step": 20})
         self.assertEqual(self.j("/api/scans/folder", {"default": True})[1]["full"], str(default.resolve()))
         self.assertIsNone(self.j("/api/scans/folder")[1]["before"])
         settings.write_text(json.dumps({"scans_before": str(self.scans)}))  # moved by the application out of the former default

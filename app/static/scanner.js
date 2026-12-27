@@ -27,10 +27,14 @@ const tell = (name, detail) => window.dispatchEvent(new CustomEvent(name, { deta
 // When the holder comes out the frames of the preview and its picture go (the next step is Preview again); the scan
 // open stays. The next Preview begins a new strip, unless the person says that it is the same again (nextstrip.js; local addition):
 // then the next scans add to the frames scanned so far. New strip empties the windows too.
+let wentOut = false;  // the holder came out; after a scan it does so before that job is over (sc-ejectdone)
 function dropPreview(s, before) {
-  if (before && before.holder !== false && s.holder === false && !s.busy) {
+  if (before && before.holder !== false && s.holder === false) wentOut = true;
+  if (s.holder !== false) wentOut = false;
+  if (wentOut && !s.busy) {
+    wentOut = false;
     loadPlan();
-    if (!starter) resetLive();
+    if (!starter && before?.busy !== "scan") resetLive();  // the rows of a scan stay till it is open
   }
 }
 async function newStrip() {
@@ -117,9 +121,10 @@ fetch("/api/scans/folder").then((x) => x.json()).then((f) => {
 
 // ---------- the buttons ----------
 const STOPPABLE = ["load", "prepare", "scan", "calibrate"];
-// The button that started the work is its Stop while a pass runs (Preview, or the scan button of the frames).
+// The button that started the work is its Stop while a pass runs (Preview, or the scan button of the frames). Once the passes of a scan of
+// frames are over nothing is stopped: the frames are put together and the holder comes out (snapshot "finishing"; local addition).
 let starter = null;
-const stopper = () => (snap?.busy === "scan" ? starter || (snap.pass?.dpi === 300 || !plan ? "sc-preview" : "sc-frames-go") : null);
+const stopper = () => (snap?.busy === "scan" && !snap.finishing ? starter || (snap.pass?.dpi === 300 || !plan ? "sc-preview" : "sc-frames-go") : null);
 const stopNow = (eject = false) => press("cancel", { eject });  // the pass stops and the holder comes home and stays inside; with `eject` it then comes out
 // Words and hints are written only when they change: the scanner is asked twice a second, and a hint written anew takes
 // the place of the one on the screen (tips.js keeps the page's own in data-tip and drops the title).
@@ -240,7 +245,7 @@ function applyHand(s) {
   $("app").classList.toggle("by-hand", hand);  // style.css hides the 135's controls and shows #sc-hand
   if (!hand) return;
   applyOffers(s.offers);
-  const busy = s.busy, ready = !!s.connected && s.holder === true;
+  const busy = s.busy, ready = !!s.connected && s.holder === true && !noPlace();
   if (!busy) handStarter = null;
   else if (!handStarter && s.activity?.stage === "infrared") handStarter = "sc-hand-preview";  // the page was loaded anew meanwhile
   for (const [id, word] of [["sc-hand-preview", "Preview"], ["sc-hand-scan", "Scan frame"]]) {
@@ -269,14 +274,19 @@ const wanted = () => frameRows().map((r) => ({
 // One orange button, the next thing to do: Connect till the scanner is ready with a holder in, then Preview till the
 // frames are found, then Scan. A holder of a 135i left deep inside comes out by an inch a press: then it is Eject
 const comesOut = () => !!snap?.inside && !of135();
-const holderIn = () => !!snap?.connected && snap.holder === true && !comesOut();  // a pass can be asked for
+const noPlace = () => $("app").classList.contains("scans-away");  // the disk of the scans is away (places.js; local addition)
+const loaded = () => !!snap?.connected && snap.holder === true && !comesOut();
+const holderIn = () => loaded() && !noPlace();  // a pass can be asked for
 function nextStep() {
-  const ready = holderIn(), running = snap?.busy === "scan";  // while a pass runs there is no next step: the button is its Stop
+  const ready = loaded(), running = snap?.busy === "scan";  // while a pass runs there is no next step: the button is its Stop
   if (snap?.by_hand) {  // an 8200i: Connect, then Scan frame for every frame the holder is pushed to
-    for (const id of ["sc-connect", "sc-preview", "sc-frames-go", "sc-hand-scan"]) $(id).classList.toggle("primary", !running && id === (ready ? "sc-hand-scan" : "sc-connect"));
+    for (const id of ["sc-connect", "sc-preview", "sc-frames-go", "sc-hand-scan"]) $(id).classList.toggle("primary", !running && id === (!ready ? "sc-connect" : noPlace() ? "" : "sc-hand-scan"));
   }
-  const next = comesOut() ? "sc-eject" : !ready ? "sc-connect" : !plan ? "sc-preview" : "sc-frames-go";
+  const next = comesOut() ? "sc-eject" : !ready ? "sc-connect" : noPlace() ? "" : !plan ? "sc-preview" : "sc-frames-go";
   if (!snap?.by_hand) for (const id of ["sc-connect", "sc-eject", "sc-preview", "sc-frames-go"]) $(id).classList.toggle("primary", !running && id === next);
+  // Local addition: nothing is orange while the next strip only has to be pushed in, and not Eject while the scanner has to be switched off and on first
+  if (snap?.loads_itself) $("sc-connect").classList.remove("primary");
+  if (snap?.off_first) for (const id of ["sc-connect", "sc-eject"]) $(id).classList.toggle("primary", !running && !of135() && id === "sc-connect");
   const connect = $("sc-connect"), word = ready ? "Connected" : "Connect";
   connect.classList.toggle("ready", ready);
   if (connect.textContent !== word) {
@@ -461,6 +471,10 @@ for (const [key, id] of Object.entries(FIELDS)) {
 
 $("sc-hand-colours").checked = !!kept.handColours;  // its resolution: applyOffers
 
+// Whether the holder comes out by itself after a scan of frames: read by app/scanner.py when the frames are put together (local addition)
+$("sc-ejectdone").checked = pref("ejectdone", true) !== false;
+$("sc-ejectdone").onchange = () => setPref("ejectdone", $("sc-ejectdone").checked);
+
 // What the three free buttons on the scanner do (its Eject button always ejects); set in the settings window.
 const BUTTON_DEFAULTS = { positive: "preview", negative: "scan", custom: "none" };
 const buttonActions = () => ({ ...BUTTON_DEFAULTS, ...pref("buttons", {}) });
@@ -543,21 +557,23 @@ function apply(s) {
   const line = s.error ? s.error.text : s.message || "", msg = $("sc-msg"), notes = (s.notes || []).join(" ");
   if (msgLine !== line) { msgLine = line; msgSince = Date.now(); }
   const old = !s.error && !busy && Date.now() - msgSince > MSG_SECONDS * 1000;
-  const says = old && notes ? notes : line + experimental(s, line);  // what the person should know of the last scan (no infrared, another exposure) stays till the next
+  const still = [notes, s.to_do].filter(Boolean).join(" ");  // to_do: what the person has to do by hand, as long as it is so (local addition)
+  const text = old && still ? still : line + experimental(s, line);  // what the person should know of the last scan (no infrared, another exposure) stays till the next
+  const says = s.off_first ? text.replace(/ (?=[1-9]\. [A-Z])/g, "\n") : text;  // the steps that bring a holder out: one a line
   if (msg.textContent !== says) msg.textContent = msg.title = says;
-  msg.className = `text ${s.error ? "err" : "note"}`;
+  msg.className = `text ${s.error || s.off_first ? "err" : "note"}`;
   const p = s.pass;
   if ($("sc-progress").textContent) $("sc-progress").textContent = "";  // what it showed is in the activity block now
   showActivity(s, before);
   dropPreview(s, before);
-  msg.hidden = !$("sc-activity").hidden || (old && !notes);
+  msg.hidden = !$("sc-activity").hidden || (old && !still);
   framesNote();
   if (plan) for (const s of document.querySelectorAll("#sc-frame-list input, #sc-frames-best, #sc-frames-colours")) s.disabled = !!busy || s.dataset.none === "1";
   $("sc-connect").disabled = !!busy;
   $("sc-preview").disabled = busy ? stopper() !== "sc-preview" : !holderIn();
   // Eject during a pass stops it and brings the holder out (the Stop of Preview and Scan keeps it inside); a load or
   // a calibration it only stops, and says so
-  const stop = STOPPABLE.includes(busy), eject = $("sc-eject"), word = stop && busy !== "scan" ? "Stop" : "Eject";
+  const stop = STOPPABLE.includes(busy) && !s.finishing, eject = $("sc-eject"), word = stop && busy !== "scan" ? "Stop" : "Eject";
   eject.disabled = !!busy && !stop;
   if (eject.textContent !== word) eject.textContent = word;
   eject.dataset.title ??= eject.title || eject.dataset.tip;

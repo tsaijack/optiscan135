@@ -322,6 +322,7 @@ body:has(#tabs) #app.bare { height: 100vh; }
   border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, .45); }
 #app.tab-scan #sc-slot:not(:has(> :not([hidden]):not(:empty))) { display: none; }
 #sc-msg { margin: 0; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+#sc-msg.err { -webkit-line-clamp: 12; white-space: pre-line; }  /* the steps that bring a holder out are read whole; local addition */
 #sc-msg[hidden] { display: none; }
 #sc-slot #sc-activity { margin: 0; padding: 0; background: none; border: 0; }
 #sc-slot .act-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

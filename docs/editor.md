@@ -17,7 +17,8 @@ After Preview, and after every Scan of frames that went on from there (the frame
 resolution too), the holder stays where the last pass stopped and the next Scan goes on from there with the
 preview's calibration: a quick pass at 300 dpi crosses what is not scanned, then the frames' passes
 (`framescan.from_where`, `ultra_weave`). Eject, a whole Preview, Calibrate, closing the app and ten minutes
-without a scan bring it home first. See "Every scan from where the holder stands" in `docs/protocol.md`. Tried in
+without a scan bring it home first. In this fork ten minutes bring it out too, and so does the end of a Scan of
+frames, unless "Eject when the scan is done" is unticked. See "Every scan from where the holder stands" in `docs/protocol.md`. Tried in
 the simulation only.
 
 ## Scan: the scans made before
@@ -63,6 +64,11 @@ Written 2026-12-22, tried on the model of the scanner and in the simulation only
 - Closing the window while the scanner works asks first: Stop and close, or Keep open. The window then stays until the
   scanner is at rest: the pass is stopped, the frames read whole are put together (for as long as it takes), the holder
   comes out (`Station.release`). With nothing at work but a holder inside the window stays too, until the holder is out.
+  Ctrl+C in the terminal of `app/server.py` does the same and says what it waits for; a second Ctrl+C ends at once (`leave`).
+- Once the passes of a scan of frames are over, Stop and Eject are off and the server refuses a cancel (409): the frames are put
+  together and the holder comes out without anybody's help (snapshot `finishing`).
+- What the person has to do by hand (`to_do` of the snapshot: push the next strip in, Eject once more) stays on the page as long as it
+  is so; other messages go after 20 s. No button is orange while the next strip only has to be pushed in.
 
 ## Scan: the frames there and back, or forward only
 

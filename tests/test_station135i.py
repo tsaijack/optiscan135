@@ -211,14 +211,13 @@ class Round(Rounds):
                 self.assertEqual((len(s["notes"]), done["notes"]), (1, s["notes"]))
                 self.assertIn("keeps up from exposure 1.5 on", s["message"])
 
-    def test_the_holder_brought_home_after_the_wait(self):
+    def test_the_holder_brought_out_after_the_wait(self):  # upstream: home only
         io, station = self.connected()
-        name = Path(self.preview(station)["last_scan"]).name
+        self.preview(station)
         with mock.patch.object(scanner, "STRIP_WAIT_SECONDS", 0):
-            self.until(lambda: not station._strip_open())
-        wait(station)
-        self.assertEqual(io.status() & 0x09, 0x08)
-        self.assertIsNone(self.frames(station, 1, name=name)["error"])
+            self.until(lambda: station.snapshot()["holder"] is False)
+        self.assertIsNone(wait(station)["error"])
+        self.assertEqual(round(io.where()), SLOT)
 
     def test_the_program_opened_again_with_the_holder_inside(self):
         io, station = self.connected()
@@ -501,7 +500,7 @@ class AFault(Rounds):
         s = self.frames(station, 6, 5)
         io.at_pass = None
         self.assertEqual(s["error"]["kind"], "usb")
-        self.assertIn(scanner.WAY_OUT, s["error"]["text"])
+        self.assertIn(scanner.WAY_OUT_135I, s["error"]["text"])
         self.assertIn("Frame 6 kept", s["error"]["text"])
         self.assertTrue(s["holder"] and station._inside and station._stale)
         self.assertNotIn(("scan", "develop"), self.events[self.events.index(("scan", "done")) + 1:])
@@ -533,7 +532,7 @@ class AFaultInAnEarlierBuild(Rounds):
         io.fails = (2, 3000, usb.core.USBError("Input/Output Error", None, errno.EIO))  # the first is the crossing back over it
         s = self.frames(station, 6)
         self.assertIn(scanner.WAY_OUT_BY_HAND, s["error"]["text"])
-        self.assertNotIn(scanner.WAY_OUT, s["error"]["text"])
+        self.assertNotIn(scanner.WAY_OUT_135I, s["error"]["text"])
         self.assertTrue(s["inside"])
 
 

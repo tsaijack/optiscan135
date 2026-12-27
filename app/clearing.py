@@ -105,9 +105,9 @@ def exported(folder: Path, scans: Path) -> dict:
 RECORD = "exports.json"  # of a strip in a roll: what was exported of it to the folder of the roll (app/rollfolder.py)
 
 
-def record(folder: Path) -> list:
-    """The files RECORD names, the oldest first."""
-    files = jsonfile.read(folder / RECORD).get("files")
+def record(folder: Path, read=jsonfile.read) -> list:
+    """The files RECORD names, the oldest first. `read`: jsonfile.kept for who writes it again."""
+    files = read(folder / RECORD).get("files")
     return [f for f in files if isinstance(f, dict) and isinstance(f.get("path"), str)] if isinstance(files, list) else []
 
 

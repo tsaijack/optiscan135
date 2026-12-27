@@ -12,6 +12,9 @@ put in front ("05_..."), for a program that sorts by name; the strip and its own
 passes for another frame when the strips were put in another order. All formats of one export get the same name. A name
 that is taken gets "-v2", as upstream does it.
 
+The archive of a roll (finish.py) has a place of its own when the person chose one (`ARCHIVE`), with a folder for each roll in the same way; else it
+is in the folder of the exports.
+
 What is remembered: exports.json in the folder of the scan, for the strips of a roll: each file with its frame, what it was made of
 (`key`), its size and its checksum. So it can be said later which frames were changed after they were exported."""
 
@@ -41,6 +44,7 @@ import scanner  # noqa: E402  (app/scanner.py)
 from clearing import RECORD, No, record  # noqa: E402
 
 PREF = "roll-exports"  # editor.json: {"folder": the place chosen (none: beside the scans), "numbers": "strip" or "roll"}
+ARCHIVE = "roll-archive"  # editor.json: {"folder": where the archives of the rolls go (none: with the exports)}
 NUMBERS = "strip"  # the names to begin with: "strip", or "roll" for the number in the roll in front
 NAME_MOST = 60
 PICTURES = ("jpeg", "tiff", "tiff-prophoto", "instagram")  # a finished picture; a DNG is the negative
@@ -100,16 +104,24 @@ def usual(scans: Path) -> Path:
 
 
 def chosen(scans: Path) -> dict:
-    kept = jsonfile.read(scans / scanner.PREFS_FILE).get(PREF)
+    """OSError when what the person chose cannot be read now (jsonfile.look): the files would go to another place, without a word."""
+    kept = jsonfile.look(scans / scanner.PREFS_FILE).get(PREF)
     kept = kept if isinstance(kept, dict) else {}
     folder = kept.get("folder")
     return {"folder": Path(folder) if isinstance(folder, str) and folder and Path(folder).is_absolute() else None,
             "numbers": kept["numbers"] if kept.get("numbers") in ("strip", "roll") else NUMBERS}
 
 
+def archive_place(scans: Path) -> Path | None:
+    """The folder the person chose for the archives; None: they go where the exports go. OSError as in `chosen`."""
+    kept = jsonfile.look(scans / scanner.PREFS_FILE).get(ARCHIVE)
+    folder = kept.get("folder") if isinstance(kept, dict) else None
+    return Path(folder) if isinstance(folder, str) and folder and Path(folder).is_absolute() else None
+
+
 def targets(scans: Path) -> list:
-    """The folders the person chose for single formats in the Export window."""
-    kept = jsonfile.read(scans / scanner.PREFS_FILE).get("export")
+    """The folders the person chose for single formats in the Export window. OSError when that cannot be read now: one may lie in a strip that is to go."""
+    kept = jsonfile.look(scans / scanner.PREFS_FILE).get("export")
     of = kept.get("targets") if isinstance(kept, dict) else None
     return [Path(t["folder"]) for t in of if isinstance(t, dict) and isinstance(t.get("folder"), str) and t["folder"]] if isinstance(of, list) else []
 
@@ -117,16 +129,17 @@ def targets(scans: Path) -> list:
 def may_be(folder: Path, scans: Path) -> None:
     """`No` when the exports of a roll cannot go to `folder`."""
     if not folder.is_absolute() or not folder.is_dir():
-        raise No(f"The folder for the rolls is not there: {folder}. Choose another.", 400)
+        raise No(f"The folder for the rolls is not there: {folder}. Connect its disk, or choose another.", 400)
     if within(folder, scans):
         raise No("This folder lies in the scans folder, and the pictures would go when the scans go. Choose one outside it.", 400)
 
 
-def folder_for(scans: Path, roll: str, make: bool = False) -> Path:
-    """The folder of the roll with the id `roll`; `make`: it is there afterwards, and the roll remembers it. Without, only looked up."""
+def folder_for(scans: Path, roll: str, make: bool = False, archive: bool = False) -> Path:
+    """The folder of the roll with the id `roll`; `make`: it is there afterwards, and the roll remembers it. Without, only looked up.
+    `archive`: that of its archive, which is the same one when no other place was chosen for the archives."""
     with rolls._changing:
         every = rolls.listed(scans)
-        r, top = rolls._roll(every, roll), chosen(scans)["folder"]
+        r, top = rolls._roll(every, roll), archive and archive_place(scans) or chosen(scans)["folder"]
         if top is not None:
             may_be(top, scans)
         else:
@@ -221,44 +234,70 @@ def judged(scan, n: int, files: list, marks=None) -> dict:
 CHUNK = 8 << 20
 
 
-def from_disk(path: Path) -> bytes:
-    """All of the file, read from the disk itself: not what Windows still holds of it in memory, which would be there also when
-    the disk took it badly. In the plain way where that cannot be asked for."""
+def settled(path: Path) -> None:
+    """What was written of the file is on the disk; nothing where that cannot be asked for."""
     try:
         with open(path, "r+b") as f:
             os.fsync(f.fileno())
     except OSError:  # open elsewhere, or not to be written: what there is of it is read
         pass
-    data = _unbuffered(path) if sys.platform == "win32" else None
-    return path.read_bytes() if data is None else data
 
 
-def _unbuffered(path: Path) -> bytes | None:
+def from_disk(path: Path) -> bytes:
+    """All of the file, read from the disk itself: not what Windows still holds of it in memory, which would be there also when
+    the disk took it badly. In the plain way where that cannot be asked for."""
+    settled(path)
+    return b"".join(pieces(path))
+
+
+def pieces(path: Path):
+    """The same a piece at a time, for a file too large for the memory. OSError when it cannot be read to its end."""
+    handle = _unbuffered(path) if sys.platform == "win32" else None
+    if handle is None:
+        with open(path, "rb") as f:
+            while data := f.read(CHUNK):
+                yield data
+        return
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateFileW.restype = ctypes.c_void_p
-    kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
     kernel.ReadFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
     kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-    handle = kernel.CreateFileW(str(path), 0x80000000, 0x7, None, 3, 0x20000000 | 0x08000000, None)  # GENERIC_READ, shared, OPEN_EXISTING, NO_BUFFERING | SEQUENTIAL_SCAN
-    if handle in (None, ctypes.c_void_p(-1).value):
-        return None
-    out, room = [], mmap.mmap(-1, CHUNK)  # begins at a page, as such a read wants it
+    room, size, had = mmap.mmap(-1, CHUNK), 0, ctypes.c_uint32()  # begins at a page, as such a read wants it
     view = (ctypes.c_char * CHUNK).from_buffer(room)
     try:
-        got = ctypes.c_uint32()
         while True:
-            if not kernel.ReadFile(handle, ctypes.addressof(view), CHUNK, ctypes.byref(got), None):
+            if not kernel.ReadFile(handle, ctypes.addressof(view), CHUNK, ctypes.byref(had), None):
                 if ctypes.get_last_error() == 38:  # ERROR_HANDLE_EOF
                     break
-                return None
-            out.append(room[:got.value])
-            if got.value < CHUNK:
+                raise ctypes.WinError(ctypes.get_last_error())
+            size += had.value
+            if had.value:
+                yield room[:had.value]
+            if had.value < CHUNK:
                 break
     finally:
         kernel.CloseHandle(handle)
         del view
         room.close()
-    return b"".join(out)
+    if size < os.stat(path).st_size:
+        raise OSError(f"{path.name} was not read to its end")
+
+
+def _unbuffered(path: Path):
+    """The file opened for reading past the memory of Windows; None where that is not to be had."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0x7, None, 3, 0x20000000 | 0x08000000, None)  # GENERIC_READ, shared, OPEN_EXISTING, NO_BUFFERING | SEQUENTIAL_SCAN
+    return None if handle in (None, ctypes.c_void_p(-1).value) else handle
+
+
+def digest(path: Path, go_on=lambda size: None) -> str:
+    """The checksum of the file as it lies on the disk. `go_on` hears of every piece, and may raise."""
+    h = hashlib.sha256()
+    for piece in pieces(path):
+        h.update(piece)
+        go_on(len(piece))
+    return h.hexdigest()
 
 
 def checksum(data: bytes) -> str:
@@ -267,8 +306,9 @@ def checksum(data: bytes) -> str:
 
 # ---- what is remembered ----
 def remember(folder: Path, entry: dict) -> None:
+    """OSError when what is remembered already cannot be read now: it is not written over."""
     with _writing:
-        files = [f for f in record(folder) if f["path"] != entry["path"]] + [entry]
+        files = [f for f in record(folder, jsonfile.kept) if f["path"] != entry["path"]] + [entry]
         atomic.write(folder / RECORD, json.dumps({"version": 1, "files": files}, indent=1))
 
 
@@ -338,17 +378,18 @@ def about(scans: Path, roll: str) -> dict:
 
 
 def route(handler, method: str, parts: list, query: dict, scans: Path):
-    """GET /api/rolls/exports?strip= or ?roll=: `about`, {"roll": null} for a strip in no roll. POST exports/choose {"path"} (none: the dialog):
-    {"path", "cloud"} of a folder the exports of rolls can go to, which the page keeps with its choices."""
+    """GET /api/rolls/exports?strip= or ?roll=: `about`, {"roll": null} for a strip in no roll. POST exports/choose {"path"} (none: the dialog; "for": "archive" for its words):
+    {"path", "cloud"} of a folder the exports or the archives of rolls can go to, which the page keeps with its choices."""
     if method == "GET" and not parts:
         roll = query.get("roll") or (roll_of(scans, query.get("strip")) or {}).get("id")
         return handler.json(about(scans, roll) if roll else {"roll": None})
     if method == "POST" and parts == ["choose"]:
         import desktop
-        path = handler.body().get("path")
+        body = handler.body()
+        path = body.get("path")
         if not path:
             try:
-                path = desktop.choose_folder("Folder for the exported rolls")
+                path = desktop.choose_folder("Folder for the archives of the rolls" if body.get("for") == "archive" else "Folder for the exported rolls")
             except desktop.NoDialog as e:
                 raise No(str(e), 501) from None
             if path is None:

@@ -253,10 +253,11 @@ class Sender:
         self.where, t0 = what, self.clock()
         while True:
             self.look()
+            late = self.clock() - t0 > limit  # before the read (sequence.Sequence.ends); local addition
             status = self.read(REG_STATUS)
             if done(status):
                 return status
-            if self.clock() - t0 > limit:
+            if late:
                 raise Aborted("%s: not within %.1f s, reg 0x101 = %02x%s"
                               % (what, limit, status, ": " + HANGS if _hangs(status, self.reg02) else ""))
 
@@ -279,7 +280,8 @@ class Sender:
         """The carriage's 04, counted from the start of the motor: from the interrupt endpoint, on an 8300i also from the
         control read its logs poll (04 after 1.045 to 1.081 s there; nobody read the endpoint). A button's byte is passed over."""
         self.where, t0 = m.AT_REFERENCE, self.clock()
-        while (left := late - (self.clock() - t0)) > 0:
+        while True:
+            left = late - (self.clock() - t0)  # once it is over one look more (sequence.Sequence.ends); local addition
             self.look()
             byte = self.io.read_interrupt(max(1, int(left * 1000)) if self.of.judged else 5)
             if byte != m.REFERENCE_SIGNAL and not self.of.judged:
@@ -288,7 +290,8 @@ class Sender:
                 if self.clock() - t0 < early:
                     raise Aborted("04 came %.2f s after the start, too early for the reference" % (self.clock() - t0))
                 return
-        raise Aborted("no 04 within %.1f s: the carriage did not report its reference" % late)
+            if left <= 0:
+                raise Aborted("no 04 within %.1f s: the carriage did not report its reference" % late)
 
     def told(self) -> int | None:
         reply = self.io.control_in(*SIGNAL, 1, self.of.requests[1])
@@ -451,9 +454,10 @@ class Run:
         """The state, after a carriage that is on its way has had time to come to rest. Reads only."""
         t0 = self.clock()
         while True:
+            late = self.clock() - t0 > COMES_HOME_LIMIT  # before the reads (sequence.Sequence.ends); local addition
             state = read_state(self.io)
             moves = state["101"] & MOTORENB and not state["100"] & SCANNING and not _hangs(state["101"], state["002"])
-            if not moves or self.clock() - t0 > COMES_HOME_LIMIT:
+            if not moves or late:
                 return state
             self.sleep(0.1)
 

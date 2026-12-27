@@ -37,6 +37,7 @@ import scanner  # noqa: E402  (app/scanner.py)
 import desktop  # noqa: E402  (app/desktop.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import server  # noqa: E402  (app/server.py)
+import places  # noqa: E402  (app/places.py)
 import support  # noqa: E402  (app/support.py)
 from optiscan import usbio  # noqa: E402
 
@@ -67,8 +68,16 @@ def leave_documents() -> None:
         print(f"the scans folder stays {FORMER_SCANS}: {e}", file=sys.stderr, flush=True)
 
 
+def _was_there(folder: Path) -> bool:
+    """Whether the folder the person chose has been in use, or lies on a disk that is not there. Local addition."""
+    kept = jsonfile.read(SETTINGS.with_name(f"{SETTINGS.stem}-places.json")).get("places")
+    listed = any(isinstance(e, dict) and e.get("path") == str(folder) and e.get("used") for e in kept) if isinstance(kept, list) else False
+    return listed or not Path(folder.anchor).exists()
+
+
 def scans_folder() -> Path:
-    """OPTISCAN_SCANS, else the folder chosen in the settings (if it can be made), else ~/OptiScan."""
+    """OPTISCAN_SCANS, else the folder chosen in the settings, else ~/OptiScan. The chosen one also when it cannot be reached now: the
+    editor says so (app/places.py; before, it went to ~/OptiScan without a word, and the rolls seemed lost)."""
     if not os.environ.get("OPTISCAN_SCANS"):
         leave_documents()
     chosen = jsonfile.read(SETTINGS).get("scans")
@@ -76,6 +85,8 @@ def scans_folder() -> Path:
         if not folder or not isinstance(folder, (str, Path)) or not Path(folder).expanduser().is_absolute():
             continue
         folder = Path(folder).expanduser()
+        if folder == (Path(chosen).expanduser() if isinstance(chosen, str) else None) and not folder.is_dir() and _was_there(folder):
+            return folder
         try:
             Path(folder).mkdir(parents=True, exist_ok=True)
             return Path(folder)
@@ -93,7 +104,7 @@ def serve() -> tuple[ThreadingHTTPServer, str]:
             if bundled.is_file():  # the copy inside the application first
                 usbio._LIBUSB_CANDIDATES = (str(bundled), *usbio._LIBUSB_CANDIDATES)
     scans = scans_folder()
-    scanner.SCANS = scans
+    scans = scanner.SCANS = places.begin(scans, SETTINGS, gone=not scans.is_dir())
     server.SETTINGS_FILE, server.DEFAULT_SCANS = SETTINGS, DEFAULT_SCANS
     httpd = server.editor(scanner.Station(scans=scans))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
