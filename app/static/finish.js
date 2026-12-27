@@ -140,7 +140,7 @@ function choose(l) {
 
 // ---------- 2: the question ----------
 /** A button for each folder there is: the archive has no JPEG in it, and the pictures no negative. */
-const looks = (pictures, archive) => (pictures === archive ? [["Open folder", () => reveal(archive)]] : [["Open pictures", () => reveal(pictures)], ["Open archive", () => reveal(archive)]]);
+const looks = (pictures, archive, kind) => (pictures === archive ? [["Open folder", () => reveal(archive), kind]] : [["Open pictures", () => reveal(pictures)], ["Open archive", () => reveal(archive), kind]]);
 const folders = (p) => (p.folder === p.archive ? [place(p.folder)] : [note("Pictures:"), place(p.folder), note("Archive:"), place(p.archive)]);
 function question(p) {
   const lines = [li(`${count(p.frames, "frame")}, ${count(p.files, "file")}, ${size(p.bytes)}. Every file was read again from the disk`)], k = p.kept;
@@ -152,7 +152,7 @@ function question(p) {
     const them = p.unrepaired.filter((u) => u[1] === why).map((u) => u[0]);
     lines.push(li(`Dust marked but not repaired in ${them.length === 1 ? "frame" : "frames"} ${spoken(them)}: ${why}`, true));
   }
-  const inside = [note("Archive created:"), ...folders(p), make("ul", {}, ...lines)], look = looks(p.folder, p.archive);
+  const inside = [note("Archive created:"), ...folders(p), make("ul", {}, ...lines)], look = looks(p.folder, p.archive, "primary");
   if (p.refused) { show(`${p.name}: the scans stay`, [...inside, note(p.refused, true)], [...look, close]); return; }
   const them = `${count(p.strips.length, "strip")}${p.going.length ? ` and ${count(p.going.length, "preview")}` : ""}`;
   inside.push(make("div", { className: "note finish-question", textContent: `Move the scans of ${them} (${size(p.scans)}) to the Recycle Bin?` }),
