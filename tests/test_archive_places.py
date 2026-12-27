@@ -19,6 +19,7 @@ import numpy as np
 
 import test_finish as before  # it sets the path to app/
 import dust
+import filmkind
 import finish
 import jsonfile
 import parcel
@@ -414,6 +415,19 @@ class Back(Folders):
         self.assertFalse((self.scans / "editor.json").exists())  # the choices of now are not touched
         self.refused("in the scans folder already")
 
+    def test_the_kind_of_film_of_each_strip(self):
+        """What was chosen for the next scan, then or now, is of no strip that is there."""
+        for name, film in ((S, "bw"), (T, "positive"), (P, None)):
+            jsonfile.change(self.scans / name / "scan.json", **({"film": film} if film else {}))
+        self.put("editor.json", '{"film": "positive"}')
+        self.archived()
+        self.assertEqual([filmkind.of(self.top / "scans" / n) for n in (S, T, P)], ["bw", "positive", "colour"])
+        self.away()
+        self.put("editor.json", '{"film": "bw"}')
+        self.back()
+        self.assertEqual([filmkind.of(self.scans / n) for n in (S, T, P)], ["bw", "positive", "colour"])
+        self.assertEqual(json.loads((self.scans / "editor.json").read_text()), {"film": "bw"})
+
     def test_archived_again_after_it_nothing_is_written(self):
         folder = self.archived()
         self.away()
@@ -668,6 +682,21 @@ class Two(before.Roll):
         self.assertEqual(self.ask("GET", f"/api/frame/1/settings?scan={A}")[1]["brightness"], 0.25)
         self.assertEqual(everything(self.top / "disk"), had)
         self.assertIn("in the scans folder already", self.back()["error"])
+
+    def test_a_strip_opened_again_is_of_the_film_it_was(self):
+        self.assertEqual(self.ask("POST", f"/api/film?scan={A}", {"film": "bw"})[0], 200)
+        self.made()
+        text = (self.archive / "darkroom-notes.txt").read_text("utf-8-sig")
+        self.assertIn("black and white negative", text)
+        self.assertIn("colour negative", text)
+        self.gone()
+        jsonfile.change(self.scans / "editor.json", film="positive")  # for the next scan
+        self.assertIsNone(self.back()["error"])
+        for name, film in ((A, "bw"), (B, "colour")):
+            self.open_strip(name)
+            self.assertEqual((self.held(name).film, filmkind.of(self.scans / name)), (film, film))
+        self.made()
+        self.assertFalse((self.archive / "scans (2)").exists())  # nothing about them is another
 
     def test_the_previews_go_with_their_strips(self):
         self.newer()
