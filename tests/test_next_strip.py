@@ -423,7 +423,7 @@ class Words(unittest.TestCase):
             roll = null; go({ strip: "p2", last_scan: "/x/s2", pass }); go({ busy: "scan", pass }, "scan"); go({ busy: "scan", pass: { ...pass, id: 8 } });""")
         self.assertEqual(said, [["Scanner: strip 3, preview", "Scan"], ["Scanner: strip 3, frame 1 of 6", "Scan"], ["Scanner: strip 3, frame 4 of 6", "Scan"],
                                 ["Scanner: strip 2, putting the frames together", "Scan"], ["Strip 2 is in the roll. Next: Eject", "Scan"], ["Strip 2 is in the roll. Next: Eject", ""],
-                                ["Strip 2 is in R. Next: Eject", "Scan"], ["Scanner: holder out", "Scan"], ["Scanner: holder in. Next: Preview", "Scan"],
+                                ["Strip 2 is in R. Next: Eject", "Scan"], ["Strip 2 is in the roll. Holder out", "Scan"], ["Scanner: holder in. Next: Preview", "Scan"],
                                 ["The preview of strip 3 is ready. Next: Scan", "Choose frames"], ["Scanner: Scanner not found.", "Scan"], None, None,
                                 None, None, ["Scanner: frame 1 of 6", "Scan"]])  # with no roll: only that it works, and only away from Scan
 

@@ -86,7 +86,7 @@ class AwakeTests(unittest.TestCase):
             awake = desktop.Awake()
             awake.keep(True)
             awake.keep(False)
-        self.assertEqual([c[0][0].value for c in kernel.SetThreadExecutionState.call_args_list], [0x80000001, 0x80000000])
+        self.assertEqual([c[0][0].value for c in kernel.SetThreadExecutionState.call_args_list], [0x80000003, 0x80000000])  # the display too: Modern Standby begins when it goes dark
 
 
 class FullSpeedTests(unittest.TestCase):

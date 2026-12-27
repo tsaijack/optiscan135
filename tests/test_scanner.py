@@ -911,7 +911,7 @@ class FrameByFrame(Frames):
         self.assertEqual([p["frame"] for p in passes if not p.get("crossing")], [2, 1])  # then backward, the last first
         self.assertTrue(station._driver.strip_open)
 
-    def test_a_holder_left_waiting_too_long_goes_home(self):
+    def test_a_holder_left_waiting_too_long_comes_out(self):  # upstream: home only
         station = self.previewed()
         station._strip_since = time.monotonic() - scanner.STRIP_WAIT_SECONDS - 1
         end = time.time() + 5
@@ -919,7 +919,7 @@ class FrameByFrame(Frames):
             time.sleep(0.05)
         wait(station)
         self.assertFalse(station._driver.strip_open)
-        self.assertEqual(station._driver.state, "scanned")
+        self.assertEqual(station._driver.state, "out")
 
     def test_frames_next_to_each_other_go_in_one_run_without_a_gap(self):
         station = self.station()

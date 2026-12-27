@@ -39,7 +39,7 @@ function line(tab, ready) {
     if (there && !at) return null;
     // how far it is, by the lines read: after a preview the last frame of the strip is scanned first, and its number would count down
     const k = n && Math.min(n, 1 + Math.floor((n * (s.pass.got || 0)) / (s.pass.total || Infinity)));
-    const does = s.activity?.stage === "joining" ? "putting the frames together" : !s.pass || s.pass.before ? "getting ready"  // the pass is still that of the job before
+    const does = s.activity?.stage === "joining" ? "putting the frames together" : s.activity?.stage === "ejecting" ? "holder coming out" : !s.pass || s.pass.before ? "getting ready"  // the pass is still that of the job before
       : s.pass.dpi === 300 ? "preview" : n ? `frame ${k} of ${n}` : s.pass.got ? "scanning" : "getting ready";
     return { text: `Scanner: ${at ? `strip ${at.number}, ` : ""}${does}`, name, state: "run" };
   }
@@ -47,7 +47,7 @@ function line(tab, ready) {
   if (!at && !in_(goesOn)) return null;  // no roll: as before
   if (s.busy) return { text: `Scanner: ${{ eject: "ejecting", home: "holder going home" }[s.busy] || "getting ready"}`, name, state: "run" };
   if (s.error) return { text: `Scanner: ${s.error.text}`, name, state: "bad", tip: s.error.text };
-  if (s.holder !== true) return { text: "Scanner: holder out", name, state: "" };
+  if (s.holder !== true) return at ? { text: `Strip ${at.number} is in ${at.shown ? "the roll" : at.roll}. Holder out`, name, state: "done" } : { text: "Scanner: holder out", name, state: "" };
   if (s.next_strip || !made) return { text: "Scanner: holder in. Next: Preview", name, state: "" };
   if (preview) return { text: `The preview of strip ${in_(goesOn).number} is ready. Next: Scan`, name: name && "Choose frames", state: "done" };
   if (at) return { text: `Strip ${at.number} is in ${at.shown ? "the roll" : at.roll}. Next: Eject`, name, state: "done" };

@@ -17,7 +17,8 @@ After Preview, and after every Scan of frames that went on from there (the frame
 resolution too), the holder stays where the last pass stopped and the next Scan goes on from there with the
 preview's calibration: a quick pass at 300 dpi crosses what is not scanned, then the frames' passes
 (`framescan.from_where`, `ultra_weave`). Eject, a whole Preview, Calibrate, closing the app and ten minutes
-without a scan bring it home first. See "Every scan from where the holder stands" in `docs/protocol.md`. Tried in
+without a scan bring it home first. In this fork ten minutes bring it out too, and so does the end of a Scan of
+frames, unless "Eject when the scan is done" is unticked. See "Every scan from where the holder stands" in `docs/protocol.md`. Tried in
 the simulation only.
 
 ## Scan: the scans made before

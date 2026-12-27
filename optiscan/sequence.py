@@ -217,19 +217,32 @@ class Sequence:
         if reply != b"\x02":
             raise Aborted(f"{self.where}: table upload answered {reply.hex()}")
 
+    def ends(self, busy, t0: float, limit: float) -> bool:
+        """busy() (a read of the scanner) called until it is false; False when it still was `limit` seconds after `t0`. The clock
+        is read before the scanner, so that the limit is declared only on a read made after it passed: Windows may pause
+        the program in between (Modern Standby, 2026-12-27: 1.05 s inside a wait of 1 s, and the holder was left inside),
+        and what was read before a pause says nothing of a scanner that worked on. A silent scanner costs one read more; no
+        limit is longer. Local addition, as is the same order of clock and read in the other waits."""
+        while True:
+            late = self.clock() - t0 > limit
+            if not busy():
+                return True
+            if late:
+                return False
+
     def run_motor(self, time_limit: float, watch=None) -> tuple[int, float]:
         """Start the motor and read reg 0x101 until the motor bit clears. Returns
         the last status and the seconds it took. If the motor bit does not come
         up, the time limit passes or `watch(status, seconds)` names a problem,
         the motor stop is sent and the run aborts."""
-        t0 = self.clock()
         problem = None
         try:
             self.io.control_out(START.value, START.index, START.data, allow_motor_start=True)
+            t0 = self.clock()  # once the start is out: the program may be paused before it (ends)
             started = False
             while True:
+                elapsed = self.clock() - t0  # before the read (ends)
                 status = self.read(REG_STATUS)
-                elapsed = self.clock() - t0
                 started = started or bool(status & MOTORENB)
                 if started and not status & MOTORENB:
                     break

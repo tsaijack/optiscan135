@@ -1164,6 +1164,7 @@ def editor(station, port: int = 0) -> Server:
     station.on_job_done = rolls.Joining(station)  # a finished scan joins its roll
     rollstart.late(scanner.SCANS)  # local addition
     station.awake = desktop.Awake().keep
+    station.comes_out = True  # after a scan of frames, unless "Eject when the scan is done" is unticked; local addition
     desktop.full_speed()  # local addition
     scanner.away(scanner.SCANS)  # local addition: seen from the start
     station.note = support.note  # every message of the station into the log file

@@ -410,15 +410,18 @@ class Scan(FrontEnd):
     def _white_lines_end(self) -> None:
         """The scan bit is cleared: the chip has stopped, as the recordings read it. One that is still at it (reg 0x100
         = f1, 0x101 = dd on an owner's 135i, 2026-12-20, 2 ms after the last line) is given SCAN_STOP_SECONDS."""
-        t0 = self.clock()
+        t0, late = self.clock(), False
         while (stopped := self.read(0x100)) & 0x03:
-            if self.clock() - t0 > SCAN_STOP_SECONDS:
+            if late:
                 raise Aborted("white lines: the scan does not stop (reg 0x100)")
+            late = self.clock() - t0 > SCAN_STOP_SECONDS  # judged by the next read (Sequence.ends)
+        late = False
         if stopped != 0xF0:
             raise Aborted(f"white lines: reg 0x100 reads {stopped:02x}, the vendor traces have f0")
         while (status := self.read(REG_STATUS)) & MOTORENB:
-            if self.clock() - t0 > SCAN_STOP_SECONDS:
+            if late:
                 raise Aborted("white lines: the motor bit stays up (reg 0x101)")
+            late = self.clock() - t0 > SCAN_STOP_SECONDS
         if status != self.lit:
             raise Aborted(f"white lines: reg 0x101 reads {status:02x}, the vendor traces have {self.lit:02x}")
 
@@ -559,10 +562,9 @@ class Scan(FrontEnd):
         self.where = "holder coming back"
         t0 = self.data_end  # the chip turns the holder round when the last line is taken
         limit = RETURN_LIMIT_SECONDS if self.step_select == HALF else RETURN_LIMIT_QUARTER_SECONDS
-        while self.read(0x100) & 0x03:
-            if self.clock() - t0 > limit:
-                self.stop()
-                raise Aborted("the holder is not back after %.0f s" % limit)
+        if not self.ends(lambda: self.read(0x100) & 0x03, t0, limit):
+            self.stop()
+            raise Aborted("the holder is not back after %.0f s" % limit)
         seconds = self.clock() - t0
         self.read(0x100)
         self.sleep(0.013)
@@ -609,10 +611,11 @@ class Scan(FrontEnd):
         self.where = "holder coming back"
         t0 = self.data_end
         while True:
+            late = self.clock() - t0 > RETURN_LIMIT_SECONDS  # before the reads (Sequence.ends)
             self.read(0x31)
             if not self.read(0x100) & 0x03:
                 break
-            if self.clock() - t0 > RETURN_LIMIT_SECONDS:
+            if late:
                 self.stop()
                 raise Aborted("the holder is not back after %.0f s" % RETURN_LIMIT_SECONDS)
             self.sleep(PAUSE_135I_IDLE_POLL)

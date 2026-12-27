@@ -105,6 +105,8 @@ STOPPABLE = ("load", "prepare", "scan", "calibrate")  # the jobs Stop ends (Stat
 KEPT_PLAN_HOURS = 3  # how long before a whole scan a preview may have been made and still give its frames (Station.plan)
 MORE_OUT = "Eject again, or hold Eject on the scanner: an inch a move."
 BY_THE_INCH = "an inch a press. Once it stands at the slot, take it out, then press Connect."  # a 135i: its button held repeats nothing
+# A 135i whose holder was left somewhere inside, or that reads as nothing it can be moved from (local addition, 2026-12-27: this got it out)
+WAY_OUT_135I = f"Switch the scanner off for 30 s and on, press Connect, then Eject: {BY_THE_INCH}"
 OUT_BY_CONNECT = "Holder out. Press Connect, then push the holder in."  # where the next holder is not loaded by itself
 OUT_BY_ITSELF = "Holder out. Push it in again, or the next strip: it is loaded by itself."
 NEXT_BY_CONNECT = "New strip: put it in the holder, press Connect, then push the holder in."  # New strip with the holder out
@@ -258,6 +260,7 @@ class Station(LivePicture):
         # Driver again, and the page still shows the controls of that scanner (_meet)
         self._key, self._by_hand, self._limits, self._offers = None, False, {}, None
         self._notes: list = []  # what the person should know of the last job, a sentence each: also in its scan.json
+        self.comes_out = False  # the holder comes out by itself after a scan of frames, unless the person unticked it (app/server.py sets it); local addition
         self._stopping, self._stop_text = False, None  # Stop was asked for in this job; what the page is told while the pass goes on till it may end
         # A scanner whose holder is pushed by hand (an 8200i, an 8300i)
         self._seen = None  # (the preview, the driver's answer of the infrared pass after it), till the frame is scanned (_hand_infrared)
@@ -762,7 +765,9 @@ class Station(LivePicture):
                     self._listen()
                 except Exception as e:  # nothing here may kill the worker
                     self._broken(e)
-                self._keep_awake(self._waiting())
+                # A job that _listen has just begun (the holder on its way out) keeps the computer awake without a gap: given
+                # back for a moment with the display dark, Windows paused the program 0.6 s later (2026-12-27); local addition
+                self._keep_awake(self._waiting() or not self._jobs.empty())
                 continue
             self._heard = False  # a button pressed during a job is dropped, as the vendor's driver drops it
             self._keep_awake(True)
@@ -782,7 +787,7 @@ class Station(LivePicture):
                     self._busy, self._activity, self._moving = None, None, None
 
     def _waiting(self) -> bool:
-        """The holder waits away from the home sensor for the next Scan, and _listen brings it home in time."""
+        """The holder waits away from the home sensor for the next Scan, and _listen brings it out in time."""
         return self._strip_since is not None and self._strip_open() and not self._stale
 
     def _keep_awake(self, on: bool) -> None:
@@ -802,9 +807,10 @@ class Station(LivePicture):
         load). The first look after a job, or after the holder went in, drops what waited from before. A press goes
         into the snapshot; the page then does what its own button does."""
         if self._waiting() and time.monotonic() - self._strip_since > STRIP_WAIT_SECONDS:
-            self._strip_since = None
-            self._say(f"No scan for {STRIP_WAIT_SECONDS / 60:g} minutes: the holder goes home.")
-            self._submit("home", self._strip_home)
+            # and then out, as the Eject button does it: nobody may be there to press it (local addition; upstream leaves it at home)
+            if self._submit("eject", self._eject):  # else a strip is being taken off the disk (holding): at the next look
+                self._strip_since = None
+                self._say(f"No scan for {STRIP_WAIT_SECONDS / 60:g} minutes: the holder comes out.")
             return
         with self._lock:
             ejected = self._ejected and self._connected and not self._stale and self._holder is not True and self._busy is None
@@ -959,8 +965,9 @@ class Station(LivePicture):
         told = getattr(driver, "way_out", None)
         if isinstance(told, str):
             return told
-        shut = isinstance(driver, Driver135i) and not models.step_allowed(models.OF135I, "out")
-        return WAY_OUT_BY_HAND if shut else WAY_OUT
+        if isinstance(driver, Driver135i):
+            return WAY_OUT_135I if models.step_allowed(models.OF135I, "out") else WAY_OUT_BY_HAND
+        return WAY_OUT
 
     def _hand_stopped(self, e: Stopped) -> None:
         """A pass, or the start, of a scanner fed by hand that ended early. With the carriage at home the next frame can be
@@ -1029,7 +1036,8 @@ class Station(LivePicture):
             self._fail("stopped", f"{how}{room(e.__cause__)} {self._way_out()}")
             if getattr(e, "status", None):  # the last reads of reg 0x101 into the log only, for what went on in the chip
                 self._logged("reg 0x101 last reads: " + " ".join(f"{v:02x}" for _, v in e.status[-16:]))
-            if self._busy == "scan":  # a pass stopped on its way: the holder is inside, and only Eject is to follow
+            # a pass, or the way home (_strip_home), stopped on its way: the holder is inside, and only Eject is to follow
+            if self._busy == "scan" or self._moving == "scan":
                 self._stale, self._holder, self._inside = True, True, True
             else:
                 self._stale, self._holder = True, None
@@ -1187,6 +1195,8 @@ class Station(LivePicture):
         elif stage in ("loaded", "after_pass"):
             self._holder = True
             self._say("Ready.")
+        elif knows and stage == "other":
+            self._not_out(told.get("why"))
         else:
             self._fail("refused", "Not a state to start from. Off 10 s, on, then Connect.")
 
@@ -1707,12 +1717,45 @@ class Station(LivePicture):
             else:
                 self._drop_preview()
                 self._say("Holder out. Connect loads it again.")
+        elif knows and stage == "other":
+            self._not_out(why)
         elif self._call("eject", lambda d: d.eject(), "Holder out.") is not None:
             # the vendor's eject: no standby, so the next holder is loaded without the scanner off and on (_listen)
             with self._lock:
                 self._holder, self._inside, self._ejected = False, False, True
             self._drop_preview()
             self._say(self._ejected_text())
+
+    def _not_out(self, why) -> None:
+        """A 135i in a state no recording moves a holder from: nothing is sent, and the person is told the way out that
+        there is. The reason goes into the log. The scanner is opened anew by what is pressed next, since it is to be
+        switched off. Local addition (2026-12-27: Eject was refused four times, with registers for a reason)."""
+        why = why.get("reason") if isinstance(why, dict) else why
+        self._logged(f"Nothing sent: {why}")
+        self._stale = True
+        if self._holder is not False:
+            self._holder, self._inside = True, True
+        self._fail("refused", f"The scanner cannot move the holder from where it is now. {self._way_out()}")
+
+    def _out_by_itself(self) -> tuple | None:
+        """After a scan of frames read to its end: the holder home and out, as the Eject button does it. Once the frames are put
+        together, or that has failed: a holder that is out means that the next one can be pushed in, and it is loaded at
+        once (_listen) while the person still holds it. Returns what the person is to know of it: (the words, the error or
+        None, the error there was before); None when it was not asked for. What fails here costs no frame. Local addition."""
+        if not (self.comes_out and jsonfile.read(self.scans / PREFS_FILE).get("ejectdone") is not False):
+            return None
+        with self._lock:
+            ready = self._connected and not self._stale and self._holder is True and not self._by_hand
+            before = self._error
+        # Stop, though the last pass was read to its end: the holder stays, as after any Stop; Eject: _eject_if_asked does it
+        if not ready or self._cancelled():
+            return None
+        try:
+            self._eject()
+        except Exception as e:
+            self._broken(e)
+        with self._lock:
+            return self._message, self._error if self._error is not before else None, before
 
     def _ejected_text(self, stage: str | None = None) -> str:
         """What follows the eject: the next holder is loaded by itself, but on a 135i only where the driver, asked again,
@@ -2030,13 +2073,20 @@ class Station(LivePicture):
         result = self._run_frames(job)
         job.notes += (result or {}).get("notes") or []  # what the driver made otherwise than it was asked
         self._notes = list(job.notes)
+        whole = result is not None
         waits = self._strip_open()  # the holder stays where the last pass stopped (or nothing was sent) and waits there
         if waits:
             self._strip_since = time.monotonic()
         short = None
         if result is None and not preview:
             result, short = self._keep_whole(job)
-        self._frames_done(job, result is not None and self._put_together(job), short, waits)
+        try:
+            made = result is not None and self._put_together(job)
+        except Exception as e:  # told as _work would: the way out of the holder does not depend on it; local addition
+            self._broken(e)
+            made = False
+        out = self._out_by_itself() if whole and not preview else None  # local addition
+        self._frames_done(job, made, short, waits and self._strip_open(), out)
 
     def _run_frames(self, job: FramesJob) -> dict | None:
         """The passes of the job, shown as they come: the driver's result, None when it did not get to its end."""
@@ -2162,14 +2212,19 @@ class Station(LivePicture):
             return False
         return True
 
-    def _frames_done(self, job: FramesJob, made: bool, short: tuple | None, waits: bool) -> None:
-        """What the page is told at the end of the job. `made`: its pass.raw is there; `short`: of _keep_whole."""
-        more = None
+    def _frames_done(self, job: FramesJob, made: bool, short: tuple | None, waits: bool, out: tuple | None = None) -> None:
+        """What the page is told at the end of the job. `made`: its pass.raw is there; `short`: of _keep_whole; `out`: of
+        _out_by_itself."""
+        more, not_out = None, out[1] if out else None
         with self._lock:
             if self._pass:
                 self._pass["end"] = time.monotonic()
             if not made:
                 self._pass = None
+                if out and out[2]:  # what went wrong with the frames, and what became of the holder: that first where it is not out
+                    told = [not_out["text"], out[2]["text"]] if not_out else [out[2]["text"], *([out[0]] if self._holder is False else [])]
+                    self._message = " ".join(told)
+                    self._error = {**(not_out or out[2]), "text": self._message}
                 return
             self._last_scan = str(job.out)
             if short is not None:  # what the stop said stays, with what became of the frames
@@ -2191,6 +2246,11 @@ class Station(LivePicture):
                     self._message = "Scan done."
                 if waits:
                     self._message += " The holder waits where it stopped for the next scan."
+                elif out and not not_out:  # local addition
+                    self._message += f" {out[0]}" if self._holder is False else " The holder is inside: Eject brings it out."
                 self._message = " ".join([self._message, *job.notes])
+                if not_out:
+                    self._message = f"{self._message} But the holder did not come out. {not_out['text']}"
+                    self._error = {**not_out, "text": self._message}
         for line in [more] if more else job.notes:
             self._logged(line)
