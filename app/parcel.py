@@ -1,16 +1,17 @@
-"""What is kept of a roll when its scans go: the files of the parcel, made and read again. An ordinary folder, that of the exports of the roll
-(rollfolder.py):
+"""What is kept of a roll when its scans go: the files of the parcel, made and read again. Ordinary folders with the name of the roll, one at
+the place of the pictures and one at the place of the archives, which is the same one when the person chose no other (rollfolder.py):
 
-    jpeg/NAME.jpg        the finished pictures, as Export writes them
-    dng/NAME.dng         the negative: the samples of the scan, linear, not developed (optiscan/dng.py)
-    infrared/NAME.jpg    the infrared picture, laid on the negative (optiscan/picture/irjpeg.py)
-    darkroom-notes.txt   what was done to each frame, in words and numbers
-    contact-sheet.jpg    the whole roll, with the numbers of the frames
-    earlier exports/     what was exported into the folders of the scans before
+    pictures:  jpeg/NAME.jpg        the finished pictures, as Export writes them
+               contact-sheet.jpg    the whole roll, with the numbers of the frames (with the pictures, and with the negatives when these have another place)
+               earlier exports/     what was exported into the folders of the scans before
+    archive:   dng/NAME.dng         the negative: the samples of the scan, linear, not developed (optiscan/dng.py)
+               infrared/NAME.tif    the infrared samples as they were scanned, with the numbers that lay them on the negative (optiscan/picture/irtiff.py)
+               darkroom-notes.txt   what was done to each frame, in words and numbers
+               darkroom/, scans/, archive.json    the settings and marks, the scans, the list of all files (app/scankeep.py)
 
 NAME is the same for the three files of a frame. Nothing is written over: another picture gets another name (-v2). Each `check_...` is
 given the bytes as they were read from the disk and raises ValueError with the reason, in words for the person. app/finish.py puts it
-together. Local addition (Film-scanner, 2026-12-24), not upstream."""
+together. Until 2026-12-27 the infrared was a JPEG, laid on the negative (optiscan/picture/irjpeg.py reads it). Local addition (Film-scanner, 2026-12-24), not upstream."""
 
 from __future__ import annotations
 
@@ -24,12 +25,14 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic, dng, frames  # noqa: E402
-from optiscan.picture import chain, develop, irjpeg, irmarks, negative  # noqa: E402
+from optiscan.picture import chain, develop, irmarks, irtiff, negative  # noqa: E402
 import dust  # noqa: E402  (app/dust.py)
+import jsonfile  # noqa: E402  (app/jsonfile.py)
 import rollstart  # noqa: E402  (app/rollstart.py)
 
 NOTES, SHEET, EARLIER = "darkroom-notes.txt", "contact-sheet.jpg", "earlier exports"
-KINDS = {"jpeg": ("jpeg", "jpg"), "dng": ("dng", "dng"), "infrared": ("infrared", "jpg")}  # kind: its folder and its ending
+KINDS = {"jpeg": ("jpeg", "jpg"), "dng": ("dng", "dng"), "infrared": ("infrared", "tif")}  # kind: its folder and its ending
+STEP = 15  # lines from one number of the bend to the next: irmarks.bend is straight between them
 
 
 # ---- what a frame is made of ----
@@ -47,27 +50,49 @@ def has_infrared(scan, n: int) -> bool:
     return ir is not None and bool(np.asarray(ir[l0:l1:16, p0:p1:16]).any())
 
 
-def infrared_size(scan, n: int, rotation: int) -> tuple[int, int]:
-    x0, x1, y0, y1 = scan.windows[n - 1]
-    size = -(-(x1 - x0) // max(1, scan.dpi // irjpeg.ALONG)), y1 - y0
-    return size if rotation % 180 == 0 else size[::-1]
+def infrared_samples(scan, n: int) -> tuple[np.ndarray, list]:
+    """The infrared of frame `n` as it is stored, neither moved nor turned, with as much around the window as it may lie off the
+    colours (irmarks.REACH); and the line and the pixel of the pass that its first sample is."""
+    ir, (l0, l1, p0, p1), (ry, rx) = dust.marks_of(scan).infrared_map(), scan.windows[n - 1], irmarks.REACH
+    top, left = max(0, l0 - ry), max(0, p0 - rx)
+    return np.array(ir[top:l1 + ry, left:p1 + rx], "<u2"), [int(top), int(left)]
 
 
-def infrared_jpeg(scan, n: int, s: dict, name: str) -> tuple[bytes, tuple[int, int]]:
-    """The infrared of frame `n` for the parcel, and its (width, height)."""
-    ir, window, dpi = dust.marks_of(scan).infrared_map(), scan.windows[n - 1], scan.dpi
-    about = {"of": name, "scan": scan.dir.name}
+def infrared_tiff(scan, n: int, s: dict, name: str) -> bytes:
+    """The infrared of frame `n` for the parcel: its samples, and beside them the numbers by which `laid` puts them on the negative."""
+    window, dpi, (got, first) = [int(v) for v in scan.windows[n - 1]], scan.dpi, infrared_samples(scan, n)
+    about = {"program": "NordicLab OptiScan 135", "infrared": 2, "of": name, "scan": scan.dir.name, "frame": scan.labels[n - 1], "dpi": dpi, "window": window, "first": first,
+             "mirror": bool(scan.mirror), "rotation": int(s["rotation"]), "colour_lines": [int(v) for v in frames.shift(dpi)], "place": None, "bent": None, "scanned": jsonfile.look(scan.dir / "infrared.json") or None}
     if irmarks.usable(dpi, scan.width):
-        got = scan.with_pass(lambda _, data: irmarks.look(data, ir, window, dpi, frames.shift(dpi), keep=True))
-        laid, about["placed"] = got["laid"], got["place"] is not None  # false: too little dust to lay it by, as the scan has it
-    else:  # another resolution, or no cv2: as the scan has it
-        l0, l1, p0, p1 = window
-        laid = np.asarray(ir[l0:l1, p0:p1], np.float32)
-        laid, about["placed"] = laid[::max(1, dpi // irjpeg.ALONG)] / max(1.0, float(np.percentile(laid[::8, ::8], 90))), False
-    short = -(-(window[1] - window[0]) // max(1, dpi // irjpeg.ALONG)) - len(laid)
-    if short > 0:  # the last lines of the pass, where the colours have no line of their own any more
-        laid = np.concatenate([laid, np.repeat(laid[-1:], short, 0)])
-    return irjpeg.write(laid, dpi, scan.mirror, s["rotation"], 3600 * scan.width // 5184, **about)
+        ir = dust.marks_of(scan).infrared_map()
+        where = scan.with_pass(lambda _, data: irmarks.look(data, ir, window, dpi, frames.shift(dpi)))
+        lines = min(scan.pass_lines() - max(frames.shift(dpi)), len(ir))
+        top, left = max(0, window[0] - irmarks.MARGIN), max(0, window[2] - irmarks.MARGIN)
+        about["laid_on"] = [top, min(lines, window[1] + irmarks.MARGIN), left, min(scan.width, window[3] + irmarks.MARGIN)]  # `place` and `bent` count from the middle of it
+        about["place"] = where["place"]  # none: too little dust to lay it by
+        if where["bent"] is not None:
+            at = sorted({*range(0, len(where["bent"]), STEP), len(where["bent"]) - 1})
+            about["bent"] = [[k, *(round(float(v), 4) for v in where["bent"][k])] for k in at]
+    return irtiff.encoded(got, 3600 * scan.width / 5184, dpi, **about)
+
+
+def laid(data: bytes) -> np.ndarray:
+    """The infrared in the file as it lies on the window of the frame, lines x pixels as in the pass. As the DNG has it: `develop.orient(laid(data).T, ...)`
+    with "mirror" and "rotation" of the note."""
+    samples, note = irtiff.read(data)
+    l0, l1, p0, p1 = note["window"]
+    top, bottom, left, right = note.get("laid_on") or note["window"]
+    size, reach, bent = (bottom - top, right - left), irmarks.REACH, note.get("bent")
+    if bent is not None:
+        bent = np.asarray(bent)
+        bent = np.stack([np.interp(np.arange(size[0]), bent[:, 0], bent[:, c]) for c in range(1, 5)], 1).astype(np.float32)
+    rows, cols = irmarks._places_of(note["place"], size, reach, bent)
+    cut = slice(l0 - top, l1 - top), slice(p0 - left, p1 - left)
+    rows, cols = rows[cut] + (top - reach[0] - note["first"][0]), cols[cut] + (left - reach[1] - note["first"][1])
+    cv2 = irmarks._cv2()
+    if cv2 is None:
+        return samples[np.clip(np.rint(rows).astype(int), 0, len(samples) - 1), np.clip(np.rint(cols).astype(int), 0, samples.shape[1] - 1)].astype(np.float32)
+    return cv2.remap(samples.astype(np.float32), cols, rows, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
 # ---- read again ----
@@ -91,6 +116,13 @@ def _picture(data: bytes, size) -> np.ndarray:
 def check_jpeg(data: bytes, size) -> None:
     if int(np.ptp(_picture(data, size)[::4, ::4])) < 2:
         raise ValueError("the picture is empty: one colour only")
+
+
+def check_infrared(data: bytes, expected: np.ndarray) -> None:
+    """Every sample in the file is that of the scan, and the numbers beside them are whole."""
+    irtiff.check(data, expected)
+    if int(np.ptp(expected[::4, ::4])) < 2:
+        raise ValueError("the infrared picture is empty: one value only")
 
 
 def check_dng(data: bytes, expected: np.ndarray) -> None:
@@ -239,18 +271,28 @@ def of_frame(scan, n: int) -> dict:
     return {"corrections": corrections(scan.settings(n), scan.quiet_from), "dust": len(marks), "by_hand": sum(1 for m in marks if not m.get("ir")), "numbers": scan.numbers_of(n)["frames"][n - 1], **scan.start.noted(scan, n)}
 
 
-def notes(roll: dict, strips: list, made: str) -> str:
+def notes(roll: dict, strips: list, made: str, where: dict | None = None) -> str:
     """The text a person reads. `strips`: [{"name", "label", **of_strip, "frames": [{"number", "label", "name": of its files or None: left
-    out, "infrared", "unrepaired", **of_frame}]}]. `made`: the time, on a line of its own."""
+    out, "infrared", "unrepaired", **of_frame}]}]. `made`: the time, on a line of its own. `where`: {"pictures": their folder when it is another one,
+    "earlier": there are earlier exports, "scans": what of the scans is in the archive, scankeep.py, or None}."""
     left = [f["number"] for s in strips for f in s["frames"] if not f["name"]]
     count = sum(len(s["frames"]) for s in strips)
     out = [f"{roll['name']}", "=" * max(4, len(roll["name"])), "", f"Made: {made}, with NordicLab OptiScan 135",
            f"{count} frames on {len(strips)} strip{'' if len(strips) == 1 else 's'}" + (f". Left out: {', '.join(map(str, left))}" if left else "")]
     if roll.get("notes"):
         out += ["", str(roll["notes"])]
-    out += ["", "What is in this folder", "  jpeg       the finished pictures", "  dng        the negatives as they were scanned: linear, 16 bit, not developed, without dust repair",
-            "  infrared   the infrared pictures, for finding the dust again: same cut, same turn and same file name as the DNG, half as many pixels along the film",
-            f"             light let through = {irjpeg.WHITE} x (value / 255) squared; 1.0 is clean film", f"  {SHEET}   the whole roll, with the numbers used below", "  The numbers below are rounded; in full they are inside each DNG, with the corrections of its frame (XMP, optiscan:Settings)"]
+    where = where or {}
+    kept, apart = where.get("scans"), where.get("pictures")
+    pictures = ["  jpeg       the finished pictures", f"  {SHEET}   the whole roll, with the numbers used below", *([f"  {EARLIER}   what was exported before"] if where.get("earlier") else [])]
+    out += ["", "What is in this folder", *([f"  {SHEET}   the whole roll, with the numbers used below; the same as with the pictures"] if apart else pictures), "  dng        the negatives as they were scanned: linear, 16 bit, not developed, without dust repair",
+            "  infrared   the infrared pictures, for finding the dust again: every sample as it was scanned, 16 bit, without loss. They are not turned, and lie a few lines off",
+            "             the negatives; the numbers that lay them on the DNG with the same file name are inside each file (ImageDescription)",
+            "  darkroom   the settings, the cut and the marks of the dust of each strip, as OptiScan reads them",
+            *([f"  {kept['folder']}      the original scans" + (" with the previews they need" if kept["previews"] else "") + ". Open them again with OptiScan: Rolls, Open archived roll. A whole scans folder; leave it as it is"] if kept else ["  The original scans were not kept"]),
+            *([f"             A preview is missing, it was not there any more: {', '.join(kept['missing'])}"] if kept and kept["missing"] else []),
+            "  archive.json   every file with its size and its checksum (SHA-256)",
+            *(["", f"The finished pictures are in another folder: {apart}", *pictures] if apart else []),
+            "", "  The numbers below are rounded; in full they are inside each DNG, with the corrections of its frame (XMP, optiscan:Settings)"]
     for k, s in enumerate(strips, 1):
         out += ["", "", f"Strip {k}: scanned {s['label']} ({s['name']})", f"  {s['film']}, {s['dpi']} dpi, {s['scanner']}" + (", film lay the other side up" if s["mirror"] else ""),
                 f"  Start of the colours: {s['method']}, way {s['code']}"]

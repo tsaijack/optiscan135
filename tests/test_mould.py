@@ -498,8 +498,8 @@ class Page(unittest.TestCase):
         self.assertIn("roll-start-banner", rs)
         self.assertIn("banner.hidden = !out;", rs)
         self.assertIn("#roll-start-banner", css)
-        self.assertIn('look = ["Open folder", () => reveal(p.folder), "primary"]', fin)
-        self.assertIn('["Move to Recycle Bin", () => step("remove", `Archiving ${p.name}`, { confirm: p.strips }, false)], look, ["Keep the scans", () => ask.close()]', fin)
+        self.assertIn('look = looks(p.folder, p.archive, "primary")', fin)
+        self.assertIn('["Move to Recycle Bin", () => step("remove", `Archiving ${p.name}`, { confirm: p.strips, previews: p.going }, false)], ...look, ["Keep the scans", () => ask.close()]', fin)
 
     @unittest.skipUnless(shutil.which("node"), "no node to run the scripts with")
     def test_the_switch_of_the_whole_roll_is_one_question_to_the_program_and_says_what_comes(self):

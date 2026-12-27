@@ -791,6 +791,9 @@ class Handler(BaseHTTPRequestHandler):
         busy = {"error": "The scanner is busy: choose the folder when it is done."}
         if station is not None and station.snapshot()["busy"]:
             return self.json(busy, 409)
+        archiving = {"error": "A roll is being archived or brought back: choose the folder when that is done."}  # local addition
+        if finish.finish.state["running"]:
+            return self.json(archiving, 409)
         if body.get("default"):
             if DEFAULT_SCANS is None:
                 return self.json({"error": "no default folder here"}, 400)
@@ -814,10 +817,13 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as e:
             return self.json({"error": f"Cannot write into {folder_text(folder)}: {e.strerror or e}"}, 400)
         folder = folder.resolve()
-        if station is not None and not station.set_scans(folder):  # a job began while the dialog was open
-            return self.json(busy, 409)
-        missed = carry_choices(scanner.SCANS, folder)
-        scanner.SCANS = folder
+        with finish.finish.lock:  # no roll begins to be archived from here on; local addition
+            if finish.finish.state["running"]:  # one began while the dialog was open
+                return self.json(archiving, 409)
+            if station is not None and not station.set_scans(folder):  # a job began while the dialog was open
+                return self.json(busy, 409)
+            missed = carry_choices(scanner.SCANS, folder)
+            scanner.SCANS = folder
         kept = False
         if SETTINGS_FILE is not None:
             try:
