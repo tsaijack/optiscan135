@@ -447,7 +447,7 @@ class Mixed(Files):
         self.assertEqual(*results, said)
 
     def test_anything_in_any_order_on_a_mixed_roll(self):
-        for seed in (4, 15, 17, time.time_ns() % 10**6):  # three that found something once, and a new one
+        for seed in (4, 15, 17, 271600, time.time_ns() % 10**6):  # four that found something once (the last of them a fault of this test: see "move" in wander), and a new one
             with self.subTest(seed=seed):
                 print(f"mixed roll: seed {seed}", flush=True)
                 self.wander(np.random.default_rng(seed), 70)
@@ -589,7 +589,8 @@ class Mixed(Files):
                 to = self.now().get("develop") or into and rollstart.develops({"starts": {into["key"]: into}}, into["key"]) == NATURAL and NATURAL or at  # what was said for the whole roll
                 worked = (doc.get("left") and not doc.get("with_roll") or any(side.get("stay") or side.get("back") for side in (doc, doc.get("left") or {})) or doc.get("cmy") or doc.get("tone")
                           or [s[1:] for s in self.state(name)] != [([0, 0, 0], 0, chain.CONTRAST, 1)] * 4)
-                if (into or {}).get("twin") and colour(name) and doc.get("left"):
+                # one nobody worked on follows what was said for the roll, and turned back by hand it would not be the same: compared where it stays
+                if (into or {}).get("twin") and colour(name) and doc.get("left") and (worked or to == at):
                     self.same_from_either_side([name], lambda: rolls.move(self.scans, [name], self.roll), "move")
                 rolls.move(self.scans, [name], self.roll)
                 doc = self.doc(name)
