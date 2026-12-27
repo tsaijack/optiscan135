@@ -274,6 +274,8 @@ def head_of(low, high, pics: list, each=map, own: bool = False) -> dict:
 def not_opened(e: Exception) -> str:
     """Why a scan cannot be opened, for the page. What Python says of numbers that do not fit (an IndexError) helps nobody there, and the log has it: nearly always
     the files are the cause. A disk or a memory that fails is another matter, and said. Local addition."""
+    if isinstance(e, OSError) and scanner.away(scanner.SCANS):
+        return scanner.GONE
     return f"{type(e).__name__}: {e}" if isinstance(e, (OSError, MemoryError, RuntimeError)) else "the files of this scan may be damaged or not complete"
 
 
@@ -405,17 +407,37 @@ class Scan(Exports):
         self.used = self._used()
         self.quiet_from = colournoise.came(directory)  # the colour noise of its frames while nobody has set it; local addition
         self.quiets, self.quiets_lock = {}, threading.Lock()  # (frame, colour noise): its density with that taken out (_quiet), the last two
-        rollstart.mend(directory)
+        self.unread: OSError | None = None  # why the person's work on it cannot be read now: it is not opened then, and nothing of it written (load); local addition
+        try:
+            rollstart.mend(directory)
+        except OSError as e:
+            self.unread = e
         self.start = rollstart.Start(directory)  # the start of the colours its roll gave it, if any; local addition
         edit = directory / "edit.json"
-        if edit.exists():
+        try:
             try:
-                self.edits = dict(json.loads(edit.read_text()).get("frames", {}))
+                said = jsonfile.text(edit)
+                self.edits = {} if said is None else dict(json.loads(said).get("frames", {}))
             except (ValueError, TypeError, AttributeError) as e:  # the person's work: put aside, not written over by the next edit
                 aside = edit.with_name(f"edit-unreadable-{int(time.time())}.json")
                 edit.rename(aside)
                 print(f"{directory.name}: edit.json cannot be read ({e}); kept as {aside.name}", file=sys.stderr)
+        except OSError as e:
+            self.unread = e
         self.own = not self.by_hand and self._own_line().get("own", True)  # local addition: the colours start from the film's own grey line (develop.own_line)
+        self.unread = self.unread or self._not_read()
+
+    def _not_read(self) -> OSError | None:
+        """What keeps a file of the person's work on this scan from being read, None when all can be: those read above, the disk away or
+        a file held, were taken for not there, and the first change would write over them. Local addition."""
+        for name in ("edit.json", rollstart.FILE, OWN_FILE, TURNS_FILE, CUT_FILE):
+            try:
+                jsonfile.text(self.dir / name)
+            except OSError as e:
+                return e
+            except ValueError:  # not text: each reader has its own way with that
+                pass
+        return None
 
     # ---- the start of a roll (app/rollstart.py; local addition) ----
     def film_pictures(self) -> list | None:
@@ -480,10 +502,10 @@ class Scan(Exports):
         except UNREADABLE:
             return self.with_pass(lambda samples, data: negative.binned(negative.window(data, *self.windows[n - 1], self.dpi, self.mirror, self.gains), 3))
 
-    def _own_line(self) -> dict:
+    def _own_line(self, read=jsonfile.read) -> dict:
         """film-line.json of the scan: {"own": bool, "cmy": the filter packs of the frames under the other choice}. Without it:
         own, unless filters were set by hand already, over the standard line: those keep the picture they were set on."""
-        kept = jsonfile.read(self.dir / OWN_FILE)
+        kept = read(self.dir / OWN_FILE)
         if isinstance(kept.get("own"), bool):
             return kept
         return {"own": not any(any(s.get("cmy") or []) for s in self.edits.values() if isinstance(s, dict))}
@@ -494,7 +516,7 @@ class Scan(Exports):
         with self.lock:
             if own == self.own or self.by_hand:  # a film fed by hand always starts from the standard line (_hand_numbers)
                 return False
-            before = self._own_line().get("cmy") or {}
+            before = self._own_line(jsonfile.kept).get("cmy") or {}
             packs = {n: s["cmy"] for n, s in self.edits.items() if isinstance(s, dict) and any(s.get("cmy") or [])}
             for n, s in self.edits.items():
                 if isinstance(s, dict):
@@ -665,15 +687,15 @@ class Scan(Exports):
         if not (isinstance(origin, list) and len(origin) == len(windows)):
             raise ValueError("origin must have one entry per window")
         with self.lock:
+            line, by = jsonfile.kept(self.dir / OWN_FILE), self.turned_by(jsonfile.kept)  # read before anything is written
+            begins = rollstart.read(self.dir, jsonfile.kept) if self.start.doc else {}
             moved = {str(i): self.edits[str(n)] for i, n in enumerate(origin, 1) if n is not None and str(n) in self.edits}
             self.edits = moved
             atomic.write(self.dir / "edit.json", json.dumps({"frames": moved}, indent=1))
             if self.start.doc:  # local addition: the start of each frame goes with it
-                atomic.write(self.dir / rollstart.FILE, json.dumps(rollstart.renumbered(rollstart.read(self.dir), {n: i for i, n in enumerate(origin, 1) if n is not None}), indent=1))
-            line = jsonfile.read(self.dir / OWN_FILE)
+                atomic.write(self.dir / rollstart.FILE, json.dumps(rollstart.renumbered(begins, {n: i for i, n in enumerate(origin, 1) if n is not None}), indent=1))
             if line.get("cmy"):  # local addition: and the filters put by for the other of Measured and Standard (set_own_line)
                 atomic.write(self.dir / OWN_FILE, json.dumps({**line, "cmy": {str(i): line["cmy"][str(n)] for i, n in enumerate(origin, 1) if n is not None and str(n) in line["cmy"]}}, indent=1))
-            by = self.turned_by()
             turned = {str(i): by[str(n)] for i, n in enumerate(origin, 1) if n is not None and str(n) in by}
             if turned != by:
                 atomic.write(self.dir / TURNS_FILE, json.dumps(turned, indent=1))
@@ -755,6 +777,8 @@ class Scan(Exports):
                 self.error = linked(link)
                 self.kept.set()
                 return
+            if self.unread is not None:
+                raise self.unread
             self._load()
         except Dropped:  # a newer cut took its place: nothing to show, nothing to keep
             self.error = "replaced by a newer cut"
@@ -1539,7 +1563,7 @@ class Scan(Exports):
     def put_settings(self, n: int, settings: dict) -> dict:
         s = chain.clean(settings)
         with self.lock:
-            if not (self.dir / OWN_FILE).exists():  # from the first correction on the start it is made on is kept with it
+            if jsonfile.text(self.dir / OWN_FILE) is None:  # from the first correction on the start it is made on is kept with it
                 atomic.write(self.dir / OWN_FILE, json.dumps({"own": self.own}))
             self.edits[str(n)] = s
             atomic.write(self.dir / "edit.json", json.dumps({"frames": self.edits}, indent=1))
@@ -1694,18 +1718,14 @@ class Scan(Exports):
         sure = sides[best] >= SKY_SHARE and sides[best] - sides[(best + 180) % 360] >= SKY_MORE
         return (best if sure else None), "sky", None
 
-    def turned_by(self) -> dict:
+    def turned_by(self, read=jsonfile.read) -> dict:
         """Who turned each frame last, {"N": "auto" | "hand"}, from turns.json."""
-        try:
-            kept = json.loads((self.dir / TURNS_FILE).read_text())
-        except (OSError, ValueError):
-            return {}
-        return {str(k): v for k, v in kept.items() if v in ("auto", "hand")} if isinstance(kept, dict) else {}
+        return {str(k): v for k, v in read(self.dir / TURNS_FILE).items() if v in ("auto", "hand")}
 
     def mark_turns(self, marks: dict) -> None:
         """Records who turned frames last: {frame: "auto" | "hand" | None (forgotten)}."""
         with self.lock:
-            kept = self.turned_by()
+            kept = self.turned_by(jsonfile.kept)
             for n, who in marks.items():
                 if who is None:
                     kept.pop(str(n), None)
