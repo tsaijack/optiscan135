@@ -153,7 +153,11 @@ document.querySelectorAll("#set-tabs button").forEach((b) => (b.onclick = () => 
 
 // The scans folder: where the passes are written and the list of scans comes from (server.py scans_folder). The Mac
 // app's Settings menu asks for it through window.optiscanMenu.
-async function chooseScans(body) {
+/** What this window remembers of the strips in the scans folder it was in: another folder has none of them. Local addition. */
+export const leaveStrips = () => {
+  for (const key of Object.keys(sessionStorage)) if (/^optiscan-(strip|rolls|frame-picks)/.test(key)) sessionStorage.removeItem(key);
+};
+export async function chooseScans(body) {
   let r, out;
   try {
     r = await fetch("/api/scans/folder", { method: "POST", body: JSON.stringify(body) });
@@ -161,12 +165,14 @@ async function chooseScans(body) {
   } catch { alert("The editor did not answer"); return; }
   if (out.cancelled) return;
   if (!r.ok) { alert(out.error || String(r.status)); return; }
-  sessionStorage.setItem("optiscan-tab", "scan");
+  if (!out.kept) alert(`New scans go to ${out.path} until the program is closed. The next start takes the folder it was started with before.`);
+  leaveStrips();
+  if (!body.place) sessionStorage.setItem("optiscan-tab", "scan");
   location.reload();  // the list of scans and the page's choices come from the new folder
 }
 // The scans folder row of General: the path, cut in the middle where it does not fit (the whole path in the title), and the
 // buttons that change or show it. Default goes back to the folder the program starts with (DEFAULT_SCANS of server.py).
-function middleOf(text, el) {
+export function middleOf(text, el) {
   const cs = getComputedStyle(el), c = document.createElement("canvas").getContext("2d");
   c.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
   const room = el.clientWidth - 2;
