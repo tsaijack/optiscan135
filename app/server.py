@@ -42,8 +42,10 @@ import handover  # noqa: E402  (app/handover.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import memory  # noqa: E402  (app/memory.py)
 import rollfolder  # noqa: E402  (app/rollfolder.py)
+import places  # noqa: E402  (app/places.py)
 import rolls  # noqa: E402  (app/rolls.py)
 import rollstart  # noqa: E402  (app/rollstart.py)
+import rollwork  # noqa: E402  (app/rollwork.py)
 import scanner  # noqa: E402  (app/scanner.py)
 import simulated  # noqa: E402  (app/simulated.py)
 import strips  # noqa: E402  (app/strips.py)
@@ -93,6 +95,16 @@ def qfloat(query: dict, key: str, default: float | None) -> float:
 SETTINGS_FILE: Path | None = None  # where the scans folder the person chose is kept (the Mac app sets it); None: not kept
 DEFAULT_SCANS: Path | None = None  # the scans folder when none was chosen (the Mac app's), for "Default"
 PREFS_LIMIT = 65536
+
+
+def at_work() -> str | None:
+    """Why the place of the scans cannot be changed now: something reads or writes the strips there. None when nothing does. The archive of a
+    roll is asked for in Handler.scans_folder. Local addition."""
+    with Handler.desk.lock:
+        opened = [s for s in {*Handler.desk.scans.values(), *([Handler.scan] if Handler.scan is not None else [])} if desk.busy(s)]
+    if opened or rollwork.work.state["running"] or dust.mouldwork.pressing.locked():
+        return "A strip is being opened, repaired or exported: choose the folder when that is done."
+    return None
 
 
 def carry_choices(old: Path, new: Path) -> list:
@@ -295,7 +307,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "not found"}, 404)
         body = path.read_bytes()
         if path.suffix == ".html":  # the look the person chose is in the page from its first paint
-            body = body.replace(b'data-look="mac"', f'data-look="{look_chosen()}"'.encode(), 1)
+            body = body.replace(b'data-look="mac"', f'data-look="{look_chosen()}" data-place="{places.key(scanner.SCANS)}"'.encode(), 1)  # the place: prefs.js; local addition
             # and so are the person's choices, for prefs.js; "<" is escaped so that no value can end the script element
             chosen = json.dumps(choices()).replace("<", "\\u003c")
             body = body.replace(b'id="prefs">{}<', b'id="prefs">' + chosen.encode() + b"<", 1)
@@ -348,7 +360,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.json({"path": folder_text(scanner.SCANS), "full": str(scanner.SCANS), "reveal": True,
                           "before": folder_text(Path(before)) if moved else None, "manager": desktop.FILE_MANAGER,
                           "problem": scan_list(scanner.SCANS)[1], "cloud": desktop.cloud_of(scanner.SCANS),
-                          "default": folder_text(DEFAULT_SCANS) if DEFAULT_SCANS else None, "kept": SETTINGS_FILE is not None})
+                          "default": folder_text(DEFAULT_SCANS) if DEFAULT_SCANS else None, "kept": SETTINGS_FILE is not None or places.FILE is not None,
+                          **places.about(scanner.SCANS, DEFAULT_SCANS)})
 
     def link(self, query: dict):
         """One of the project's own pages in the person's browser."""
@@ -767,12 +780,14 @@ class Handler(BaseHTTPRequestHandler):
         headers.update({"X-Line": got["line"], "X-Pixel": got["pixel"], "X-Lines": got["lines"], "X-Pixels": got["pixels"]})
         return self.send(body, "image/jpeg", headers=headers)
 
-    def prefs(self, method: str):
+    def prefs(self, method: str, place: str | None = None):
         """What the person chose in the page (keys, panels, the options of the scanner): one JSON object, kept in the scans
         folder, because the page's own storage does not outlive the address the application serves it from."""
         path = scanner.SCANS / scanner.PREFS_FILE
         if scanner.away(scanner.SCANS):
             return self.json({"error": scanner.GONE}, 503)
+        if place is not None and place != places.key(scanner.SCANS):  # local addition: of another window, made before the place was changed
+            return self.json({"error": "The scans are kept in another place now. Load this page again."}, 409)
         if method == "PUT":
             text = json.dumps(self.body(), indent=1)
             if len(text) > PREFS_LIMIT:
@@ -780,21 +795,31 @@ class Handler(BaseHTTPRequestHandler):
             path.parent.mkdir(parents=True, exist_ok=True)
             jsonfile.kept(path)  # one that cannot be read now is not written over, a damaged one is put aside
             atomic.write(path, text)
+            places.chose(scanner.SCANS, text)
             return self.json({"ok": True})
         return self.json(jsonfile.read(path))
 
     def scans_folder(self, body: dict):
         """Another folder for the scans: body["path"], or "default" (DEFAULT_SCANS), or the folder the person picks in
-        the dialog of macOS. The editor's choices and the scanner's calibration go along when the new folder has none
-        of its own; the scans stay where they are. Kept in SETTINGS_FILE for the next start. Not while the scanner works."""
-        station = Handler.station
+        the dialog of the system; or "place", one used before, or "here", the one of this computer (app/places.py). The editor's
+        choices go along, and the scanner's calibration when the new folder has none; the scans and the rolls stay where they
+        are. Kept in SETTINGS_FILE or places.FILE for the next start. Not while the scanner or anything else works on a strip."""
+        station, was = Handler.station, scanner.SCANS
         busy = {"error": "The scanner is busy: choose the folder when it is done."}
         if station is not None and station.snapshot()["busy"]:
             return self.json(busy, 409)
         archiving = {"error": "A roll is being archived or brought back: choose the folder when that is done."}  # local addition
         if finish.finish.state["running"]:
             return self.json(archiving, 409)
-        if body.get("default"):
+        if at_work():
+            return self.json({"error": at_work()}, 409)
+        if body.get("place"):  # local addition, and "here"
+            folder = next((Path(e["full"]) for e in places.others(was) if e["full"] == body["place"] and e["there"]), None)
+            if folder is None:
+                return self.json({"error": "These scans cannot be reached now: is their disk connected?"}, 409)
+        elif body.get("here"):
+            folder = places.this_computer(DEFAULT_SCANS)
+        elif body.get("default"):
             if DEFAULT_SCANS is None:
                 return self.json({"error": "no default folder here"}, 400)
             folder = DEFAULT_SCANS
@@ -807,8 +832,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": str(e)}, 501)
             if folder is None:
                 return self.json({"cancelled": True})
+            try:
+                folder = places.picked(folder, was)
+            except places.No as e:
+                return self.json({"error": str(e)}, 400)
         if not folder.is_absolute():
             return self.json({"error": "not a folder: " + str(folder)}, 400)
+        if body.get("here") or body.get("default") or folder.is_dir() and not scanner.holds(folder):
+            places.anew(folder)  # taken as it is, whatever was in it before
+        elif not folder.is_dir() and (places.was_used(folder) or scanner.away(folder)):  # not made anew: it would be on another disk
+            return self.json({"error": scanner.GONE}, 409)
         try:
             folder.mkdir(parents=True, exist_ok=True)
             probe = folder / ".optiscan-write-test"
@@ -817,14 +850,27 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as e:
             return self.json({"error": f"Cannot write into {folder_text(folder)}: {e.strerror or e}"}, 400)
         folder = folder.resolve()
+        if at_work():  # begun while the dialog was open
+            return self.json({"error": at_work()}, 409)
+        missed = []
         with finish.finish.lock:  # no roll begins to be archived from here on; local addition
             if finish.finish.state["running"]:  # one began while the dialog was open
                 return self.json(archiving, 409)
             if station is not None and not station.set_scans(folder):  # a job began while the dialog was open
                 return self.json(busy, 409)
-            missed = carry_choices(scanner.SCANS, folder)
+            if folder != was:
+                try:
+                    places.along(was, folder)
+                except OSError as e:  # the settings there stay as they are
+                    print(f"the settings did not go along to {folder}: {e}", file=sys.stderr, flush=True)
+                    places.now(folder)
+                    missed = [scanner.PREFS_FILE]
+            missed += [n for n in carry_choices(was, folder) if n not in missed]
             scanner.SCANS = folder
-        kept = False
+        if folder != was:
+            Handler.none_open()
+            rollstart.late(folder)
+        kept = places.written(folder)
         if SETTINGS_FILE is not None:
             try:
                 SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -836,6 +882,17 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 pass
         return self.json({"path": folder_text(folder), "full": str(folder), "kept": kept, "not_copied": missed})
+
+    @staticmethod
+    def none_open() -> None:
+        """No strip is open any more: those that were lie in the place left behind. Local addition."""
+        with Handler.desk.lock:
+            for scan in {*Handler.desk.scans.values(), *(s for s in (Handler.scan, Handler.early) if s is not None)}:
+                scan.dropped = True
+                Handler.desk.forget(scan.dir)
+            Handler.scan = Handler.early = Handler.earlier = None
+        with Handler.handed_lock:
+            Handler.handed = None
 
     def reveal(self, body: dict | None = None):
         """Shows a folder in the file manager: body["path"] (a scan, a folder of the export), else the scans folder. With "inside"
@@ -1094,11 +1151,12 @@ PROGRAM = {
     ("GET", "project"): Handler.project,
     ("POST", "project", "delete"): Handler.project_deleted,
     ("GET", "prefs"): lambda h, query: h.prefs("GET"),
-    ("PUT", "prefs"): lambda h, query: h.prefs("PUT"),
+    ("PUT", "prefs"): lambda h, query: h.prefs("PUT", query.get("place")),
     ("GET", "infrared"): Handler.infrared,
     ("GET", "memory"): lambda h, query: h.json(memory_now()),
     ("GET", "scans"): lambda h, query: h.json(scan_list(scanner.SCANS)[0]),
     ("GET", "scans", "folder"): Handler.where_scans,
+    ("GET", "scans", "there"): lambda h, query: h.json({"there": not scanner.away(scanner.SCANS), "place": places.key(scanner.SCANS)}),  # asked again and again (places.js); local addition
     ("POST", "scans", "folder"): lambda h, query: h.scans_folder(h.body()),
     ("POST", "reveal"): lambda h, query: h.reveal(h.body()),
     ("GET", "update"): lambda h, query: h.json(support.check_update(force=query.get("force") == "1")),  # the newest release on GitHub against this program
@@ -1210,10 +1268,19 @@ def main(argv=None) -> int:
                         help="with --simulate: the scanner simulated; an 8200i and an 8300i take their frames from the stored pass")
     parser.add_argument("--simulate-preview", type=Path, metavar="PASS_RAW", help="with --simulate: the stored 300 dpi pass that a Preview replays")
     parser.add_argument("--scans", type=Path, metavar="DIR", help="keep and list the scans in this folder instead of the default scans folder (scanner.SCANS, OPTISCAN_SCANS) (for a simulation: its scans are copies)")
+    parser.add_argument("--scans-file", type=Path, metavar="FILE", help="as --scans, with the folder named in this text file; another folder chosen in the editor is written into it. The editor starts also while that folder cannot be reached")
     args = parser.parse_args(argv)
-    if args.scans:
+    if args.scans_file:  # local addition
+        try:
+            scanner.SCANS = places.begin(places.named(args.scans_file), args.scans_file.resolve(), args.scans_file.resolve())
+        except (OSError, ValueError) as e:
+            print(f"--scans-file: {e}", file=sys.stderr)
+            return 2
+        if scanner.away(scanner.SCANS):
+            print(f"{scanner.SCANS}: {scanner.GONE} The editor starts without them.", file=sys.stderr, flush=True)
+    elif args.scans:
         args.scans.mkdir(parents=True, exist_ok=True)
-        scanner.SCANS = args.scans.resolve()
+        scanner.SCANS = places.begin(args.scans.resolve())
     Handler.mirror = args.mirror
     if args.simulate:
         if not args.simulate.is_file():

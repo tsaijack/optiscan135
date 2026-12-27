@@ -244,7 +244,7 @@ function applyHand(s) {
   $("app").classList.toggle("by-hand", hand);  // style.css hides the 135's controls and shows #sc-hand
   if (!hand) return;
   applyOffers(s.offers);
-  const busy = s.busy, ready = !!s.connected && s.holder === true;
+  const busy = s.busy, ready = !!s.connected && s.holder === true && !noPlace();
   if (!busy) handStarter = null;
   else if (!handStarter && s.activity?.stage === "infrared") handStarter = "sc-hand-preview";  // the page was loaded anew meanwhile
   for (const [id, word] of [["sc-hand-preview", "Preview"], ["sc-hand-scan", "Scan frame"]]) {
@@ -273,13 +273,15 @@ const wanted = () => frameRows().map((r) => ({
 // One orange button, the next thing to do: Connect till the scanner is ready with a holder in, then Preview till the
 // frames are found, then Scan. A holder of a 135i left deep inside comes out by an inch a press: then it is Eject
 const comesOut = () => !!snap?.inside && !of135();
-const holderIn = () => !!snap?.connected && snap.holder === true && !comesOut();  // a pass can be asked for
+const noPlace = () => $("app").classList.contains("scans-away");  // the disk of the scans is away (places.js; local addition)
+const loaded = () => !!snap?.connected && snap.holder === true && !comesOut();
+const holderIn = () => loaded() && !noPlace();  // a pass can be asked for
 function nextStep() {
-  const ready = holderIn(), running = snap?.busy === "scan";  // while a pass runs there is no next step: the button is its Stop
+  const ready = loaded(), running = snap?.busy === "scan";  // while a pass runs there is no next step: the button is its Stop
   if (snap?.by_hand) {  // an 8200i: Connect, then Scan frame for every frame the holder is pushed to
-    for (const id of ["sc-connect", "sc-preview", "sc-frames-go", "sc-hand-scan"]) $(id).classList.toggle("primary", !running && id === (ready ? "sc-hand-scan" : "sc-connect"));
+    for (const id of ["sc-connect", "sc-preview", "sc-frames-go", "sc-hand-scan"]) $(id).classList.toggle("primary", !running && id === (!ready ? "sc-connect" : noPlace() ? "" : "sc-hand-scan"));
   }
-  const next = comesOut() ? "sc-eject" : !ready ? "sc-connect" : !plan ? "sc-preview" : "sc-frames-go";
+  const next = comesOut() ? "sc-eject" : !ready ? "sc-connect" : noPlace() ? "" : !plan ? "sc-preview" : "sc-frames-go";
   if (!snap?.by_hand) for (const id of ["sc-connect", "sc-eject", "sc-preview", "sc-frames-go"]) $(id).classList.toggle("primary", !running && id === next);
   const connect = $("sc-connect"), word = ready ? "Connected" : "Connect";
   connect.classList.toggle("ready", ready);

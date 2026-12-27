@@ -137,14 +137,34 @@ def fault(e: BaseException) -> tuple:
     return "fault", f"Program error: {type(e).__name__}" + (f": {e}" if str(e) else "")
 
 
-_seen: set = set()  # the scans folders that have been there while the program runs
+WINDOWS = os.name == "nt"
+_seen: set = set()  # the scans folders that have been there, while the program runs or before (app/places.py)
+_held: set = set()  # and those of them that have held something
+
+
+def holds(scans: Path) -> bool:
+    """Whether the folder has what every scans folder in use has. Local addition."""
+    return (Path(scans) / PREFS_FILE).is_file() or (Path(scans) / "rolls").is_dir()
+
+
+def expected(scans: Path, held: bool) -> None:
+    """This scans folder is known to be there; `held`: with something in it. Local addition."""
+    _seen.add(Path(scans))
+    if held:
+        _held.add(Path(scans))
+
+
+def forgotten(scans: Path) -> None:
+    """Nothing is known of this scans folder any more: it is taken as it is. Local addition."""
+    _seen.discard(Path(scans))
+    _held.discard(Path(scans))
 
 
 def away(scans: Path) -> bool:
-    """Whether the scans folder was there and is not now: its disk was taken out, or sleeps. It is not made anew then, and nothing in it is taken
-    for empty. One that never was there is made with the first thing kept in it. Local addition."""
+    """Whether the scans folder was there and is not now: its disk was taken out, or another one has its letter. It is not made anew then, and
+    nothing in it is taken for empty. One that never was there is made with the first thing kept in it. Local addition."""
     scans = Path(scans)
-    if scans.is_dir():
+    if scans.is_dir() and (scans not in _held or holds(scans)):
         _seen.add(scans)
         return False
     return scans in _seen
@@ -436,9 +456,15 @@ class Station(LivePicture):
         with self._lock:
             if self._busy or self._held:
                 return False
+            other = folder != self.scans
             self.scans = folder
             away(folder)
             self._film = {}  # a film in progress of a scanner fed by hand lies in the old folder: the next frame starts one in the new
+            if self._driver is not None and self._connected:
+                self._driver.log_dir = folder / f"{self._key}-logs"
+        if other and self.new_strip():  # local addition: the frames found lie in the old folder too, and Preview finds them anew
+            with self._lock:
+                self._last_scan = None
         return True
 
     def scan(self, options: dict) -> bool:

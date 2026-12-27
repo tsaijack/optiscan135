@@ -98,3 +98,19 @@ html[data-look="contrast"] #rolls-now { color: #000; }
 #rolls-into-row { gap: 8px; }
 #rolls-into-row select { flex: 1; min-width: 0; max-width: 160px; height: 26px; padding: 0 4px; }
 html[data-look="contrast"] :is(.rolls-more, #rolls-quiet button, #rolls-menu button) { border-color: transparent; }
+
+/* ---- where the scans are kept (places.js) ---- */
+#sc-place { margin: 2px 0 8px; }
+#sc-place .path, #sc-place .room { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim2); font-size: 12px; line-height: 17px; }
+#sc-place .room.warn { color: #ffb38a; white-space: normal; }
+#sc-place .place { display: flex; align-items: center; gap: 8px; }
+#sc-place .place .room { flex: 1; min-width: 0; }
+#sc-place .place button { flex: none; height: 24px; padding: 0 10px; }
+#sc-place > button { width: 100%; margin-top: 6px; }
+#sc-place button[hidden] { display: none; }
+#rolls-away { margin: 8px 0; padding: 10px 12px; border-radius: var(--radius); background: var(--panel2); color: var(--text); line-height: 1.4; }
+#rolls-away[hidden], #rolls-places[hidden] { display: none; }
+.scans-away #rolls-list, .scans-away .rolls-loose, .scans-away #rolls-quiet, .scans-away .rolls-bar { display: none; }
+#rolls-places { margin: 12px 0; }
+#rolls-places .place { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--dim2); }
+#rolls-places .place span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
