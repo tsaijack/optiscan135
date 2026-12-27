@@ -2,7 +2,10 @@
 one that comes. Local addition (Film-scanner, 2026-12-27), not upstream."""
 
 import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +24,7 @@ import test_several_strips as several  # noqa: E402
 import test_station_models as models  # noqa: E402
 from optiscan import framescan  # noqa: E402
 
+STATIC = ROOT / "app" / "static"
 OLD, NEW = several.OLD, several.NEW
 wait = strips.wait
 
@@ -179,6 +183,73 @@ class OldScans(several.Several):
 
 for _name in [n for n in dir(several.Several) if n.startswith("test_")]:
     setattr(OldScans, _name, None)
+
+
+@unittest.skipIf(shutil.which("node") is None, "node is not installed")
+class Page(unittest.TestCase):
+    """The part of static/main.js that keeps the two apart, in node."""
+
+    BEFORE = """
+      const nodes = {}, posts = [], prefs = {}, said = [];
+      const $ = (id) => (nodes[id] ??= { classList: { on: {}, toggle(n, v) { this.on[n] = !!v; } }, value: "master", hidden: false, textContent: "" });
+      const document = { querySelectorAll: () => [] }, window = { dispatchEvent() {}, optiscanSave: async () => saved };
+      const pref = (k) => prefs[k], setPref = async (k, v) => { prefs[k] = v; }, optiscanStrip = { url: (u, on) => `${u}?scan=${on}` };
+      const fetch = async (u, init) => { posts.push([u, JSON.parse(init.body).film]); return { ok: takes, json: async () => ({ anew: false }) }; };
+      const state = { scan: null, frame: 1 }, mono = 0, slide = 0, updateUi = () => showFilmLine(), requestRedraw = () => {}, refreshThumb = () => {}, detailView = null;
+      const showFilmLine = () => filmNote();
+      let saved = true, takes = true, version = 0;
+      const rest = () => new Promise((r) => setTimeout(r, 5));
+      const now = () => ({ film, next, kept: prefs.film ?? null, posts: posts.splice(0), note: $("film-note").hidden ? "" : $("film-note").textContent, bw: $("app").classList.on.bw, live: $("app").classList.on["next-bw"] });
+      const open = (s) => { state.scan = { ready: true, ...s }; film = s.film; bw = film === "bw"; showBw(); showFilmLine(); };
+    """
+
+    def run_page(self, does):
+        text = (STATIC / "main.js").read_text(encoding="utf-8")
+        part = text[text.index('const FILMS = ["colour"'):text.index("// How the frame is developed, Natural or Classic")]
+        with tempfile.TemporaryDirectory() as t:
+            js = Path(t) / "page.mjs"
+            js.write_text(f"{self.BEFORE}\n{part}\n{does}\nconsole.log(JSON.stringify(said));", encoding="utf-8")
+            r = subprocess.run(["node", str(js)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_a_choice_in_scan_leaves_the_strip_shown(self):
+        said = self.run_page('open({ id: "a", film: "colour", preview: false }); said.push(now()); chooseFilm("bw"); await rest(); said.push(now()); chooseFilm("colour"); await rest(); said.push(now());')
+        self.assertEqual(said[0]["note"], "")
+        self.assertEqual(said[1], {"film": "colour", "next": "bw", "kept": "bw", "posts": [], "note": "The strip shown stays Colour. To change it: Film in Edit.", "bw": False, "live": True})
+        self.assertEqual((said[2]["next"], said[2]["posts"], said[2]["note"]), ("colour", [], ""))
+
+    def test_a_preview_goes_with_the_choice_from_both_sides(self):
+        said = self.run_page("""open({ id: "p", film: "colour", preview: true }); chooseFilm("positive"); await rest(); said.push(now()); setFilm("bw"); await rest(); said.push(now());
+            open({ id: "q", film: "colour", preview: true }); said.push(now()); chooseFilm("bw"); await rest(); said.push(now());
+            open({ id: "h", film: "colour", by_hand: true, dpi: 600 }); chooseFilm("bw"); await rest(); said.push(now());
+            open({ id: "f", film: "colour", by_hand: true, dpi: 3600 }); chooseFilm("positive"); await rest(); said.push(now());""")
+        self.assertEqual(said[2]["note"], "This preview was made as Colour. Its frames will be scanned as B&W.")  # chosen while it was made
+        self.assertEqual((said[3]["note"], said[3]["posts"]), ("", [["/api/film?scan=q", "bw"]]))  # the lit one pressed again: the preview too
+        del said[2:4]
+        self.assertEqual([(s["film"], s["kept"], s["posts"]) for s in said],
+                         [("positive", "positive", [["/api/film?scan=p", "positive"]]), ("bw", "bw", [["/api/film?scan=p", "bw"]]),
+                          ("bw", "bw", [["/api/film?scan=h", "bw"]]), ("colour", "positive", [])])
+
+    def test_the_strip_is_put_right_in_edit_and_the_next_scan_stays(self):
+        said = self.run_page('open({ id: "a", film: "colour", preview: false }); setFilm("bw"); await rest(); said.push(now()); setFilm("bw"); await rest(); said.push(now());')
+        self.assertEqual((said[0]["film"], said[0]["next"], said[0]["kept"], said[0]["posts"]), ("bw", "colour", None, [["/api/film?scan=a", "bw"]]))
+        self.assertEqual(said[1]["posts"], [])  # nothing is asked, and nothing written, for the one that is lit
+
+    def test_without_a_strip_only_the_choice_is_kept(self):
+        said = self.run_page('chooseFilm("bw"); await rest(); said.push(now()); setFilm("colour"); await rest(); said.push(now());')
+        self.assertEqual([(s["film"], s["next"], s["posts"], s["note"]) for s in said], [("bw", "bw", [], "")] * 2)
+
+    def test_what_the_server_does_not_take_is_put_back(self):
+        for wrong in ("takes = false", "saved = false"):
+            said = self.run_page(f'open({{ id: "a", film: "colour", preview: false }}); {wrong}; setFilm("bw"); await rest(); said.push(now().film, $("message").textContent);')
+            self.assertEqual(said, ["colour", "The server did not take the kind of film"])
+
+    def test_edit_has_the_control(self):
+        text = (STATIC / "index.html").read_text(encoding="utf-8")
+        part = text[text.index('id="film-kind"'):text.index('id="develop-line"')]
+        self.assertEqual([part.count(f'data-film="{f}"') for f in filmkind.FILMS], [1, 1, 1])
+        self.assertLess(text.index('id="frame-title"'), text.index('id="film-kind"'))
 
 
 if __name__ == "__main__":

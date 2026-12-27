@@ -241,7 +241,7 @@ class Develop(switch.Files):
     def test_the_page_asks_again_when_the_film_or_the_mould_of_the_roll_was_chosen(self):
         text = {n: (state.STATIC / n).read_text(encoding="utf-8") for n in ("main.js", "mould.js", "rolls.js", "settings.js")}
         self.assertIn('setPref("infrared", on).then(() => window.dispatchEvent(new Event("optiscan:rolls")))', text["settings.js"])
-        self.assertIn('setPref("film", film).then(() => window.dispatchEvent(new Event("optiscan:rolls")))', text["main.js"])
+        self.assertIn('setPref("film", next).then(() => window.dispatchEvent(new Event("optiscan:rolls")))', text["main.js"])
         self.assertIn("parent.dispatchEvent(new Event('optiscan:rolls'))", text["mould.js"])
         self.assertIn('window.addEventListener("optiscan:rolls", () => load());', text["rolls.js"])
 
