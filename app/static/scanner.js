@@ -27,10 +27,14 @@ const tell = (name, detail) => window.dispatchEvent(new CustomEvent(name, { deta
 // When the holder comes out the frames of the preview and its picture go (the next step is Preview again); the scan
 // open stays. The next Preview begins a new strip, unless the person says that it is the same again (nextstrip.js; local addition):
 // then the next scans add to the frames scanned so far. New strip empties the windows too.
+let wentOut = false;  // the holder came out; after a scan it does so while the frames are still put together (sc-ejectdone)
 function dropPreview(s, before) {
-  if (before && before.holder !== false && s.holder === false && !s.busy) {
+  if (before && before.holder !== false && s.holder === false) wentOut = true;
+  if (s.holder !== false) wentOut = false;
+  if (wentOut && !s.busy) {
+    wentOut = false;
     loadPlan();
-    if (!starter) resetLive();
+    if (!starter && before?.busy !== "scan") resetLive();  // the rows of a scan stay till it is open
   }
 }
 async function newStrip() {
@@ -460,6 +464,10 @@ for (const [key, id] of Object.entries(FIELDS)) {
 }
 
 $("sc-hand-colours").checked = !!kept.handColours;  // its resolution: applyOffers
+
+// Whether the holder comes out by itself after a scan of frames: read by app/scanner.py when the last frame is read (local addition)
+$("sc-ejectdone").checked = pref("ejectdone", true) !== false;
+$("sc-ejectdone").onchange = () => setPref("ejectdone", $("sc-ejectdone").checked);
 
 // What the three free buttons on the scanner do (its Eject button always ejects); set in the settings window.
 const BUTTON_DEFAULTS = { positive: "preview", negative: "scan", custom: "none" };

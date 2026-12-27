@@ -270,23 +270,18 @@ class FrontEnd(Sequence):
         if not motor_power and self.reg02 != 0x00:
             raise Aborted(f"{name}: reg 0x02 was not written as 00 (motor power off) by this run")
         self.io.control_out(0x83, 0, bytes([0x01, mode]), allow_scan_start=True)
-        t0 = self.clock()
         self.io.control_out(START.value, START.index, START.data, allow_motor_start=True)
-        return t0
+        return self.clock()  # once the start is out: the program may be paused before it (Sequence.ends)
 
     def wait_data(self, name: str, t0: float, least_words: int) -> None:
-        while self.read(REG_STATUS) & BUFEMPTY:
-            if self.clock() - t0 > DATA_READY_SECONDS:
-                raise Aborted(f"{name}: no data after {DATA_READY_SECONDS:.0f} s")
-        while self._valid_words() < least_words:
-            if self.clock() - t0 > DATA_READY_SECONDS:
-                raise Aborted(f"{name}: the buffer stays empty")
+        if not self.ends(lambda: self.read(REG_STATUS) & BUFEMPTY, t0, DATA_READY_SECONDS):
+            raise Aborted(f"{name}: no data after {DATA_READY_SECONDS:.0f} s")
+        if not self.ends(lambda: self._valid_words() < least_words, t0, DATA_READY_SECONDS):
+            raise Aborted(f"{name}: the buffer stays empty")
 
     def wait_scan_stop(self, name: str, limit: float = SCAN_STOP_SECONDS) -> None:
-        t0 = self.clock()
-        while self.read(0x100) & 0x03:
-            if self.clock() - t0 > limit:
-                raise Aborted(f"{name}: the scan does not stop (reg 0x100)")
+        if not self.ends(lambda: self.read(0x100) & 0x03, self.clock(), limit):
+            raise Aborted(f"{name}: the scan does not stop (reg 0x100)")
 
     def settle(self, name: str) -> None:
         """After the scan bit is cleared: wait for the scan to stop, one more read and a pause. A 135i whose first

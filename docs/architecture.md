@@ -160,7 +160,7 @@ eject leaves instead of the cold start's.
 
 Between a Preview and the Scan of its frames the holder may wait away from the home sensor (an "open strip":
 `Driver.strip_open`); Eject, a whole Preview, Calibrate, closing the application and ten minutes without a scan bring
-it home first ([editor.md](editor.md)). Start-up registers sent to a scanner that is already started can run the
+it home first (here ten minutes, and the end of a Scan of frames unless "Eject when the scan is done" is unticked, bring it out) ([editor.md](editor.md)). Start-up registers sent to a scanner that is already started can run the
 motor by themselves, which is why the order matters ([driver.md](driver.md), "A session").
 
 ### The 135i and the 8200i
