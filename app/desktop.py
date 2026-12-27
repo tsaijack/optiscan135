@@ -34,8 +34,9 @@ def choose_folder(prompt: str) -> Path | None:
                               capture_output=True, text=True)
         picked = done.stdout.strip() if done.returncode == 0 else None
     elif WINDOWS:
-        script = ("Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                  f"$d.Description = '{prompt}'; if ($d.ShowDialog() -eq 'OK') {{ $d.SelectedPath }}")
+        # over a window that stays on top (local addition): else a click on the browser hides it, and the button seems dead
+        script = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                  f"$d.Description = '{prompt}'; if ($d.ShowDialog($f) -eq 'OK') {{ $d.SelectedPath }}")
         done = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script], capture_output=True, text=True)
         picked = done.stdout.strip() if done.returncode == 0 else None
     elif shutil.which("zenity"):
