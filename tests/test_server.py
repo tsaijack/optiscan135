@@ -207,7 +207,7 @@ class HttpTest(unittest.TestCase):
         self.assertRegex(log, r"^\d\d:\d\d:\d\d page error: x is undefined \(cut\.js:3\)\n$")   # and nothing of the other two
 
     def test_what_is_asked_of_the_scanner_goes_into_the_log(self):
-        station = SimpleNamespace(scans=Path(self.tmp.name), snapshot=dict, scan=lambda options: True, eject=lambda: False, cancel=lambda eject: None)
+        station = SimpleNamespace(scans=Path(self.tmp.name), snapshot=dict, scan=lambda options: True, eject=lambda: False, cancel=lambda eject: True)
         for name in ("connect", "prepare", "start", "load", "calibrate"):
             setattr(station, name, lambda: True)
         with mock.patch.object(server.Handler, "station", station, create=True):
