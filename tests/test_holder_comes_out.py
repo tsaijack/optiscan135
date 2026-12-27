@@ -185,17 +185,49 @@ class AfterAScan(Station):
                 station._put_together = lambda job: order.append("join") or join(job)
                 s = self.frames(station, 5, 6)
                 self.said(s, "Scan done. " + scanner.OUT_BY_ITSELF)
-                self.assertEqual(order, ["eject", "join"])
+                self.assertEqual(order, ["join", "eject"])
                 self.is_out(io, station)
                 self.assertEqual(any(p["infrared"] for p in io.passes), infrared)
                 self.assertEqual(self.scanned(s), [5, 6])
                 self.assertEqual((s["next_strip"], s["may_be_same"], s["scanned"]), ("new", True, {"3600": [5, 6]}))
-                self.assertIsNone(station._spans)
                 io.take()
                 io.push()  # the next strip
                 self.until(lambda: station.snapshot()["message"] == "Ready.")
                 wait(station)
                 self.assertEqual(self.scanned(self.frames(station, 1, name=Path(self.preview(station)["last_scan"]).name)), [1])
+
+    def test_a_holder_pushed_in_right_after_it_came_out_is_loaded_at_once(self):
+        """Nothing long comes between the holder coming out and the load: the hand is still there for the rollers."""
+        io, station = self.connected()
+        self.preview(station)
+        order, eject, join, load = [], station._eject, station._put_together, station._load_after_eject
+
+        def out():
+            eject()
+            order.append("out")
+            io.take()
+            io.push()
+
+        station._eject = out
+        station._put_together = lambda job: order.append("join") or join(job)
+        station._load_after_eject = lambda *a: order.append("load") or load(*a)
+        loads = station.snapshot()["loads"]
+        self.frames(station, 6)
+        self.until(lambda: station.snapshot()["loads"] == loads + 1)
+        self.said(wait(station), "Ready.")
+        self.assertEqual(order, ["join", "out", "load"])
+
+    def test_eject_pressed_while_the_frames_are_put_together(self):
+        io, station = self.connected()
+        self.preview(station)
+        join = station._put_together
+        station._put_together = lambda job: station.cancel(eject=True) or join(job)
+        with mock.patch.object(station, "_eject", side_effect=station._eject) as eject:
+            s = self.frames(station, 6)
+        self.assertIsNone(s["error"])
+        eject.assert_called_once()
+        self.assertEqual(self.scanned(s), [6])
+        self.is_out(io, station)
 
     def test_the_same_strip_again_goes_on_with_its_frames(self):
         io, station = self.connected()
@@ -277,12 +309,27 @@ class AfterAScan(Station):
         self.assertTrue(s["inside"] and s["holder"])
 
     def test_frames_that_cannot_be_put_together_do_not_keep_it_inside(self):
+        """Whether the joining says that it failed, or raises."""
+        for where, what, kind in ((scanner, "put_together", "develop"), (scanner.Station, "_put_together", "memory")):
+            with self.subTest(what):
+                io, station = self.connected()
+                self.preview(station)
+                with mock.patch.object(where, what, side_effect=MemoryError("no room")):
+                    s = self.frames(station, 6)
+                self.assertEqual(s["error"]["kind"], kind)
+                self.assertIn("no room", s["error"]["text"])
+                self.assertIn(scanner.OUT_BY_ITSELF, s["error"]["text"])
+                self.is_out(io, station)
+
+    def test_neither_put_together_nor_out(self):
         io, station = self.connected()
         self.preview(station)
+        station._driver.strip_home = mock.Mock(side_effect=driver.Stopped("pass: no data after 1 s"))
         with mock.patch.object(scanner, "put_together", side_effect=MemoryError("no room")):
             s = self.frames(station, 6)
-        self.assertEqual(s["error"]["kind"], "develop")
-        self.is_out(io, station)
+        for words in ("no data after 1 s", scanner.WAY_OUT_135I, "no room"):
+            self.assertIn(words, s["error"]["text"])
+        self.assertTrue(s["inside"])
 
     def test_a_station_nobody_told_to_does_as_before(self):
         self.assertFalse(scanner.Station(lambda report: None, self.folder).comes_out)

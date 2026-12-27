@@ -242,7 +242,6 @@ class Station(LivePicture):
         self.on_lines_in = None  # called with the folder of a pass when its last line is on the disk, before the holder is back
         self.on_job_done = None  # called in the worker when a job is over, before the page is told so (app/rolls.py); local addition
         self._plan = None  # (key, plan) of the preview measured last
-        self._spans = None  # its frames (_found_spans) while those of a holder that came out by itself are put together; local addition
         # the step of the driver ("start", "load", "scan", "quit", "out") between its begin and its end: what fails then
         # leaves the holder on its way (_broken)
         self._moving = None
@@ -561,7 +560,7 @@ class Station(LivePicture):
     def _found_spans(self) -> list | None:
         """The frames of the preview measured last, (first line, line after the last) of a pass at 3600 dpi, for
         film_rows; None before a preview. Called with the lock held."""
-        return [tuple(f["cut"][:2]) for f in self._plan[1]["frames"]] if self._plan else self._spans
+        return [tuple(f["cut"][:2]) for f in self._plan[1]["frames"]] if self._plan else None
 
     def scan_frames(self, options: dict) -> bool:
         """The scan frame by frame: `options` has "name" (the preview among the scans), "frames" (one entry per
@@ -1739,21 +1738,24 @@ class Station(LivePicture):
         self._fail("refused", f"The scanner cannot move the holder from where it is now. {self._way_out()}")
 
     def _out_by_itself(self) -> tuple | None:
-        """After a scan of frames read to its end: the holder home and out, as the Eject button does it. Before the frames are
-        put together: that takes long, and whatever becomes of it the holder is out. Returns what the person is to
-        know of it: (the words, the error or None); None when it was not asked for. What fails here costs no frame. Local addition."""
+        """After a scan of frames read to its end: the holder home and out, as the Eject button does it. Once the frames are put
+        together, or that has failed: a holder that is out means that the next one can be pushed in, and it is loaded at
+        once (_listen) while the person still holds it. Returns what the person is to know of it: (the words, the error or
+        None, the error there was before); None when it was not asked for. What fails here costs no frame. Local addition."""
         if not (self.comes_out and jsonfile.read(self.scans / PREFS_FILE).get("ejectdone") is not False):
             return None
         with self._lock:
             ready = self._connected and not self._stale and self._holder is True and not self._by_hand
-        if not ready or self._cancelled():  # Stop, though the last pass was read to its end: the holder stays, as after any Stop
+            before = self._error
+        # Stop, though the last pass was read to its end: the holder stays, as after any Stop; Eject: _eject_if_asked does it
+        if not ready or self._cancelled():
             return None
         try:
             self._eject()
         except Exception as e:
             self._broken(e)
         with self._lock:
-            return self._message, self._error
+            return self._message, self._error if self._error is not before else None, before
 
     def _ejected_text(self, stage: str | None = None) -> str:
         """What follows the eject: the next holder is loaded by itself, but on a 135i only where the driver, asked again,
@@ -2071,17 +2073,20 @@ class Station(LivePicture):
         result = self._run_frames(job)
         job.notes += (result or {}).get("notes") or []  # what the driver made otherwise than it was asked
         self._notes = list(job.notes)
-        self._spans = self._found_spans()  # the eject drops the preview, and the picture of the strip is still to be made; local addition
-        out = self._out_by_itself() if result is not None and not preview else None  # local addition
+        whole = result is not None
         waits = self._strip_open()  # the holder stays where the last pass stopped (or nothing was sent) and waits there
         if waits:
             self._strip_since = time.monotonic()
         short = None
         if result is None and not preview:
             result, short = self._keep_whole(job)
-        made = result is not None and self._put_together(job)
-        self._spans = None
-        self._frames_done(job, made, short, waits, out)
+        try:
+            made = result is not None and self._put_together(job)
+        except Exception as e:  # told as _work would: the way out of the holder does not depend on it; local addition
+            self._broken(e)
+            made = False
+        out = self._out_by_itself() if whole and not preview else None  # local addition
+        self._frames_done(job, made, short, waits and self._strip_open(), out)
 
     def _run_frames(self, job: FramesJob) -> dict | None:
         """The passes of the job, shown as they come: the driver's result, None when it did not get to its end."""
@@ -2216,9 +2221,10 @@ class Station(LivePicture):
                 self._pass["end"] = time.monotonic()
             if not made:
                 self._pass = None
-                if not_out and self._error:  # two things went wrong: both are told, the holder first
-                    self._error = {**not_out, "text": f"{not_out['text']} {self._error['text']}"}
-                    self._message = self._error["text"]
+                if out and out[2]:  # what went wrong with the frames, and what became of the holder: that first where it is not out
+                    told = [not_out["text"], out[2]["text"]] if not_out else [out[2]["text"], *([out[0]] if self._holder is False else [])]
+                    self._message = " ".join(told)
+                    self._error = {**(not_out or out[2]), "text": self._message}
                 return
             self._last_scan = str(job.out)
             if short is not None:  # what the stop said stays, with what became of the frames
